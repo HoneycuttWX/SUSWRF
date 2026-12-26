@@ -1,0 +1,25 @@
+SUSWRF 3.4.11 - Better tornadoes, faster start
+
+Tornadoes
+- Funnels now look round, instead of like flat grey cut-outs.
+- They have texture that spins with the tornado, driven by the model's own wind.
+- Cloud bases no longer snap from ragged to smooth when a tornado zoom appears.
+- Debris close to you looks real: splintered boards, torn sheet metal, bricks, branches. No more flat panels.
+
+Speed (RTX 4070 Ti)
+- The simulation is much faster: a test storm went from about 86x to 149x real time.
+- First start with Balanced clouds: about 20 seconds, down from 33.
+- First start with clouds Off is a bit slower: about 21 seconds, up from 17.
+- The start screen now counts the shaders while they compile.
+- The new visuals cost 3 to 5 % more graphics time on average, and up to 18 % close to a tornado with clouds Off.
+
+New: Bug report button
+- It's at the bottom of the chase menu. It saves one file with a screenshot, your graphics card, your settings and recent errors.
+- You see everything in it before you save. Nothing is uploaded, and chat and player names are left out.
+
+Suggested setting: Temporal clouds on Balanced.
+
+Good to know
+- The new funnel look shows best on a well-formed tornado. Wall clouds and weak funnels change little.
+- Storm bases are still smooth and dark. A fix is in the works, but it wasn't good enough to ship.
+- Not tried yet: a full live chase with a real tornado, multiplayer between two PCs, and AMD, Intel or other NVIDIA cards. If something looks wrong, send us a bug report file!

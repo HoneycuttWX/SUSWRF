@@ -1,0 +1,302 @@
+# 3.4.11 | Rounder tornadoes, a faster first start, real debris, bug reports
+
+### Tornadoes and clouds
+
+- Funnels are shaded by the tornado zoom's own cloud, so they look round instead of like flat grey cut-outs. No light is added: what the open side gains, the other side loses.
+- Funnels and the cloud around them carry fine texture that turns with the vortex, at the speed of the model's own wind. It depends on model time alone, so every player and every replay seek shows the same thing. It fades out where nothing rotates.
+- When a tornado zoom appears, the ragged cloud base fades over instead of turning smooth in one frame. The jump is less than half of what it was; a small step remains.
+
+### Debris
+
+- Pieces close to the camera have real shapes: splintered boards, bent and torn sheet metal, bricks, forked branches, leafy clumps. They were plain boxes and flat rectangles. How debris moves, and how much there is, has not changed.
+
+### Start
+
+- The first start with Balanced clouds takes about 20 s instead of 33 s on the test PC. One large shader was being compiled twice.
+- The first start with clouds Off takes about 21 s instead of 17 s, because of the new funnel shading.
+- The start panel counts the shaders as they finish. The count stands still for most of the wait, and the page may too.
+
+### Bug reports
+
+- Chase menu, bottom: "Bug report" makes one file with a picture of the view, your graphics card, your settings, the model time and recent page errors. It is shown to you first and saved on your PC. Nothing is uploaded.
+- Chat, player names, addresses, join links, tokens and folder names are left out, and so are players' own car decals.
+
+### Model speed
+
+- This is the first zip with the model speed work of 24 December, listed under 3.4.10 below: a test storm went from about 86 to 149 times real time (RTX 4070 Ti, i7-13700K, one 1 km storm).
+
+### Cost (RTX 4070 Ti, 1280 x 720, average of ten scenes, against 3.4.10)
+
+- GPU time per frame: Off 4.6 % more, Balanced 3.1 % more.
+- Worst scenes: a close tornado with Off 18 % more, a partly formed funnel 10 % more, a wall cloud 8 to 9 % more.
+- Close debris adds about 0.1 to 0.15 ms a frame near a tornado.
+
+### Known issues
+
+- The new funnel look was judged on made-up test tornadoes. In the few saved real storms tried (a wall cloud, a partly formed funnel, a touchdown) it changes little. Some saved history has no wind in it, and there the turning texture does not appear.
+- Storm bases are still smooth and dark. A texture for them was built and left out: it drew stripes in thin bases. It is in the code, switched off (BASE_TEX in render.js).
+- Debris changes from the simple to the detailed shape at once, at about 20 pixels long.
+- Debris ground height is sampled every 500 m, so beside a pit or steep dip small pieces can sink into the ground.
+- Four browser session tests (replay, multiplayer, page life, endurance) lost their test browser when run back to back on one browser profile, which 3.4.10 did not. Each passes with its own profile. The cause was not found.
+- The 4-minute endurance run ended with a cloud history acceptance of 0 (0.98 in 3.4.10). Its last picture check was fine. Not explained yet.
+- Not tested: a full live chase with a real tornado, multiplayer between two PCs, AMD, Intel and other NVIDIA cards, 1080p and higher for the new parts, long sessions, a tornado zoom leaving the picture.
+
+# 3.4.10 | Volumetric cloud overhaul, probe readings, power flashes on the big map
+
+The clouds are drawn from the same model data as before. What changed is how that data becomes a picture. Tables, techniques and rejected ideas: `docs/Clouds-3.4.10.md`. Pictures: `docs/Clouds-3.4.10-gallery.html`.
+
+### Clouds: shape
+
+- Cloud detail no longer deletes thin cloud. 3.4.9 cut away most cloud under about 0.3 g/kg and left small round puffs the model does not have. The new detail moves water around within a cell and keeps its mean, so anvils and thin decks are drawn where the model has them.
+- Three sizes of lumps instead of two weak ones, with firm billowing edges on growing towers. Detail fades out where the grid is fine enough to carry its own (100 to 250 m), so tornado zooms show the model's cloud alone.
+- Thinner air aloft now makes cloud thinner too, in the picture, its shadows and the far cloud.
+- The detail depends on model time alone. Two pages at the same moment show the same cloud, whichever weather they saw first. In 3.4.9 that could differ by up to 112 of 255 brightness levels; now by at most 4 in the tests.
+
+### Clouds: light
+
+- Clouds shade themselves over short distances, so towers show their lumps in the sun.
+- Light from the sky reaches bases and anvil undersides from all sides instead of straight down only.
+- Moonlit and unlit night storms can be read as storms. They were black shapes.
+- A lightning flash at night shows the tower's form instead of turning it white. This is a display choice, like an eye adapting.
+- The Relief slider sets how strongly the lumps are lit: 0 is smooth, 0.6 the default.
+
+### Clouds: drawing
+
+- With temporal clouds Off, the dots along cloud edges are down by about two thirds against 3.4.9 (average of 43 test scenes).
+- The ray steps are short where they show and long deep inside, and each ray looks for the edge of the cloud it enters.
+- Grain in backlit storms is gone. It was a last 1 % of light that was cut off unevenly.
+- Off: a flash no longer glows on for several frames, and a fast turn no longer draws a double picture.
+- Balanced and the other temporal modes: tornado zooms and their cloud glide with the vortex between weather updates, and fewer wrong dashes show on the horizon.
+
+### Speed (RTX 4070 Ti, 1280 x 720, average of ten scenes)
+
+- GPU time per frame: Off 18 % lower, Balanced 13 % lower than 3.4.9. At 2560 x 1440: 20 % and 18 % lower.
+- In a live run with a young, small storm the GPU time did not change. The savings come from views full of cloud.
+- Balanced now saves less against Off than it did, because Off gained more.
+- Not every view is faster. Looking up at a base costs 4 % more in Off, 11 to 14 % more in the uncapped test. A whole supercell costs about 6 % more in Balanced at 1080p and 15 % more in Performance.
+- First start with temporal clouds on: 38 s instead of 43 s on the test PC. First start with Off: unchanged, about 21 s.
+- Graphics memory: 0.5 MB more. Model speed with the chase view open: no measurable change.
+
+### Model speed (RTX 4070 Ti, i7-13700K, one 1 km storm)
+
+- The radar and map frame work below took a test storm from about 86 to 117 times real time, with the same storm, radar output and map frames, bit for bit.
+- Radar: clutter, storm sampling, low-level rotation, noise and Level II encoding take far fewer trips to the GPU. Clutter is about 7 times faster per sweep, sampling 8, noise 4. The rotation check is about 25 times faster.
+- Map frames and the 3-D view's history are packed in the background. Each one held the model up for about 55 ms, now 8 ms. A frame can reach the page a fraction of a second later than before.
+- On CPUs with fast and slow cores the model's main thread now stays on the fast ones. On the slow ones the test storm ran at half speed. Set `ARHT_ANY_CORES=1` to turn this off.
+- The model no longer stops four times a step to read its physics safety checks. It reads them every 3 steps or sooner. The storm is the same, bit for bit, and the test storm ran about 10 % faster (120 to 132 times real time). Every check still runs and a run that goes bad still stops, up to 3 steps later than before. Nests are still checked at once.
+- The steady environment's correction (taken from the reference column) no longer waits for the GPU twice a step and uses fewer, larger GPU jobs. The test storm ran about 4 % faster, the same bit for bit.
+- The model core no longer works out three things each step that the app never uses: running energy totals, a record of settled cloud water, and eclipse dimming when no eclipse is near. With an eclipse within 10 days of the model's time the dimming stays on.
+- Python's full memory cleanup runs only when there is something to clean up, and the storm swaths use fewer trips to the GPU. With the line above, the test storm ran about 8 % faster (138 to 149 times real time), the same storm, maps and radar pictures.
+- The model core's hail size estimate (HAILCAST) is off. Nothing in the app showed it and it does not affect the storm. A mature storm ran about 12 % faster without it in one test.
+- Not tested: the CPU version, hurricane mode, radar over terrain, a storm with a strong tornado, and other PCs. Grids other than 1 km were not timed.
+
+### Probes and map
+
+- A small box at the top left shows each probe's wind speed and pressure while probes are out. It follows your units and dims when nothing new has come in for 10 seconds. The test tornado sends no pressure, so it shows a dash there.
+- Power flashes of the last minute now show on the big map (G) as they do on the minimap.
+
+### Known issues
+
+- Funnels and wall clouds are still smooth and evenly grey. Finer grids do not yet add visible detail.
+- Cloud bases are darker than in 3.4.9 and still short of texture. A storm base at sunset is nearly black.
+- A tower can be hard to find against a bright overcast. That ice cloud is in the model; 3.4.9 left it out.
+- With clouds Off the hardest cloud edges can show small two-pixel steps. Balanced does not have them.
+- A base can look ragged before a tornado zoom appears and smooth after it.
+- A daytime flash still whitens the whole storm. Faint blue patches can show in rain at the edge of a zoom.
+- Short dashes can still show on the horizon over raised ground with temporal clouds on.
+- The crystal and droplet sizes used for brightness are typical values, not taken from the model.
+
+Not tested: a full live chase with a real tornado, two PCs in multiplayer, real rope, wedge, twin or rain-wrapped tornadoes (scripted ones only), probe box and map flashes in multiplayer, hours-long sessions, and other graphics cards.
+
+Unchanged: atmospheric physics, microphysics, model and nest resolution, vehicle physics, multiplayer messages, the fallback path and WebGL2 support. Off is still the default.
+
+# 3.4.9 | Tornado sirens, shared lightning, new debris, replay bookmarks
+
+### Replay bookmarks
+
+- The replay bar marks each tornado's touchdown, peak and end. Hover a marker for its details, click it to go there. Insert / Delete (or the buttons) go to the previous / next one, 5 s of model time before the event. Works with recordings already made.
+- Power flashes are marked once you have seen them in a replay: the page makes them by chance, so a recording does not hold their times. Kept in this browser.
+- A paused replay now stops the storm too, and a seek cuts straight to the new time. Before, the storm ran on after a pause and glided through a seek, ending up to 44 s off in a test.
+- The replay's messages ("Replay at 2x") now show on the screen. The replay keys give way to a key you have bound to driving.
+
+### Lightning
+
+- Anvil crawlers: branching lightning that spreads along the underside of the model's anvil for a second or two, its light going with the tip.
+- Cloud-to-cloud bolts beside the storm. Cloud in front of a channel hides it.
+- New setting, Lightning and power -> Cloud-to-cloud lightning: Glow only (as 3.4.8), Normal (default), Frequent. The total flash rate is still the model's.
+- All bolts are drawn without notches at their bends.
+- Multiplayer: everyone sees the same flashes, at the same place and moment. The host draws them; each player's own lightning setting still applies. The test drive keeps its own flashes on each page.
+
+### Tornado sirens
+
+- Towns of 200 people or more have siren stations about a mile apart, more of them in bigger towns. They sound while a tornado warning covers them, 3 of every 5 minutes of storm time.
+- The nearest is the loudest. The others are quieter and duller with distance, carry farther downwind and are gone past about 7 km.
+- Each is a pole with a turning horn and a mark on the minimap, red while it sounds, the same for all players. New setting: Sound and alerts -> Warnings -> Tornado sirens.
+
+### Debris
+
+- Up to 12,000 small pieces (shingles, boards, sheets, branches, leaves, clods) now fly on the graphics card, in the same wind as the tornado's dust, each with its own weight and drag. No measurable change in GPU time, and less processor time close to a tornado (RTX 4070 Ti, 1280 x 720).
+- Debris rises into the funnel instead of lying in a flat ring round its foot: light pieces go high, heavy ones stay low. A weak tornado lifts less.
+- Fixed: debris taken out of the air after about 2 s in violent tornadoes; debris over 2.5 km away moving in jerks; pale dust blobs drifting straight through the circulation; pieces popping in and out.
+- Where the graphics card cannot do this, debris is made the old way.
+
+### Multiplayer
+
+- A friend's first click on Join no longer says "No run".
+- Friends now get the town list, which the sirens and town lights use.
+
+### Temporal clouds (still Off by default)
+
+- Power flashes now light the cloud and the funnel with temporal clouds on. They did not before.
+- Fewer and shorter wrong lines on the horizon, and less light left over after a flash at night.
+- No needless history resets with Dynamic resolution off.
+- Tested against Off: close funnels (0.5 to 4 km), two tornadoes, rain curtains, night, lightning, multiplayer on one PC, replays from 0.1x to 60x, 60 mode switches and one 9-minute run. In the test scenes Balanced used 29 % less GPU time than Off on average (RTX 4070 Ti, 1280 x 720).
+
+Known issues: with temporal clouds on, short dashes can still show on the horizon in fast pans under a low sun and for a frame in lightning; in a low-sun drive the horizon row can be slightly too bright; a faint 1 px rim can show round the car. The first start with temporal clouds on takes longer while the shaders compile (about 50 s against 24 s with Off in a fresh browser on the test PC; under 1 s after that). In multiplayer, other players' pages can notice a short replay seek late.
+
+Known issue in multiplayer: for a few seconds after the host seeks a replay, pages can show different flashes. Sirens can start or stop up to about 4 s apart between players.
+
+Not tested: bookmarks, sirens and debris on a recording with a real tornado; sirens, debris and the new lightning in a full live model run; how the sirens sound to a listener (only their levels were measured); multiplayer between two PCs; debris with two tornadoes at once; sessions over 9 minutes; other GPUs; Quality and Ultra Quality.
+
+Unchanged: atmospheric physics, nest and tornado resolution, vehicle physics, how players' cars are shared. The host and friends need the same version for shared lightning.
+
+# 3.4.8 | Chase Mode visual update
+
+See [technical notes, benchmarks and remaining issues](docs/Chase-visuals.md) and the [Discord summary](docs/Discord-3.4.8.txt).
+
+### Cloud volumes
+
+- Snapshots are blended as linear water content (g/kg) instead of log-encoded values. The old blend thinned moving funnels halfway between updates.
+- Blends are advected along the resolved 3-D wind from both snapshots, with rotation estimated from low-level vorticity. Interrupted blends restart from the volume on screen.
+- Nests cross-fade when added, removed or resized. The fine-detail region glides when a nest recentres instead of jumping in one frame.
+- The display resampler uses shape-based (signed distance) interpolation between model levels, reducing stair-stepped funnels. Display only.
+
+### Ray marching
+
+- Empty-space skipping: each volume stores clear distances in 4-voxel blocks, covering both blend endpoints, all nests and procedural detail.
+- Tornado dust: the ray segment before the first sample is now integrated, and steps are limited to about 0.2 optical depth. This removes the dotted ground inside a tornado.
+- Leading-edge samples no longer count dust twice (white speckling).
+- Funnels are self-shadowed from their own nest data. Relief shading uses a centred difference along the sun direction, on direct light only.
+
+### Temporal clouds
+
+- Reprojection uses each pixel's own ground distance, fixing horizon flashes under a low sun.
+- Lightning changes are taken up at once by pixels with weak samples, fixing the dark horizon line.
+
+### Debris and precipitation
+
+- Debris is seeded around the circulation, moved by the finest resolved wind with per-type drag, and stepped by full elapsed model time. The 100 ms frame cap is gone.
+- Rain and snow share one wrapping volume. Camera cuts clear stale motion.
+
+### Gameplay
+
+- Field probes (keys 2 and 3, Shift+2 for CSV): up to 6, sampling model wind, gust, temperature, dew point and pressure at 1 Hz, each with a camera. Local to the player.
+- On-foot lofting no longer counts landing fall speed as updraft.
+
+### GPU time per frame
+
+RTX 4070 Ti, 1280 x 720, native clouds (Off), original 3.4.8 to this update:
+
+- Whole storm: 2.71 to 2.43 ms (-10%)
+- Ultra zoom, 4 km: 4.17 to 2.55 ms (-39%)
+- Mature tornado, 4 km: 4.25 to 4.12 ms (-3%)
+- Mature tornado, 1.5 km: 4.38 to 4.98 ms (+14%)
+
+Measured before the last three visual fixes. The Balanced results and more scenes are in the technical notes.
+
+Unchanged: atmospheric physics, nest and tornado resolution, vehicle physics, multiplayer protocol.
+
+Known issues: replays, the live tornado view, CPU-only runs and some rain edges still look stepped. The lowest funnel can be lost in low sun glare. Balanced can show short horizon dashes in fast pans.
+
+Outside the Chase web code, `volume.py` holds the display resampler, and `server.py` and `runahead.py` answer the probes' air requests (`/api/c/air?probes=1`).
+
+## Original 3.4.8 release notes before the visual update
+
+The shader comparisons and performance results below describe the original build only.
+
+- New setting, Display -> Quality -> Temporal clouds: Off (as 3.4.7), Performance, Balanced, Quality, Ultra Quality and Automatic. The volumetric clouds are marched at a lower internal resolution with a different sub-pixel offset each frame and rebuilt at full resolution from the previous frames. The history follows the camera and the clouds' own wind-driven motion, and is rejected or weakened where the image cannot be trusted (newly revealed areas, rotating tornado cores, fast changes). Off is the default; Balanced is the suggested mode once on.
+- The ground, roads, cars, trees, buildings, debris, rain, lightning, power flashes, stars and the HUD stay at full resolution every frame and never enter the cloud history. Cloud lighting, tone mapping and the storm look are the 3.4.7 code. Off draws the 3.4.7 picture with the 3.4.7 shader.
+- Cloud resolution setting (Match mode or 50-100 %), cloud diagnostics on the HUD and seven debug views (depth, motion, valid and rejected history, confidence, current frame, reconstructed) for testing.
+- Local simulation priority can lower the cloud resolution while the model needs the GPU (not in Graphics Priority). Atmospheric physics, nest and tornado resolution, vehicle physics and multiplayer are unchanged.
+- History resets on teleports, camera and view changes, volume recentres, replay seeks, resizes and stalls. If the GPU cannot run the temporal path, or a temporal frame fails, Chase draws the 3.4.7 pass.
+- First use: the temporal shaders compile once per browser. With a temporal mode saved, the first page load took about 15 s longer on the test PC (later loads under 1 s). Switching it on during a session gives one pause of about 16 s the first time.
+- Measured on an RTX 4070 Ti, 1280 x 720, live model with an Ultra three-nest tornado zoom: Automatic priority, GPU time per frame 2.98 ms with Off, 2.46 ms Balanced (-17 %), 2.11 ms Performance (-29 %); model speed retained 84 % Off, 88 % Balanced and Performance. At 1920 x 1080: 5.96 ms Off, 4.17 ms Balanced (-30 %); retained 71 % Off, 80 % Balanced. Simulation Priority (30 FPS, 75 % render scale): no GPU gain; retained 92 % Off, 93-94 % with temporal. Frame rate stayed at the priority caps (45 and 30 FPS) in every case. Images: SSIM 0.996 or higher against Off in still, yaw, zoom, drive and teleport tests.
+- Not yet tested: a close tornado funnel, night and lightning, multiplayer driving with it on, long sessions, other GPUs. See docs/Temporal-clouds.md.
+
+## Discord update
+
+SUSWRF 3.4.8 adds Temporal clouds to Chase Mode (Display, Quality). It is off by default. Turned on, the storm clouds are drawn at a lower resolution and rebuilt over several frames, while the road, cars, rain and lightning stay sharp. On the test PC with an Ultra tornado zoom, Balanced cut GPU time per frame by 17 % at 1280 x 720 and 30 % at 1920 x 1080, and the model kept 88 % and 80 % of its speed (84 % and 71 % with it off). Frame rate stays at the priority cap. The first time you turn it on, the browser compiles its shaders, so expect one pause or a slower first load. Close tornado, night and lightning views are still untested, so please report anything odd, with the Cloud debug view if you can.
+
+# 3.4.7 | Chase performance test build
+
+- Local simulation priority offers Automatic, Simulation Priority, Balanced and Graphics Priority. The first two respond to measured model speed and temporarily reduce rendering load when a nest starts.
+- Matching sky requests share a worker. On supported GPU runs the server copies cloud and wind fields while the model is locked, then samples and compresses them outside the lock.
+- Real-time chase skips redundant sky recording when the model has no lead. When ahead, it spaces out cloud recording and limits pending work.
+- Distant weather and dust update less often under load. Hidden tabs suspend nonessential scenery streaming. The performance display includes weather timing when available.
+- Includes the 3.4.6 cloud and debris changes. See docs/Chase-performance.md for measured results and outstanding tests.
+
+- Automatic now caps rendering at 45 FPS and 85% scale with three or more nests or a tornado zoom at 60 m or finer. The short Ultra test retained 80.8% of model speed compared with 69.7% before this adjustment.
+
+## Discord update
+
+SUSWRF 3.4.7 is ready for testing. Chase Mode now adjusts graphics and weather updates when your local simulation falls behind. Matching weather requests share one build, and real-time mode skips unnecessary cloud updates. Try Simulation Priority if a tornado zoom slows down your run. In a short three-nest GPU test, Automatic retained 81% of model speed and Simulation Priority retained 92%. Full driving and long-session testing are still pending.
+
+# 3.4.6 | Chase visuals
+
+- Replaced the diagonal cloud sampling pattern, refined cloud edges and softened fine sky noise with Experimental graphics on.
+- Low cloud uses more of the deck's diffuse lighting. Dust no longer counts as rain for storm tint.
+- Tornado effects follow the displayed volume time where track data is available. Airborne debris moves with its vortex until ejected or grounded.
+- Auto host profile limits local rendering to 30 fps and at most 66% scale below 0.85x live speed. It releases the extra limits at 0.98x. Replays, test drives, remote players and deliberate sub-real-time speed limits are excluded.
+
+# 3.4.6 | Maximum GPU usage
+
+- The run can now use much more of the graphics card. Before, it held itself to 72 % of the card's memory (75 % of what was free) at all times. Now, while chase mode is closed, it may use up to 86 % (88 % of what is free): on a 12 GB card that is up to about 10.3 GB instead of 8.6 GB. Bigger storm patches and tornado zooms fit before the memory budget says no, and zooms move on the card instead of through system memory.
+- Chase mode on this PC switches it back to balanced. While your own chase page is open and visible, the run goes back to the 3.4.5 limits so the 3-D view keeps room on the card. About 15 s after you leave chase mode (or hide its tab), it goes back to maximum. Friends' chase pages run on their own GPUs and do not count.
+- Going back to balanced stops the patches and zooms from growing and hands CuPy's spare memory back to the card at once. Grids already on the card keep their memory until they shrink or go.
+- Setting: Domain tab, Run speed: "Maximum GPU usage (balanced while chase mode is open)", on by default. Untick it to stay balanced all the time, as in 3.4.5. It can be changed during a run. The Log notes each switch, with the budget and how many GB the run may use.
+- Not past 86 %: Windows starts moving a program's memory out to shared system RAM before the card is completely full, and the model then runs up to 100x slower.
+- Checked: on a 12 GB card, a run started at maximum (16.8 M cells); with the chase page reported open it dropped to balanced (13.8 M cells, 8.6 GB) within a poll; 20 s after the page went away it was back to maximum (10.3 GB); unticking the setting held it at balanced. Not checked: frame rates or model speed with a full storm at maximum.
+
+# 3.4.5 | Chase replays
+
+- Record a run for chase mode, then drive it afterwards at any speed. On the Chase tab, tick "Record the next run for chase replay" and launch. The run is never held to real time (real-time chase, the speed target and the speed cap are switched off for it), so it can use a finer grid and the finest tornado zoom: it simply takes longer. The auto tornado zoom is switched on with it unless you untick it.
+- While it runs, every grid (patches and nests) is saved every 30 s of model time (10-60 s): the cloud with its funnel, the rain and hail, the 3-D wind, the ground, and the air at the ground for the car. The tornado zoom's grids are saved every 5 s (2-10 s) while one is running, so the tornado moves smoothly. The storm state, warnings, tornado tracks, lightning and the map's radar frames are kept too. Everything goes into the run's folder, under chase/. A 1 km run with one storm took about 100 MB for two hours.
+- Once the run has stopped, the Chase tab lists the recordings. "Load and chase" opens chase mode on one, with no model running. A REPLAY bar at the bottom shows the run's clock: play and pause (End), back or forward a minute (Home, Shift+Home), a seek bar, and the speed from 0.1x to 60x (PgUp, PgDn), with an option to loop. The car always drives in real time; only the storm's clock changes. Chase mode's own run-speed menu also changes the replay's speed.
+- Between two saves, the cloud and the wind at the car are blended point by point, so the storm evolves smoothly rather than jumping every 30 s. The tornado zoom comes from the nearest of its own 5 s saves.
+- Multiplayer works as before: friends see the replay at the host's speed. Only the host changes it.
+- Not in a replay: damage on the ground, the 3-D view's other fields (reflectivity, vorticity), the tornado view's live volume, and METAR stations.
+- Checked: on a 1 km run with one storm, recording kept up with the model (45 saves and 8 MB in the first 45 s), and a run with a tornado zoom at medium detail saved its 167 m and 333 m grids every 5 s. In chase mode the replay loaded, the storm, the radar map and the warnings showed, the speed and pause keys worked, and a cloud volume answered in about 0.3 s. Not checked: the auto zoom catching a tornado on its own (neither test storm made one), the ultra detail and its disk size, and the frame rate, because another program was using the GPU.
+
+# 3.4.4 | Tornado zoom: picking and moving
+
+- See where a click puts the zoom before you click. With the Tornado zoom tool, the solid box under the cursor shows the spot: the low-level rotation nearest the cursor, or else the storm's low-level mesocyclone. The click sends that exact spot, so the zoom lands where it was shown. Shift-click puts it exactly under the cursor.
+- Pick the storm you click on. Snapping now favours the rotation nearest the click and then centres on that rotation's own peak. Before, a click could jump up to 12 km to a stronger rotation on another storm.
+- Drag a running zoom to move it. With the Tornado zoom or Move tool, drag its box; otherwise drag the circle at its centre. The zoom's nest levels are moved and keep what they resolved where the old and new boxes overlap. Nothing is rebuilt, so the move takes one model step. A moved zoom stays where you put it for 2 model minutes and does not jump back to the strongest rotation nearby. An auto zoom you move becomes yours.
+- Click again with the same detail, box and core: the zoom moves instead of being torn down and rebuilt.
+- The box appears on the map as soon as you click or drop it, and the map refreshes right away instead of waiting for the next poll.
+- Checked: the new rotation search gives the same results as the old one; in a synthetic test, a click 2 km from one vortex no longer jumps 8.5 km to a stronger one. On a live GPU run, the preview answered in 80-260 ms (2.5 s the first time), a new zoom appeared 2.3 s after the click, and a 2.8 km drag moved the zoom in one step. Not checked: long timings, because another run was using the GPU at the same time.
+
+# 3.4.4 | Stop Run, map loading and layout
+
+- Stop Run acknowledges cancellation immediately after confirmation. The model exits at a safe checkpoint. Launch remains disabled until cleanup finishes.
+- Keep Pause and Stop in the header. Wrap tornado controls, scroll long zoom lists and keep settings inside the map. Show all four setup buttons in two rows.
+- Load independent startup data in parallel, reuse unchanged maps and cache compressed map responses.
+
+# 3.4.4 | ERA5 and Chase loading fixes
+
+- Added local ERA5 NetCDF input, UTC range checks, clearer archive errors and a limit on retained weather hours. See era5-input/README.txt.
+- Discard outdated weather previews when the date changes.
+- Skip temporal blending on blank targets, keep the visible canvas stable during dynamic scaling with bloom, and validate weather packets before uploads.
+
+# SUSWRF 3.4.4 (on top of 3.4.3)
+
+**Rain colours by how much rain there is.** Light rain and the thin shafts round the rear-flank downdraft are now grey, moderate rain turns a slate blue, and only a heavy rain and hail core goes green. Before, any shaft that was mostly rain under thick cloud took the full green and the full blue together, which read as flat teal, worst in the RFD. The blue has less green in it, and the ground's light under rain follows the same grading. Storm tint still sets how strong all of it is.
+
+**Faster ground pictures.** The satellite or map picture under the chase view is made several times faster and sent several times smaller: a JPEG where the picture is fully covered (PNG only where there are gaps), each map tile's pixels found once instead of scanning the whole picture per tile, and the last 16 pictures kept so a reload, a second player nearby or the map toggled back gets them at once. A 1024 px ground went from 1.3 s and 1.9 MB to 0.23 s and 0.3 MB (1 ms when repeated); a 2048 px one from 5.2 s and 7 MB to 0.84 s and 1.1 MB.
+
+**The page's files are kept by the browser.** Scripts, the landmarks and the car models were sent in full on every visit. Now the browser keeps them and asks each time whether they changed, so a reload gets "not modified" for all of them, while an update still reaches it at once. Text files (scripts, landmarks) are also compressed: the 3 MB of landmarks goes as 0.7 MB. This matters most for friends joining over the tunnel.
+
+**A smoother start.** The water's ripple texture is made from tables instead of 5.5 million sines (190 ms to 25 ms, the same picture to the bit), and the ground textures' average colours use a lookup table and are skipped for the normal maps (two stalls of ~75 ms gone). In the test drive the stalls after pressing Go add up to about 470 ms instead of about 900 ms.
+
+Checked: in the test drive (the rain before and after at the same moment, the start measured with the browser's frame timing), the water texture compared byte for byte with the old one, the ground pictures and file caching timed against the server, and the bundled Node tests. Once running, the test drive holds about 6 ms a frame (99 % under 12 ms), so frame spikes while driving were not found there; how the weather boxes of a real run behave over the tunnel has not been measured yet. Still slow at the start: the first frame (~140 ms, the shaders being built), the road data (40-80 ms) and the terrain (~60 ms).
+

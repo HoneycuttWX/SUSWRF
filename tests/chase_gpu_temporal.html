@@ -1,0 +1,352 @@
+<!doctype html><meta charset="utf-8"><style>html,body{margin:0;background:#000;overflow:hidden}</style>
+<canvas id="c"></canvas>
+<script src="/static/js/volume.js"></script><script src="/static/js/landscape.js"></script>
+<script src="/static/js/chase/carphys.js"></script><script src="/static/js/chase/carmesh.js"></script>
+<script src="/static/js/chase/stars.js"></script>
+<script src="/static/js/chase/testdrive-storm.js"></script>
+<script src="/static/js/chase/cloudmotion.js"></script><script src="/static/js/chase/cloudtemporal.js"></script>
+<script src="/static/js/chase/damage.js"></script><script src="/static/js/chase/render.js"></script><script src="/static/js/chase/priority.js"></script>
+<script>
+// Extended Chase GPU harness page (driven by tests/chase_gpu_temporal.py). The page reads its options from /config,
+// seeds Math.random, tallies WebGL allocations, drives one of several camera paths and reports once a second.
+'use strict';
+let stopped=false;
+const send=(d,path='/report')=>fetch(path,{method:'POST',body:JSON.stringify(d)}).catch(()=>{stopped=true;});
+window.onerror=(msg,src,line,col,e)=>send({error:String(e?.stack||msg)});
+window.onunhandledrejection=e=>send({error:String(e.reason?.stack||e.reason)});
+function unpack(buf) {            // (render.js's setVolume expects the page's own, as in chase_gpu.html)
+  const n=new DataView(buf).getUint32(0,true);
+  return {header:JSON.parse(new TextDecoder().decode(new Uint8Array(buf,4,n))),data:new Uint8Array(buf,4+n)};
+}
+const CFG=(()=>{const x=new XMLHttpRequest();x.open('GET','/config',false);x.send();return JSON.parse(x.responseText);})();
+const SHOOT=CFG.capture; CFG.capture=false;
+// (3.4.10) the march's debug modes fall back to the ordinary picture when they do not compile or a name is wrong: that must end the run
+{ const w=console.warn.bind(console); console.warn=(...a)=>{w(...a);const m=a.map(String).join(' ');if(m.startsWith('chase cloud debug'))send({error:m.slice(0,700)});}; }
+// --mature: the renderer's clock is the frame count, so blends, wind and history are the same frame for frame in every build
+const wall=performance.now.bind(performance); let virtual=1000;
+if(CFG.mature) performance.now=()=>virtual;
+// a fixed seed for everything the page draws at random (rain streaks, debris, stars ...)
+(function(seed){let a=seed>>>0||1;Math.random=function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};})(CFG.seed);
+const canvas=document.getElementById('c');
+canvas.style.width=CFG.width+'px'; canvas.style.height=CFG.height+'px';
+// (preserveDrawingBuffer as in chase_gpu.html, so the numbers compare with 3.4.7's and a capture needs no extra copy)
+const ctx=canvas.getContext('webgl2',{antialias:false,preserveDrawingBuffer:true,powerPreference:'high-performance'});
+if(!ctx) { send({error:'WebGL2 unavailable'}); throw Error('WebGL2 unavailable'); }
+// ---- WebGL allocation tally (an estimate: texture levels, buffers, renderbuffers; not driver padding)
+const MEM=(gl=>{
+  const BPP={[gl.R8]:1,[gl.R8UI]:1,[gl.R8I]:1,[gl.RG8]:2,[gl.RGB8]:4,[gl.RGBA8]:4,[gl.SRGB8_ALPHA8]:4,[gl.R16F]:2,[gl.RG16F]:4,
+    [gl.RGB16F]:8,[gl.RGBA16F]:8,[gl.R32F]:4,[gl.RG32F]:8,[gl.RGB32F]:16,[gl.RGBA32F]:16,[gl.R11F_G11F_B10F]:4,[gl.RGB10_A2]:4,
+    [gl.R16UI]:2,[gl.R32UI]:4,[gl.RGBA8UI]:4,[gl.RGBA16UI]:8,[gl.RGBA32UI]:16,[gl.DEPTH_COMPONENT16]:2,[gl.DEPTH_COMPONENT24]:4,
+    [gl.DEPTH_COMPONENT32F]:4,[gl.DEPTH24_STENCIL8]:4,[gl.DEPTH32F_STENCIL8]:8,[gl.RGBA]:4,[gl.RGB]:4,[gl.LUMINANCE]:1,[gl.ALPHA]:1,
+    [gl.LUMINANCE_ALPHA]:2,[gl.RED]:1,[gl.RG]:2};
+  const typeK=t=>t===gl.FLOAT?4:t===gl.HALF_FLOAT?2:1;
+  const bpp=(f,type)=>{const b=BPP[f]||4; return (f===gl.RGBA||f===gl.RGB||f===gl.RED||f===gl.RG||f===gl.LUMINANCE||f===gl.ALPHA)?b*typeK(type):b;};
+  const tex=new Map(), buf=new Map(), rb=new Map(); let unit=gl.TEXTURE0;
+  const bound={}, bbound={}; let rbBound=null;
+  const key=(t)=>unit+':'+t;
+  const o={};
+  for(const n of ['activeTexture','bindTexture','texImage2D','texImage3D','texStorage2D','texStorage3D','deleteTexture','bindBuffer','bufferData','deleteBuffer','bindRenderbuffer','renderbufferStorage','renderbufferStorageMultisample','deleteRenderbuffer']) o[n]=gl[n].bind(gl);
+  const faceT=t=>(t>=gl.TEXTURE_CUBE_MAP_POSITIVE_X&&t<=gl.TEXTURE_CUBE_MAP_NEGATIVE_Z)?gl.TEXTURE_CUBE_MAP:t;
+  const setLevel=(target,level,bytes)=>{const t=bound[key(faceT(target))]; if(!t)return; let m=tex.get(t); if(!m){m={};tex.set(t,m);} m[target+':'+level]=bytes;};
+  gl.activeTexture=u=>{unit=u;return o.activeTexture(u);};
+  gl.bindTexture=(t,x)=>{bound[key(t)]=x;return o.bindTexture(t,x);};
+  gl.texImage2D=function(target,level,ifmt,...r){
+    let w,h,type;
+    if(r.length>=6&&typeof r[0]==='number'){w=r[0];h=r[1];type=r[4];} else {const src=r[r.length-1]; w=src?.width||src?.videoWidth||0; h=src?.height||src?.videoHeight||0; type=r[r.length-2];}
+    setLevel(target,level,w*h*bpp(ifmt,type)); return o.texImage2D(target,level,ifmt,...r);};
+  gl.texImage3D=function(target,level,ifmt,w,h,d,b,f,type,...r){setLevel(target,level,w*h*d*bpp(ifmt,type));return o.texImage3D(target,level,ifmt,w,h,d,b,f,type,...r);};
+  gl.texStorage2D=function(target,levels,ifmt,w,h){let s=0;for(let i=0;i<levels;i++)s+=Math.max(1,w>>i)*Math.max(1,h>>i)*bpp(ifmt);setLevel(target,0,s*(target===gl.TEXTURE_CUBE_MAP?6:1));return o.texStorage2D(target,levels,ifmt,w,h);};
+  gl.texStorage3D=function(target,levels,ifmt,w,h,d){let s=0;for(let i=0;i<levels;i++)s+=Math.max(1,w>>i)*Math.max(1,h>>i)*Math.max(1,target===gl.TEXTURE_3D?d>>i:d)*bpp(ifmt);setLevel(target,0,s);return o.texStorage3D(target,levels,ifmt,w,h,d);};
+  gl.deleteTexture=t=>{tex.delete(t);return o.deleteTexture(t);};
+  gl.bindBuffer=(t,b)=>{bbound[t]=b;return o.bindBuffer(t,b);};
+  gl.bufferData=function(t,a,...r){const b=bbound[t]; if(b) buf.set(b,typeof a==='number'?a:(a?.byteLength||0)); return o.bufferData(t,a,...r);};
+  gl.deleteBuffer=b=>{buf.delete(b);return o.deleteBuffer(b);};
+  gl.bindRenderbuffer=(t,r)=>{rbBound=r;return o.bindRenderbuffer(t,r);};
+  gl.renderbufferStorage=(t,f,w,h)=>{if(rbBound)rb.set(rbBound,w*h*bpp(f));return o.renderbufferStorage(t,f,w,h);};
+  gl.renderbufferStorageMultisample=(t,s,f,w,h)=>{if(rbBound)rb.set(rbBound,w*h*bpp(f)*Math.max(1,s));return o.renderbufferStorageMultisample(t,s,f,w,h);};
+  gl.deleteRenderbuffer=r=>{rb.delete(r);return o.deleteRenderbuffer(r);};
+  const sum=m=>{let s=0;for(const v of m.values()) s+=typeof v==='number'?v:Object.values(v).reduce((a,b)=>a+b,0); return s;};
+  return {read:()=>{const t=sum(tex),b=sum(buf),r=sum(rb),c=canvas.width*canvas.height*4*2;
+    return {textures_mb:+(t/1048576).toFixed(1),buffers_mb:+(b/1048576).toFixed(1),renderbuffers_mb:+(r/1048576).toFixed(1),
+            canvas_mb:+(c/1048576).toFixed(1),total_mb:+((t+b+r+c)/1048576).toFixed(1),textures:tex.size,buffers:buf.size};}};
+})(ctx);
+// ---- whole-frame GPU time: render.js keeps one TIME_ELAPSED query in flight around Render.frame and reads it only
+// once available (non-blocking). Observe those reads instead of issuing a competing query (which would stop its own).
+let sceneName=null;
+const GPU={frame:[],scene:[], timerExt:!!ctx.getExtension('EXT_disjoint_timer_query_webgl2')};
+{ const orig=ctx.getQueryParameter.bind(ctx);
+  ctx.getQueryParameter=(q,p)=>{const v=orig(q,p); if(p===ctx.QUERY_RESULT&&typeof v==='number'&&!window.__sections) GPU.frame.push(v/1e6),GPU.scene.push(sceneName); return v;}; }
+const debugExt=ctx.getExtension('WEBGL_debug_renderer_info');
+const gpuName=debugExt?ctx.getParameter(debugExt.UNMASKED_RENDERER_WEBGL):'unknown';
+send({stage:'compile',gpu:gpuName,timer:GPU.timerExt});
+// compile and link time of the large programs (> 20 000 characters), waited for one at a time
+const LINKS=[]; { const src=new Map(), sh=new Map(), S=ctx.shaderSource.bind(ctx), A=ctx.attachShader.bind(ctx), G=ctx.getProgramParameter.bind(ctx), C=ctx.getShaderParameter.bind(ctx);
+  let cms=0; ctx.shaderSource=(x,t)=>{src.set(x,t.length);return S(x,t);}; ctx.attachShader=(p,x)=>{sh.set(p,Math.max(sh.get(p)||0,src.get(x)||0));return A(p,x);};
+  ctx.getShaderParameter=(x,k)=>{const t=wall(),v=C(x,k);if(k===ctx.COMPILE_STATUS)cms=wall()-t;return v;};
+  ctx.getProgramParameter=(p,k)=>{const t=wall(),v=G(p,k);if(k===ctx.LINK_STATUS&&sh.get(p)>20000)LINKS.push({chars:sh.get(p),compileMs:Math.round(cms),linkMs:Math.round(wall()-t)});return v;}; }
+const initT0=wall();
+if(!Render.init(canvas,CFG.initHint?{temporal:CFG.temporal}:undefined)) throw Error('Render.init failed');
+const initMs=+(wall()-initT0).toFixed(1);
+let carList=[];
+if(CFG.car){ const flat=()=>({h:0,n:[0,0,1],mu:1,crr:.01,rough:0,C:0,kpk:0,apk:0,name:'test'}); const car=new CarPhys.Car('suv',flat);
+  car.p=[8,-4970,car.p?car.p[2]||0.8:0.8]; carList=[{kind:car.kind,color:[170,30,25],p:car.p,M:car.matrix,wheels:car.wheelPoses()}]; }
+const gl=Render.gl(), policy=ChasePriority.create();
+// The instrumented build (a scratch copy of render.js with Render._sec) times each pass; then render.js skips its own query.
+const SECTIONS=CFG.sections&&typeof Render._sec==='function';
+// (its section reads go through getQueryParameter too: then the whole frame is the sections' total, not GPU.frame)
+if(SECTIONS) { Render._sec(true); window.__sections=true; }
+send({stage:'ready',initMs,links:LINKS,gpu:gpuName,timer:GPU.timerExt,sections:SECTIONS,limits:{max3d:gl.getParameter(gl.MAX_3D_TEXTURE_SIZE),
+  fragUnits:gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS),combinedUnits:gl.getParameter(gl.MAX_COMBINED_TEXTURE_IMAGE_UNITS),
+  colorBufferFloat:!!gl.getExtension('EXT_color_buffer_float')}});
+// ---- camera paths: positions in world m (the storm at 0, 0), t in s since the first measured frame
+const V=(a,b,k)=>a.map((x,i)=>x+(b[i]-x)*k);
+const ground=(x,y)=>{try{const z=Render.terrain(x,y);return Number.isFinite(z)?z:0;}catch(e){return 0;}};
+function orbit(eye,yaw,pitch,dist){return [eye[0]+Math.sin(yaw)*Math.cos(pitch)*dist,eye[1]+Math.cos(yaw)*Math.cos(pitch)*dist,eye[2]+Math.sin(pitch)*dist];}
+const TELEPORTS=[[[0,-5000,10],[0,0,500]],[[6000,3000,10],[0,0,1200]],[[-9000,-2000,40],[0,0,900]],[[0,-1800,10],[0,0,350]],[[2000,-20000,200],[0,0,2500]]];
+const PATHS={
+  stationary:t=>({eye:[0,-5000,10],target:[0,0,500],fov:1.08}),              // the 3.4.7 benchmark view
+  under:t=>({eye:[0,-2500,10],target:[0,600,3000],fov:1.08}),                // under the storm, looking up into the base
+  drive:t=>{const x=-4000+30*((t%266.7)),y=-5000,e=[x,y,ground(x,y)+2.5];return {eye:e,target:[x+300,y+800,e[2]+180],fov:1.08};},
+  yaw:t=>{const c=t%2,k=c<.5?c/.5:1,s=k*k*(3-2*k),a=Math.floor(t/2)*Math.PI+s*Math.PI;   // 180 degrees in 0.5 s, then 1.5 s still
+          const e=[0,-5000,10];return {eye:e,target:orbit(e,a,.09,1000),fov:1.08};},
+  tornado:t=>({eye:[0,-1500,10],target:[0,0,350],fov:1.08}),
+  distant:t=>({eye:[0,-42000,300],target:[0,0,3500],fov:1.08}),
+  zoom:t=>{const k=.5-.5*Math.cos(2*Math.PI*t/4);return {eye:[0,-5000,10],target:[0,0,500],fov:1.08+(.35-1.08)*k};},
+  teleport:t=>{const p=TELEPORTS[Math.floor(t/3)%TELEPORTS.length];return {eye:p[0],target:p[1],fov:1.08};},
+};
+const path=PATHS[CFG.path]; if(!path) throw Error('unknown path '+CFG.path);
+// ---- loop
+let frames=0,t0=0,prev=0,volumes=0,budget,start=null,frameIndex=0,lastNow=0;
+let intervals=[],cpuMs=[],scales=[],shotIdx=0,skipNext=false,mFrames=0;
+async function update(){
+  const response=await fetch('/clock').catch(()=>null);
+  if(!response){stopped=true;return;}
+  const run=await response.json();
+  if(CFG.mature&&!run.waiting){
+    packets=await Promise.all(CFG.mature.hash.map((_,i)=>fetch('/fixture/'+i).then(r=>r.arrayBuffer())));
+    budget={scale:1,fps:CFG.fps,level:0,gap:1000,tier:0};
+    volumes=3; t0=wall(); requestAnimationFrame(draw); return;
+  }
+  if(run.waiting){setTimeout(update,500);return;}
+  policy.update(run,performance.now());
+  budget=policy.read(true,run.mode,false,performance.now(),lastTemporal?.active,Render.gpuMs())||{scale:1,fps:60,level:0,gap:1000,tier:0};
+  if(CFG.fps) budget={...budget,fps:CFG.fps};
+  if(CFG.testStorm){
+    for(const [mode,t] of [['always',2700],['cycle',650]]){
+      TDStorm.setMode(mode);
+      fixtures.push({tor:TDStorm.tornado(t),buf:TDStorm.volume([-50,-50,50,50],t)});
+    }
+    volumes=3; t0=performance.now(); requestAnimationFrame(draw); return;
+  }
+  const res=await fetch('/api/volume?field=cloud&wind=1&x0=-50&x1=50&y0=-50&y1=50&adaptive='+budget.tier);
+  if(res.status===200){
+    Render.setVolume([-50,-50,50,50],await res.arrayBuffer(),budget.gap);
+    if(!volumes++){send({stage:'first volume'});t0=performance.now();requestAnimationFrame(draw);}
+  } else if(res.status!==204) throw Error('volume '+res.status);
+  setTimeout(update,budget.gap);
+}
+function pct(a,q){if(!a.length)return null;const s=a.slice().sort((x,y)=>x-y);return s[Math.min(s.length-1,Math.floor(q*(s.length-1)+.5))];}
+let lastTemporal=null, scene=-1, finished=false;
+const fixtures=[], FIRST=[];      // (the first frames' CPU ms: the driver makes the executables there)
+// ---- the mature tornado (tests/chase_mature.py): scenes of whole frames, each with its volumes, view and shots
+let packets=null, cur=null, frac=null, shownT=null;
+const DAY=[.5,.3,.81], SEEN={
+  // eye relative to the tornado's place at the scene's start (m), what it looks at (height, m), the sun, the lens
+  mature:{eye:[2300,-2300],look:650}, dust:{eye:[2300,-2300],look:650,dust:1}, fast:{eye:[2300,-2300],look:650,dust:1}, close:{eye:[420,-420],look:130,dust:.05,debris:true}, close8:{eye:[420,-420],look:130,dust:.05,debris:true},
+  pan:{eye:[3200,-1200],look:600,sun:[-.92,.36,.1],pan:.7}, drive:{eye:[3200,-1200],look:600,sun:[-.92,.36,.1],drive:45}, sunset:{eye:[3200,-1200],look:600,sun:[-.92,.36,.1]}, nests:{eye:[2300,-2300],look:650},
+  tier:{eye:[2300,-2300],look:650}, night:{eye:[2300,-2300],look:650,night:true}, grow:{eye:[2600,-2600],look:650},
+  tv_w05:{eye:[354,-354],look:260}, tv_w15:{eye:[1060,-1060],look:450}, tv_w4:{eye:[2830,-2830],look:750}, tv_cone:{eye:[707,-707],look:380},
+  tv_yaw:{eye:[850,-850],look:380,pan:.7}, tv_yawslow:{eye:[850,-850],look:380,pan:.15}, tv_pass:{eye:[430,-430],look:220,drive:40},
+  tv_twin:{eye:[1500,-1700],look:500}, tv_wrap:{eye:[1500,-1500],look:400}, tv_wrapin:{eye:[-1100,-1000],look:350},
+  // night: 2 = no moon and the eye fully adapted (game.js sky(): expo 8); strokes / power: flashes as the game's own size
+  tv_night:{eye:[1060,-1060],look:450,night:2,strokes:true}, tv_moon:{eye:[2300,-2300],look:650,night:1,strokes:true},
+  tv_dark:{eye:[2300,-2300],look:650,night:2}, tv_power:{eye:[1060,-1060],look:300,night:2,power:true},
+  // a car 9 m off, sliding past the storm: the rim along what is drawn in front of the cloud
+  tv_car:{eye:[2300,-2300],look:650,pan:.15,car:9}, tv_cardrive:{eye:[2300,-2300],look:650,drive:8,car:14},
+  tv_lowpan:{eye:[3200,-1200],look:600,sun:[-.92,.36,.1],pan:.7}, tv_lowdrive:{eye:[3200,-1200],look:600,sun:[-.92,.36,.1],drive:45},
+  rope:{eye:[2600,-2600],look:650}, base:{eye:[900,-1500],look:1500}, hills:{eye:[2300,-2300],look:750}, real:{eye:[2300,-2300],look:650}};
+function matureScene(view,f){
+  const M=CFG.mature, s=M.scenes.find(s=>f>=s.start&&f<s.start+s.frames)||M.scenes[M.scenes.length-1], n=Math.min(f-s.start,s.frames-1);
+  const S=SEEN[s.name]||SEEN.real;
+  if(f>=M.frames) return null;
+  view.camCut={n:s.start+1,reason:'fixture'};
+  if(cur!==s){cur=s;sceneName=s.name;frac=shownT=null;}
+  for(const [at,id,ms,t,k] of s.events) if(at===n){
+    Render.setVolume([-50,-50,50,50],packets[id],ms);
+    const h=Render.head();
+    frac={at:n,ms,t0:frac?frac.t1:t,k0:frac?frac.k1:k,t1:t,k1:k,vortex:h.vortex};
+  }
+  // the tornado as the game's track has it: at the time shown (one snapshot behind the newest)
+  const u=frac.ms?Math.min(1,(n-frac.at)/60*1000/frac.ms):1, t=frac.t0+(frac.t1-frac.t0)*u, k=frac.k0+(frac.k1-frac.k0)*u;
+  const x=frac.vortex?frac.vortex[0]:M.motion[0]*t, y=frac.vortex?frac.vortex[1]:M.motion[1]*t;
+  if(!frac.vortex||s.name==='real') view.vortices=[{id:1,x,y,wind:62*k}];
+  carList=[];
+  if(S.car){                                   // on the ground, toward the tornado's place at the start, a little to the right
+    const a=Math.atan2(-S.eye[1],-S.eye[0])-(S.drive?.35:.12), p=[S.eye[0]+S.car*Math.cos(a),S.eye[1]+S.car*Math.sin(a)];
+    const car=new CarPhys.Car('suv',()=>({h:0,n:[0,0,1],mu:1,crr:.01,rough:0,C:0,kpk:0,apk:0,name:'test'})); car.p=[p[0],p[1],ground(...p)+.8];
+    carList=[{kind:car.kind,color:[170,30,25],p:car.p,M:car.matrix,wheels:car.wheelPoses()}];
+  }
+  const e=S.eye, gz=ground(e[0],e[1]), ox=frac.vortex?x:0, oy=frac.vortex?y:0;
+  view.eye=[ox+e[0],oy+e[1],ground(ox+e[0],oy+e[1])+3]; view.target=[ox,oy,S.look+gz]; view.fov=1.08;
+  if(S.pan){                                   // about the eye: 0.7 rad to each side, a cycle in 108 frames
+    const a=S.pan*Math.sin(2*Math.PI*n/108), dx=view.target[0]-view.eye[0], dy=view.target[1]-view.eye[1];
+    if(S.car) view.eye[2]-=1.6;                // (from low down: more of it against the sky)
+    view.target[0]=view.eye[0]+dx*Math.cos(a)-dy*Math.sin(a); view.target[1]=view.eye[1]+dx*Math.sin(a)+dy*Math.cos(a);
+  }
+  if(S.drive){                                 // across the view, looking the same way
+    const r=Math.hypot(e[0],e[1]), d=S.drive*n/60, mx=-e[1]/r*d, my=e[0]/r*d;
+    view.eye[0]+=mx; view.eye[1]+=my; view.target[0]+=mx; view.target[1]+=my; view.eye[2]=ground(view.eye[0],view.eye[1])+2;
+  }
+  view.sun=S.sun||DAY; view.debrisDt=CFG.capture?Math.max(0,t-(shownT??t)):0; shownT=t;   // (no dust while warming up: that lasts as long as it lasts)
+  if(CFG.capture&&n===0) Render.clearDust?.();                         // (3.4.7 has none: there dust is left over)
+  view.tdust=S.dust||.35; view.seed=n%64;
+  if(S.night){
+    view.sun=[0,.8,-.6]; view.night={dayK:0,expo:S.night===2?8:2,moonDir:[.6,0,.8],moonK:S.night===2?0:.8,lampK:1};
+    if(s.name==='night'&&n>=50&&n<56) view.flash={I:1,p:[x,y,900],amb:[.5,.6,.8]};
+  }
+  if(S.strokes){                               // three return strokes in cloud 3 km off, as lightning.js light() gives them
+    const b=[1,.7,.45,.25,.1,0,.8,.5,.3,.1,0,.6,.35,.15,.05][n-60]||0, a=b*.16;
+    view.flash={I:30*b,p:[x-1500,y+2500,3500],amb:[a*.78,a*.83,a]};
+  }
+  // two transformers by the funnel's foot: a flickering arc and a short pop (powerflash.js lights())
+  const P=S.power?[[60,78,250,-150,1],[66,72,-300,120,.7]].filter(p=>n>=p[0]&&n<p[1]).map(p=>({x:x+p[2],y:y+p[3],z:ground(x+p[2],y+p[3])+9,
+    I:p[4]*(.55+.45*Math.abs(Math.sin(n*2.1))),col:[.35,.85,1],r:120,sp:.45})):[];
+  Render.setPowerFlashes?.(P);
+  return {name:s.name,n,shoot:s.shots.includes(n)};
+}
+function testStorm(view,f){
+  const i=Math.min(4,Math.floor(f/60)), j=i===4?1:0;
+  const {tor,buf}=fixtures[j], x=tor.x*1000, y=tor.y*1000;
+  if(i!==scene){
+    if(scene<0 || i===4 || scene===4) Render.setVolume([-50,-50,50,50],buf,0);
+    scene=i;
+  }
+  view.camCut={n:i,reason:'fixture'};
+  view.vortices=[{id:tor.id,x,y,wind:tor.wind}];
+  view.eye=[x+1850+(i===1?(f-90)*2:0),y-(i===3?3400:850),20];
+  view.target=[x,y,360]; view.fov=i===4?.69:1.08;
+  if(i===1) view.sun=[-.904,.416,.1];
+  if(i===2){
+    view.sun=[0,.8,-.6];
+    view.night={dayK:0,expo:2,moonDir:[.6,0,.8],moonK:.8,lampK:1};
+    if(f>=145&&f<151) view.flash={I:1,p:[x,y,900],amb:[.5,.6,.8]};
+  }
+  if(i===3) view.precip={n:12000,snow:0,cube:24,minD:1,wind:[15,8],camV:[0,0,0],col:[.5,.55,.6]};
+}
+// --variants: the instant as it is (the virtual clock stands), drawn again and again with one thing changed
+const VARIANTS=CFG.variants?CFG.variants.split(';').map(t=>{const o={};for(const p of t.trim().split('&')){const [k,v]=p.split('=');
+  if(k==='off')o.cloudOff=v.replaceAll('+',',');else if(k==='view')o.cloudView=v;else if(k==='none')o.cloudOff='none';else if(k!=='base')o[k]=isNaN(+v)?v:+v;}return {name:t.trim().replace(/[^\w.+-]+/g,'_'),o};}):null;
+const variantMs=[], timedScenes=new Set();
+async function variants(view,ms){
+  const tv=v=>({...view,temporal:'off',blend:0,...v.o});
+  for(const v of VARIANTS) Render.frame(tv(v),carList);                 // (compiled)
+  for(const [i,v] of VARIANTS.entries()){
+    Render.frame(tv(v),carList);
+    if(SHOOT) await send({name:CFG.tag+'_'+ms.name+'_f'+String(ms.n).padStart(4,'0')+'_v'+String(i).padStart(2,'0')+'_'+v.name+'.png',t:0,frame:mFrames-1,data:canvas.toDataURL('image/png')},'/shot');
+  }
+  const e=gl.getExtension('EXT_disjoint_timer_query_webgl2');
+  if(CFG.timeVariants&&e&&!timedScenes.has(ms.name)){
+    timedScenes.add(ms.name);
+    const got=VARIANTS.map(()=>[]);
+    // always two rounds under way, and the first 2 s not kept: between waits the driver lowers the GPU's clocks (2700 -> 1050 MHz)
+    const open=[], w0=wall();
+    const read=async()=>{const {qs,keep}=open.shift();
+      while(!gl.getQueryParameter(qs[qs.length-1][1],gl.QUERY_RESULT_AVAILABLE)) await new Promise(f=>setTimeout(f,0));
+      const bad=gl.getParameter(e.GPU_DISJOINT_EXT);
+      for(const [i,q] of qs){ if(i>=0&&keep&&!bad) got[i].push(gl.getQueryParameter(q,gl.QUERY_RESULT)/1e6); gl.deleteQuery(q); }};
+    for(let r=0,kept=0;kept<CFG.timeVariants;r++){
+      const qs=[], keep=wall()-w0>2000; if(keep) kept++;
+      for(let j=0;j<VARIANTS.length;j++){
+        const i=r&1?VARIANTS.length-1-j:j;
+        for(let k=0;k<3;k++){                                            // (the first after a change of program is not kept)
+          const q=gl.createQuery(); gl.beginQuery(e.TIME_ELAPSED_EXT,q); Render.frame(tv(VARIANTS[i]),carList); gl.endQuery(e.TIME_ELAPSED_EXT);
+          qs.push([k?i:-1,q]);
+        }
+        gl.flush();
+      }
+      open.push({qs,keep}); if(open.length>2) await read();
+    }
+    while(open.length) await read();
+    VARIANTS.forEach((v,i)=>{const a=got[i].sort((x,y)=>x-y),at=q=>a.length?+a[Math.floor(q*(a.length-1))].toFixed(3):null;
+      variantMs.push({scene:ms.name,frame:ms.n,name:v.name,n:a.length,p10:at(.1),p50:at(.5),p90:at(.9)});});
+  }
+  lastNow=0;
+}
+function draw(now){
+  if(stopped) return;
+  if(CFG.mature) now=wall();
+  const interval=1000/budget.fps;
+  if(now-prev>=interval-2){
+    prev=Math.max(prev+interval,now-interval);
+    if(start===null) start=now;
+    const tf=CFG.fixedDt?mFrames*interval/1000:(now-start)/1000, t=CFG.path==='stationary'?0:tf, cam=path(t);
+    const view={eye:cam.eye,target:cam.target,up:[0,0,1],fov:cam.fov,scale:CFG.scale??budget.scale,frameBudget:interval,
+      gfx:true,sun:[.5,.3,.81],density:1,rain:1,detail:.7,relief:.6,haze:180,base:'plain',wet:0,contrast:1.3,
+      bounce:1,quality:budget.level>=2?0:1,blend:.3,trees:false,loadLevel:budget.level,nestStep:2,tdust:CFG.tdust??1,
+      seed:CFG.viewSeed==='frame'?frameIndex%64:0};
+    if(CFG.dynres===false) view.dynRes=false;
+    if(CFG.temporal!==null) view.temporal=CFG.temporal;           // ignored by 3.4.7
+    if(CFG.cloudScale!==null) view.cloudScale=CFG.cloudScale;     // ignored by 3.4.7
+    if(CFG.blend!==undefined&&CFG.blend!==null) view.blend=CFG.blend;
+    if(CFG.diag) view.temporalDiag=true;
+    if(CFG.debugView) view.temporalDebug=CFG.debugView;
+    if(CFG.cloudOff) view.cloudOff=CFG.cloudOff;
+    if(CFG.cloudView) view.cloudView=CFG.cloudView;
+    let ms=null;
+    if(CFG.mature){
+      virtual=CFG.capture?1e6+mFrames*1000/60:virtual+1000/60;
+      ms=matureScene(view,CFG.capture?mFrames:Math.min(mFrames,1));      // (warming up: the first scene, still)
+      if(!ms){ if(!finished){finished=true;report(now);send({stage:'done',frames:mFrames});} return; }
+    }
+    if(CFG.testStorm) testStorm(view,CFG.capture?mFrames:0);
+    if(CFG.viewMore) Object.assign(view,CFG.viewMore);
+    const c0=wall();
+    if(CFG.debris&&CFG.testStorm||ms&&(SEEN[ms.name]?.dust===1||SEEN[ms.name]?.debris)) {   // (an older build has no resolved debris wind: then its own fallback)
+      if(ms&&ms.n===0) { if(Damage.clear) Damage.clear(); else Damage.state.debris.length=0; }
+      const o=[Math.round(view.eye[0]),Math.round(view.eye[1])], D=Damage;
+      const a=[()=>[0,0,0],Render.terrain,o,Render.debrisSources?.(view.vortices)||view.vortices,()=>({score:1.2,bld:.4,tree:.5,crop:.3}),Render.debrisWind];
+      // as each build's game.js does it: advance() on the shown clock, or step() with the shown time clamped to 0.1 s
+      if(ms&&D.advance) view.debrisDt=D.advance(Render.motion().shown,1/60,...a,1);
+      else D.step(ms?(view.debrisDt=Math.min(.1,view.debrisDt)):1/60,...a);
+      Render.setDebris(D.state.inst,D.state.n,D.state.origin);
+    }
+    const fr=Render.frame(view,carList);
+    if(fr&&fr.temporal!==undefined) lastTemporal=fr.temporal;
+    cpuMs.push(wall()-c0); if(FIRST.length<3) FIRST.push(Math.round(wall()-c0));
+    if(fr&&fr.renderScale) scales.push(fr.renderScale);
+    if(lastNow&&!skipNext) intervals.push(now-lastNow);   // (not the frame after a capture: toDataURL stalls)
+    skipNext=false;
+    lastNow=now; frames++; frameIndex++;
+    const tm=CFG.fixedDt?tf+1e-6:(now-start)/1000; mFrames++;
+    if(CFG.capture&&shotIdx<CFG.shots.length&&tm>=CFG.shots[shotIdx]){
+      const label=CFG.shots[shotIdx++];
+      skipNext=true;
+      send({name:CFG.tag+(CFG.fixedDt?'_f'+String(mFrames-1).padStart(5,'0'):'_t'+String(label).replace('.','p'))+'.png',t:+tm.toFixed(3),frame:frameIndex,data:canvas.toDataURL('image/png')},'/shot');
+    }
+    if(ms&&ms.shoot&&CFG.capture&&VARIANTS&&!cur.shots.includes(ms.n-1)){   // (one of each run of shots)
+      variants(view,ms).then(()=>requestAnimationFrame(draw)); return;
+    }
+    if(ms&&ms.shoot&&CFG.capture&&SHOOT){
+      skipNext=true;
+      send({name:CFG.tag+'_'+ms.name+'_f'+String(ms.n).padStart(4,'0')+'.png',t:+tm.toFixed(3),frame:mFrames-1,data:canvas.toDataURL('image/png')},'/shot');
+    }
+    if(now-t0>1000) report(now,tm);
+  }
+  requestAnimationFrame(draw);
+}
+function report(now,tm=0){
+      const err=gl.getError();
+      if(err||gl.isContextLost()) throw Error('GPU '+err);
+      const sec=SECTIONS?Render._sec():null;
+      send({gpu:gpuName,frames,interval:Math.round(now-t0),fps:Math.round(frames*1000/(now-t0)),volumes,level:budget.level,cap:budget.fps,
+        nests:Render.head().insets.length,intervals,cpu_ms:cpuMs,render_scale:scales.length?scales[scales.length-1]:null,
+        gpu_frame_ms:GPU.frame.splice(0),gpu_scene:GPU.scene.splice(0),gpu_ema_ms:Render.gpuMs(),sections:sec,
+        heap_mb:performance.memory?+(performance.memory.usedJSHeapSize/1048576).toFixed(1):null,webgl:MEM.read(),
+        canvas:[canvas.width,canvas.height],debris:window.Damage?Damage.state.n:0,t:+tm.toFixed(2),temporal:lastTemporal,
+        variant_ms:variantMs.splice(0),links:LINKS,firstFrameMs:FIRST,temporal_stats:typeof Render.temporalStats==='function'?Render.temporalStats():null});
+      frames=0;t0=now;intervals=[];cpuMs=[];
+}
+// screenshots are taken only once Python says the measured phase has begun (/clock capture flag via CFG.capture)
+const phasePoll=setInterval(()=>fetch('/phase').then(r=>r.json()).then(p=>{if(p.measure&&!CFG.capture){CFG.capture=true;start=null;lastNow=0;mFrames=0;if(CFG.fixedDt)frameIndex=0;cur=null;}}).catch(()=>{stopped=true;clearInterval(phasePoll);window.close();}),250);
+update();
+</script>

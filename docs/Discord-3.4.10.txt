@@ -1,0 +1,25 @@
+SUSWRF 3.4.10 - Cloud overhaul
+
+Clouds
+- Towers now have real lumps and firm edges instead of smooth shapes.
+- Anvils and thin cloud show up where the model has them. The fake little puffs are gone.
+- Clouds shade themselves, so storms look far better in low sun and at sunset.
+- Night storms can be seen, and lightning lights up the tower instead of turning it white.
+- Far fewer dots along cloud edges, and no more grain in backlit storms.
+- Everyone in multiplayer sees the same cloud detail.
+
+Speed (RTX 4070 Ti, 720p)
+- The graphics card needs 18 % less time per frame with temporal clouds Off, and 13 % less with Balanced.
+- A few views cost a bit more, such as looking straight up at a cloud base.
+- Simulation speed did not change measurably.
+
+You asked for it
+- Probes: a small box at the top left shows each probe's wind speed and pressure.
+- Power flashes now show on the big map (G).
+
+Suggested setting: Temporal clouds on Balanced.
+
+Good to know
+- Funnels and wall clouds still look smooth. That is next on the list.
+- Cloud bases are darker than before, and some towers are hard to spot against bright overcast. That overcast is really in the model.
+- Not tried yet: a full live chase with a real tornado, multiplayer between two PCs, and other graphics cards. If something looks wrong, send a screenshot with your card and your cloud setting!

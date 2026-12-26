@@ -1,0 +1,211 @@
+{
+  "mode": "auto",
+  "detail": "ultra",
+  "avg_fps": 58.02835476425981,
+  "closed": {
+    "steps": 7,
+    "model_seconds": 42.0,
+    "wall_seconds": 12.781999999999243,
+    "speed": 3.2858707557504685
+  },
+  "opened": {
+    "steps": 7,
+    "model_seconds": 42.0,
+    "wall_seconds": 18.343000000000757,
+    "speed": 2.2897017935996438
+  },
+  "retained": 0.6968325791854503,
+  "median_fps": 60.0,
+  "last": {
+    "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4070 Ti (0x00002782) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+    "frames": 61,
+    "interval": 1018,
+    "fps": 60,
+    "volumes": 13,
+    "level": 0,
+    "nests": 3,
+    "wall": 36209.531
+  },
+  "frames": [
+    {
+      "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4070 Ti (0x00002782) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+      "frames": 31,
+      "interval": 1030,
+      "fps": 30,
+      "volumes": 3,
+      "level": 2,
+      "nests": 2,
+      "wall": 36192.359
+    },
+    {
+      "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4070 Ti (0x00002782) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+      "frames": 55,
+      "interval": 1000,
+      "fps": 55,
+      "volumes": 4,
+      "level": 0,
+      "nests": 3,
+      "wall": 36193.359
+    },
+    {
+      "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4070 Ti (0x00002782) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+      "frames": 61,
+      "interval": 1018,
+      "fps": 60,
+      "volumes": 4,
+      "level": 0,
+      "nests": 3,
+      "wall": 36194.375
+    },
+    {
+      "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4070 Ti (0x00002782) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+      "frames": 61,
+      "interval": 1018,
+      "fps": 60,
+      "volumes": 5,
+      "level": 0,
+      "nests": 3,
+      "wall": 36195.39
+    },
+    {
+      "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4070 Ti (0x00002782) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+      "frames": 61,
+      "interval": 1012,
+      "fps": 60,
+      "volumes": 5,
+      "level": 0,
+      "nests": 3,
+      "wall": 36196.406
+    },
+    {
+      "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4070 Ti (0x00002782) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+      "frames": 60,
+      "interval": 1000,
+      "fps": 60,
+      "volumes": 6,
+      "level": 0,
+      "nests": 3,
+      "wall": 36197.406
+    },
+    {
+      "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4070 Ti (0x00002782) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+      "frames": 61,
+      "interval": 1018,
+      "fps": 60,
+      "volumes": 7,
+      "level": 0,
+      "nests": 3,
+      "wall": 36198.421
+    },
+    {
+      "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4070 Ti (0x00002782) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+      "frames": 60,
+      "interval": 1000,
+      "fps": 60,
+      "volumes": 7,
+      "level": 0,
+      "nests": 3,
+      "wall": 36199.421
+    },
+    {
+      "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4070 Ti (0x00002782) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+      "frames": 61,
+      "interval": 1018,
+      "fps": 60,
+      "volumes": 8,
+      "level": 0,
+      "nests": 3,
+      "wall": 36200.453
+    },
+    {
+      "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4070 Ti (0x00002782) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+      "frames": 60,
+      "interval": 1000,
+      "fps": 60,
+      "volumes": 8,
+      "level": 0,
+      "nests": 3,
+      "wall": 36201.453
+    },
+    {
+      "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4070 Ti (0x00002782) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+      "frames": 61,
+      "interval": 1018,
+      "fps": 60,
+      "volumes": 9,
+      "level": 0,
+      "nests": 3,
+      "wall": 36202.468
+    },
+    {
+      "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4070 Ti (0x00002782) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+      "frames": 60,
+      "interval": 1000,
+      "fps": 60,
+      "volumes": 9,
+      "level": 0,
+      "nests": 3,
+      "wall": 36203.468
+    },
+    {
+      "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4070 Ti (0x00002782) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+      "frames": 60,
+      "interval": 1000,
+      "fps": 60,
+      "volumes": 10,
+      "level": 0,
+      "nests": 3,
+      "wall": 36204.468
+    },
+    {
+      "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4070 Ti (0x00002782) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+      "frames": 61,
+      "interval": 1012,
+      "fps": 60,
+      "volumes": 11,
+      "level": 0,
+      "nests": 3,
+      "wall": 36205.484
+    },
+    {
+      "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4070 Ti (0x00002782) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+      "frames": 61,
+      "interval": 1018,
+      "fps": 60,
+      "volumes": 11,
+      "level": 0,
+      "nests": 3,
+      "wall": 36206.5
+    },
+    {
+      "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4070 Ti (0x00002782) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+      "frames": 60,
+      "interval": 1000,
+      "fps": 60,
+      "volumes": 12,
+      "level": 0,
+      "nests": 3,
+      "wall": 36207.5
+    },
+    {
+      "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4070 Ti (0x00002782) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+      "frames": 61,
+      "interval": 1018,
+      "fps": 60,
+      "volumes": 12,
+      "level": 0,
+      "nests": 3,
+      "wall": 36208.515
+    },
+    {
+      "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4070 Ti (0x00002782) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+      "frames": 61,
+      "interval": 1018,
+      "fps": 60,
+      "volumes": 13,
+      "level": 0,
+      "nests": 3,
+      "wall": 36209.531
+    }
+  ]
+}

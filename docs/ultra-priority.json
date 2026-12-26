@@ -1,0 +1,161 @@
+{
+  "mode": "sim",
+  "detail": "ultra",
+  "avg_fps": 30.00750187546887,
+  "closed": {
+    "steps": 7,
+    "model_seconds": 42.0,
+    "wall_seconds": 12.93800000000192,
+    "speed": 3.2462513526042485
+  },
+  "opened": {
+    "steps": 7,
+    "model_seconds": 42.0,
+    "wall_seconds": 14.031000000002678,
+    "speed": 2.9933718195418706
+  },
+  "retained": 0.9221010619342492,
+  "median_fps": 30,
+  "last": {
+    "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4070 Ti (0x00002782) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+    "frames": 31,
+    "interval": 1030,
+    "fps": 30,
+    "volumes": 9,
+    "level": 2,
+    "nests": 2,
+    "wall": 36313.562
+  },
+  "frames": [
+    {
+      "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4070 Ti (0x00002782) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+      "frames": 31,
+      "interval": 1036,
+      "fps": 30,
+      "volumes": 3,
+      "level": 2,
+      "nests": 2,
+      "wall": 36301.265
+    },
+    {
+      "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4070 Ti (0x00002782) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+      "frames": 30,
+      "interval": 1000,
+      "fps": 30,
+      "volumes": 4,
+      "level": 2,
+      "nests": 2,
+      "wall": 36302.265
+    },
+    {
+      "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4070 Ti (0x00002782) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+      "frames": 31,
+      "interval": 1030,
+      "fps": 30,
+      "volumes": 4,
+      "level": 2,
+      "nests": 2,
+      "wall": 36303.296
+    },
+    {
+      "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4070 Ti (0x00002782) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+      "frames": 31,
+      "interval": 1036,
+      "fps": 30,
+      "volumes": 5,
+      "level": 2,
+      "nests": 2,
+      "wall": 36304.328
+    },
+    {
+      "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4070 Ti (0x00002782) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+      "frames": 31,
+      "interval": 1030,
+      "fps": 30,
+      "volumes": 5,
+      "level": 2,
+      "nests": 2,
+      "wall": 36305.359
+    },
+    {
+      "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4070 Ti (0x00002782) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+      "frames": 30,
+      "interval": 1000,
+      "fps": 30,
+      "volumes": 6,
+      "level": 2,
+      "nests": 2,
+      "wall": 36306.359
+    },
+    {
+      "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4070 Ti (0x00002782) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+      "frames": 31,
+      "interval": 1036,
+      "fps": 30,
+      "volumes": 6,
+      "level": 2,
+      "nests": 2,
+      "wall": 36307.406
+    },
+    {
+      "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4070 Ti (0x00002782) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+      "frames": 30,
+      "interval": 1000,
+      "fps": 30,
+      "volumes": 6,
+      "level": 2,
+      "nests": 2,
+      "wall": 36308.406
+    },
+    {
+      "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4070 Ti (0x00002782) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+      "frames": 31,
+      "interval": 1030,
+      "fps": 30,
+      "volumes": 7,
+      "level": 2,
+      "nests": 2,
+      "wall": 36309.437
+    },
+    {
+      "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4070 Ti (0x00002782) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+      "frames": 31,
+      "interval": 1036,
+      "fps": 30,
+      "volumes": 7,
+      "level": 2,
+      "nests": 2,
+      "wall": 36310.468
+    },
+    {
+      "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4070 Ti (0x00002782) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+      "frames": 31,
+      "interval": 1030,
+      "fps": 30,
+      "volumes": 8,
+      "level": 2,
+      "nests": 2,
+      "wall": 36311.5
+    },
+    {
+      "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4070 Ti (0x00002782) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+      "frames": 31,
+      "interval": 1036,
+      "fps": 30,
+      "volumes": 8,
+      "level": 2,
+      "nests": 2,
+      "wall": 36312.531
+    },
+    {
+      "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4070 Ti (0x00002782) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+      "frames": 31,
+      "interval": 1030,
+      "fps": 30,
+      "volumes": 9,
+      "level": 2,
+      "nests": 2,
+      "wall": 36313.562
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+const fs=require('fs'),vm=require('vm'),assert=require('assert/strict');
+const src=fs.readFileSync('web/js/synoptic.js','utf8');
+const values={hrrrModel:'era5',hrrrDate:'2011-04-27',hrrrCycle:'0',hrrrHours:'72'};
+const env={$:id=>({value:values[id],checked:id==='eraLocal'}),on:()=>true,hrrrOn:()=>true};
+vm.runInNewContext(src.slice(src.indexOf('  const era5On'),src.indexOf('  const runSyn')),env);
+assert.equal(env.eraError(),'');
+assert.equal(env.hrrrForm().cycle,'2011-04-27T00:00:00Z');
+assert.equal(env.hrrrForm().local,true);
+values.hrrrHours='73';assert.ok(env.eraError());
+values.hrrrHours='12';values.hrrrDate='1939-01-01';assert.ok(env.eraError());
+values.hrrrDate='2099-01-01';assert.ok(env.eraError());
+values.hrrrModel='hrrr';assert.equal(env.eraError(),'');assert.equal(env.hrrrForm().local,undefined);
+console.log('ERA5 form checks passed');

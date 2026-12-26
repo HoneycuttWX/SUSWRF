@@ -1,0 +1,37 @@
+SUSWRF 3.4.8 | Chase Mode technical changelog (1/2)
+
+Cloud volumes
+- Snapshots are blended as linear water content (g/kg) instead of log-encoded values. The old blend thinned moving funnels halfway between updates.
+- Blends are advected along the resolved 3-D wind from both snapshots, with rotation estimated from low-level vorticity. Interrupted blends restart from the volume on screen.
+- Nests cross-fade when added, removed or resized. The fine-detail region glides when a nest recentres instead of jumping in one frame.
+- The display resampler uses shape-based (signed distance) interpolation between model levels, reducing stair-stepped funnels. Display only.
+
+Ray marching
+- Empty-space skipping: each volume stores clear distances in 4-voxel blocks, covering both blend endpoints, all nests and procedural detail.
+- Tornado dust: the ray segment before the first sample is now integrated, and steps are limited to about 0.2 optical depth. This removes the dotted ground inside a tornado.
+- Leading-edge samples no longer count dust twice (white speckling).
+- Funnels are self-shadowed from their own nest data. Relief shading uses a centred difference along the sun direction, on direct light only.
+SUSWRF 3.4.8 | Chase Mode technical changelog (2/2)
+
+Temporal clouds
+- Reprojection uses each pixel's own ground distance, fixing horizon flashes under a low sun.
+- Lightning changes are taken up at once by pixels with weak samples, fixing the dark horizon line.
+
+Debris and precipitation
+- Debris is seeded around the circulation, moved by the finest resolved wind with per-type drag, and stepped by full elapsed model time. The 100 ms frame cap is gone.
+- Rain and snow share one wrapping volume. Camera cuts clear stale motion.
+
+Gameplay
+- Field probes (keys 2 and 3, Shift+2 for CSV): up to 6, sampling model wind, gust, temperature, dew point and pressure at 1 Hz, each with a camera. Local to the player.
+- On-foot lofting no longer counts landing fall speed as updraft.
+
+GPU time per frame, RTX 4070 Ti, 1280x720, clouds native, original to new
+- Whole storm: 2.71 to 2.43 ms (-10%)
+- Ultra zoom, 4 km: 4.17 to 2.55 ms (-39%)
+- Mature tornado, 4 km: 4.25 to 4.12 ms (-3%)
+- Mature tornado, 1.5 km: 4.38 to 4.98 ms (+14%)
+Measured before the last three visual fixes.
+
+Unchanged: atmospheric physics, nest and tornado resolution, vehicle physics, multiplayer protocol.
+
+Known issues: replays, the live tornado view, CPU-only runs and some rain edges still look stepped. The lowest funnel can be lost in low sun glare. Balanced can show short horizon dashes in fast pans.

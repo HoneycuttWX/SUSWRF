@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>3.4.8 Chase Mode • Frame comparison</title>
+<style>
+*{box-sizing:border-box}body{background:#10151a;color:#e9f1f7;font:16px/1.5 system-ui;margin:3vw auto;padding:0 3%;max-width:2100px}
+h1{font-size:clamp(22px,3vw,38px);margin:.1em 0}p{max-width:85ch;color:#b9c9d5}small{color:#87d9c1;font-weight:650;letter-spacing:.09em}
+main{display:grid;grid-template-columns:1fr 1fr;gap:12px}figure{margin:0}img{display:block;width:100%;height:auto;background:#171f25}figcaption{padding:.6em 0;font-weight:600}
+button,select{background:#1c2b36;color:inherit;border:1px solid #476271;padding:.65em .9em;border-radius:5px;font:inherit;cursor:pointer}button:hover{border-color:#87d9c1}
+nav{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:24px 0 12px}output{color:#87d9c1;margin-left:auto}a{color:inherit} @media(max-width:850px){main{grid-template-columns:1fr}}
+</style>
+<small>SUSWRF &nbsp; / &nbsp; CHASE MODE</small>
+<h1>3.4.8 frame comparison</h1>
+<p>Compare the same camera and weather snapshot with Balanced clouds at 1280 × 720. Use the arrow keys to step through the captures. Select either image to inspect the original PNG.</p>
+<nav><select aria-label="Scene and frame" id="scene"></select><button id="prev">Previous</button><button id="next">Next</button><output id="count"></output></nav>
+<main><figure><figcaption>Original 3.4.8</figcaption><a><img width="1280" height="720" alt="Original capture"></a></figure>
+<figure><figcaption>Updated 3.4.8</figcaption><a><img width="1280" height="720" alt="Updated capture"></a></figure></main>
+<p id="note"></p>
+<p>These are raw Chase-Test storm captures on an RTX 4070 Ti. The wedge and cone come from different test-storm times. Dust and rain evolve with render timing. All captures omit the dashboard, detailed scenery and multiplayer clients.</p>
+<script>
+const frames=[30,31,32,90,135,147,168,210,270,271,272,330];
+const label=f=>f<60?'Daylight wedge':f<120?'Moving camera at sunset':f<145?'Night before flash':f<151?'Night during flash':f<180?'Night after flash':f<240?'Heavy rain':'Close cone';
+const s=document.querySelector('select');
+for(const f of frames)s.add(new Option(label(f)+' · frame '+f,f));
+function show(i){
+ s.selectedIndex=(i+frames.length)%frames.length;
+ const f=+s.value;
+ document.querySelectorAll('img').forEach((im,k)=>im.parentNode.href=im.src='frames/'+(k?'updated':'original')+'-'+f+'.png');
+ document.querySelector('output').textContent=(s.selectedIndex+1)+' / '+frames.length;
+ document.querySelector('#note').textContent=f<60?'Frames 30–32 are consecutive. Check the wedge outline and the dust at its base.':f<120?'Check the sunlit edge as the camera moves across the inflow side.':f<180?'Compare the illuminated cloud base and the return to darkness.':f<240?'Look for clipped streaks and abrupt transitions into the rain shaft.':'Frames 270–272 are consecutive. Compare the lower funnel against the rain behind it, then inspect frame 330 one second later.';
+}
+s.onchange=()=>show(s.selectedIndex);
+document.querySelector('#prev').onclick=()=>show(s.selectedIndex-1);
+document.querySelector('#next').onclick=()=>show(s.selectedIndex+1);
+document.onkeydown=e=>{if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();show(s.selectedIndex+(e.key==='ArrowLeft'?-1:1))}};
+show(3);
+</script></html>

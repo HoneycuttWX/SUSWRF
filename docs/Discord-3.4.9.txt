@@ -1,0 +1,28 @@
+SUSWRF 3.4.9 - Tornado sirens, shared lightning and new debris
+
+Tornado sirens
+- Towns now have siren stations that sound during a tornado warning. The closer you are, the louder they get.
+- Look for the poles with a turning horn, and the marks on the minimap. Turn them off under Sound and alerts > Warnings.
+
+Debris
+- Up to 12,000 small pieces now fly on the graphics card in the same wind as the dust, and rise into the funnel instead of sitting in a flat ring.
+- No more debris vanishing in mid-air or jerking around far away.
+
+Lightning
+- Anvil crawlers spread along the underside of the anvil, and bolts reach out between clouds.
+- In multiplayer everyone sees the same bolt at the same moment.
+- Settings > Lightning and power > Cloud-to-cloud lightning: Glow only, Normal or Frequent.
+
+Replays
+- The timeline now marks tornado touchdowns, peaks and ends. Click a marker, or press Insert / Delete for the previous / next one. Works with your old recordings.
+- Power flashes get a marker once you have seen them.
+- Pausing now really stops the storm, and seeking lands on the right moment.
+
+Also
+- Fixed: a friend's first click on Join could say "No run".
+- Temporal clouds (still off by default): power flashes now light up the clouds, and there are fewer glitches on the horizon.
+
+Good to know
+- The first start with temporal clouds on takes longer (about 50 s on the test PC), then it is fast.
+- Short dashes can still show on the horizon with temporal clouds on, under a low sun or in lightning.
+- Bookmarks, sirens and the new debris have not been tried on a recording with a real tornado yet. If you have one, tell us how it goes!

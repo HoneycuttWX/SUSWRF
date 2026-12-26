@@ -1,0 +1,57 @@
+<!doctype html><canvas style="width:1280px;height:720px"></canvas>
+<script src="/static/js/volume.js"></script><script src="/static/js/landscape.js"></script>
+<script src="/static/js/chase/carphys.js"></script><script src="/static/js/chase/carmesh.js"></script>
+<script src="/static/js/chase/stars.js"></script>
+<script src="/static/js/chase/render.js"></script><script src="/static/js/chase/priority.js"></script>
+<script>
+const send=d=>fetch('/report',{method:'POST',body:JSON.stringify(d)}).catch(()=>{stopped=true});
+window.onerror=(msg,src,line,col,e)=>send({error:String(e?.stack||msg)});
+window.onunhandledrejection=e=>send({error:String(e.reason?.stack||e.reason)});
+function unpack(buf) {
+  const n=new DataView(buf).getUint32(0,true);
+  return {header:JSON.parse(new TextDecoder().decode(new Uint8Array(buf,4,n))),data:new Uint8Array(buf,4+n)};
+}
+const canvas=document.querySelector('canvas');
+const ctx=canvas.getContext('webgl2',{antialias:false,preserveDrawingBuffer:true,powerPreference:'high-performance'});
+const debugExt=ctx?.getExtension('WEBGL_debug_renderer_info');
+send({stage:'compile',gpu:debugExt?ctx.getParameter(debugExt.UNMASKED_RENDERER_WEBGL):'unknown'});
+if (!Render.init(document.querySelector('canvas'))) throw Error('WebGL2 unavailable');
+const gl=Render.gl(), ext=gl.getExtension('WEBGL_debug_renderer_info');
+const gpu=ext?gl.getParameter(ext.UNMASKED_RENDERER_WEBGL):'unknown', policy=ChasePriority.create();
+send({stage:'ready',gpu});
+let stopped=false;
+let frames=0,t0=performance.now(),prev=0,volumes=0,budget;
+async function update(){
+  const response=await fetch('/clock').catch(()=>null);
+  if (!response) { stopped=true; return; }
+  const run=await response.json();
+  if(run.waiting) {setTimeout(update,500); return;}
+  policy.update(run,performance.now());
+  budget=policy.read(true,run.mode,false,performance.now())||{scale:1,fps:60,level:0,gap:1000,tier:0};
+  const res=await fetch('/api/volume?field=cloud&wind=1&x0=-50&x1=50&y0=-50&y1=50&adaptive='+budget.tier);
+  if (res.status===200) {
+    Render.setVolume([-50,-50,50,50],await res.arrayBuffer(),budget.gap);
+    if (!volumes++) {send({stage:'first volume'});t0=performance.now();requestAnimationFrame(draw);}
+  } else if(res.status!==204) throw Error('volume '+res.status);
+  setTimeout(update,budget.gap);
+}
+function draw(now){
+  if(stopped) return;
+  const interval=1000/budget.fps;
+  if(now-prev>=interval-2){
+    prev=Math.max(prev+interval,now-interval);
+    Render.frame({eye:[0,-5000,10],target:[0,0,500],up:[0,0,1],fov:1.08,scale:budget.scale,frameBudget:interval,
+      gfx:true,sun:[.5,.3,.81],density:1,rain:1,detail:.7,relief:.6,haze:180,base:'plain',wet:0,contrast:1.3,
+      bounce:1,quality:budget.level>=2?0:1,blend:.3,trees:false,loadLevel:budget.level,nestStep:2,tdust:1},[]);
+    frames++;
+    if(now-t0>1000){
+      const err=gl.getError();
+      if(err||gl.isContextLost()) throw Error('GPU '+err);
+      send({gpu,frames,interval:Math.round(now-t0),fps:Math.round(frames*1000/(now-t0)),volumes,level:budget.level,nests:Render.head().insets.length});
+      frames=0;t0=now;
+    }
+  }
+  requestAnimationFrame(draw);
+}
+update();
+</script>
