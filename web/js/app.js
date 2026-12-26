@@ -221,6 +221,7 @@ function applySetupToForm() {
   $('optCor').checked = s.physics.coriolis !== false;
   $('optDrag').checked = s.physics.surface_drag !== false;
   $('optLes').checked = !!s.physics.les;
+  $('optWeno').checked = !!s.physics.weno_scalars;
   $('optSteady').checked = !!(s.engine && s.engine.steady_environment);
   $('persist').value = s.persistence; $('persistVal').textContent = (+s.persistence).toFixed(2);
   {
@@ -311,6 +312,7 @@ function readSetupFromForm() {
     angle_deg: +$('terrainAngle').value || 0, length_km: Math.max(0, +$('terrainLen').value || 0) } : { on: false };
   s.physics = { coriolis: $('optCor').checked, surface_drag: $('optDrag').checked, z0: 0.1,
     mp_physics: +$('physMp').value, suite: $('physSuite').value || null, les: $('optLes').checked,
+    weno_scalars: $('optWeno').checked,
     soil_moisture: +$('soilMoist').value, vegetation: +$('vegFrac').value };
   s.engine = { ...(s.engine || {}), steady_environment: $('optSteady').checked, overlap_nests: $('overlapNests').checked };
   s.speed_target = speedTargetAsk();

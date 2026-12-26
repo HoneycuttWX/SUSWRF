@@ -49,7 +49,7 @@ DEFAULT_SETTINGS = {
     # with Thompson aerosol-aware); without its Thompson tables or on the CPU backend a run takes the built-in core
     # Coriolis on and the steady environment on (the user's defaults, 2026-11-03)
     "physics": {"coriolis": True, "surface_drag": True, "roughness": "landcover", "z0": 0.1, "mp_physics": 28,
-                "suite": "thompson-mp8-ysu-mm5-noah-rrtmg-legacy-v1", "les": False, "soil_moisture": 0.25,
+                "suite": "thompson-mp8-ysu-mm5-noah-rrtmg-legacy-v1", "les": False, "weno_scalars": False, "soil_moisture": 0.25,
                 "vegetation": 50.0},
     "map": {"lat0": 35.2, "lon0": -97.6},
     "start_time": "1999-05-03T21:30:00Z",
@@ -785,6 +785,7 @@ class Simulation:
         phys = PhysicsOptions(latitude=lat, coriolis=ph.get("coriolis", False),
                               surface_drag=ph.get("surface_drag", True), z0=float(ph.get("z0", 0.1)),
                               mp_physics=self._microphysics(ph), suite=self._suite(ph), les=bool(ph.get("les")),
+                              weno_scalars=bool(ph.get("weno_scalars")),
                               soil_moisture=float(ph.get("soil_moisture", 0.25)),
                               vegetation=float(ph.get("vegetation", 50.0)))
         # the environment's winds on the model's grid at the storm area (_storm_lon); synoptic runs (the simulated
@@ -1162,6 +1163,8 @@ class Simulation:
         from .environment import MICROPHYSICS
         env = self.env
         mp = MICROPHYSICS.get(int(env.physics.mp_physics), str(env.physics.mp_physics))
+        if env.physics.weno_scalars:
+            mp += ", WENO moisture"
         if env.physics.suite:
             les = ", LES: its PBL scheme off, 3-D TKE turbulence" if env.physics.les else ""
             return f"ArWen suite {env.physics.suite} (microphysics: {mp}{les})"
