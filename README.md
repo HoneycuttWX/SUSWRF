@@ -1,12 +1,63 @@
-**atmos-wrf**
+# SUSWRF (atmos-wrf)
+
 MADE BY WAZAP
 
- a simple gpu based app that runs a modified version of WRF. Can run ERA-5, HRRR, and single sounding based runs.
+A simple GPU-based app that runs a modified version of WRF, with a 3-D storm chasing mode. It can run ERA5, HRRR and single-sounding storms.
 
- **installation**
+Discord: https://discord.gg/bGDPG9xkkg
 
- 
- open setup, then open Atmos-WRF.
- If you have failed setup, it is likely due to you not meeting the required specifications.
- discord : https://discord.gg/bGDPG9xkkg
- credits to ArWen-WRF, Sprzzy, Garammaslala
+## What you need
+
+- Windows
+- 8 GB of memory
+- An NVIDIA graphics card, GTX 10 series or newer, with at least 4 GB of graphics memory and an up-to-date driver
+- Internet for setup, a download of about 3.7 GB
+
+No suitable NVIDIA card? It can run on the processor instead, much more slowly. That needs 8 or more cores with AVX2 and 16 GB of memory, and downloads about 0.4 GB. For AMD cards, see [docs/AMD.md](docs/AMD.md).
+
+You don't need to install Python. Setup gets its own copy if the PC doesn't have the right version.
+
+## Download
+
+1. At the top of this page, click the green **Code** button, then **Download ZIP**.
+2. Right-click the zip and choose **Extract All...**. Don't run it from inside the zip.
+3. Use a short folder such as `C:\SUSWRF`. Setup stops if the folder's path is too long.
+
+While this repository is private, you must be signed in to a GitHub account that has been given access to it.
+
+## Install and run
+
+1. Open the extracted folder and double-click **`Setup.cmd`**. It checks your PC, then downloads what it needs. Expect 5 to 25 minutes.
+2. When it says "Setup finished", double-click **`Atmos-WRF.cmd`**. The viewer opens in your browser.
+3. If Windows asks whether Python may use the network, allow it on private networks. This lets other computers on your network connect.
+4. Keep the black window open while you use the app. Close it to stop.
+
+If the browser doesn't open, go to http://127.0.0.1:8830.
+
+If Windows shows "Windows protected your PC", that is because the files came from the internet. Click **More info**, then **Run anyway** if you trust this download.
+
+### Just want to chase?
+
+Double-click **`Chase-Test.cmd`**. It opens straight into chase mode with a built-in test storm, so no model run is needed. Pick a car and press **Drive**.
+
+The first start compiles shaders, so **Drive** stays grey for about 20 seconds on an RTX 4070 Ti, and longer on slower PCs. Press **H** for the menu and settings.
+
+## Update
+
+Download the new version and extract it to a new folder, then run `Atmos-WRF.cmd` there. Versions share one install, so only what changed is downloaded. Your saved runs stay in the old version's `output` folder.
+
+## If something goes wrong
+
+- **"Has to be unpacked first":** you opened it from inside the zip. Extract it first.
+- **Path too long:** move the folder somewhere short, such as `C:\SUSWRF`.
+- **GPU test failed:** update your [NVIDIA driver](https://www.nvidia.com/drivers), restart the PC and run `Setup.cmd` again.
+- **Setup stopped partway:** run `Setup.cmd` again. It only fetches what is missing.
+- **Something looks wrong in chase mode:** press **H**, then **Bug report**. It saves one file on your PC, which you can send us on Discord. Nothing is uploaded.
+
+## More
+
+- [What's new](CHANGELOG.md)
+- [Using ERA5 data](era5-input/README.txt)
+- [Licence](LICENSE) and [credits for data and models](NOTICE)
+
+Credits to ArWen-WRF, Sprzzy, Garammaslala
