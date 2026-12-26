@@ -73,7 +73,7 @@ def install() -> None:
     pp.edit_kernel_source = edit_kernel_source
     orig_hdr = kk._extra_header_text
 
-    def _extra_header_text(name, kernel_dir=kk._KDIR):
+    def _extra_header_text(name, kernel_dir=kk._KDIR, *, fast_libm: bool | None = None):
         return _edit(name + " (headers)", orig_hdr(name, kernel_dir))
     kk._extra_header_text = _extra_header_text
 

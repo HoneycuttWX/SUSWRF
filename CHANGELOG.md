@@ -1,3 +1,10 @@
+# 3.4.13 | Codebase, Dynamics Update
+
+- Updated code to utilize ArWen 3.1.1
+- Changed vertical advection to 5th order for momentum, scalar variables.
+- Momentum, moisture, and scalar advection now utilize the WENO scheme.
+- Time off-centering coefficient in the vertically implicit acoustic solver now has a slight forward-in-time bias.
+
 # 3.4.12 | Placed storms start again when the graphics card is full
 
 A fix for a bug report: storms could not be added once the run had started. The report had no log, so this is the likely cause, not a confirmed one. The model's physics and the chase graphics are unchanged.
