@@ -1,6 +1,6 @@
 # SUSWRF (atmos-wrf)
 
-MADE BY WAZAP
+Originally created by WAZAP
 
 A simple GPU-based app that runs a modified version of WRF, with a 3-D storm chasing mode. It can run ERA5, HRRR and single-sounding storms.
 
