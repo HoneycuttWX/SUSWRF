@@ -23,8 +23,6 @@ You don't need to install Python. Setup gets its own copy if the PC doesn't have
 2. Right-click the zip and choose **Extract All...**. Don't run it from inside the zip.
 3. Use a short folder such as `C:\SUSWRF`. Setup stops if the folder's path is too long.
 
-While this repository is private, you must be signed in to a GitHub account that has been given access to it.
-
 ## Install and run
 
 1. Open the extracted folder and double-click **`Setup.cmd`**. It checks your PC, then downloads what it needs. Expect 5 to 25 minutes.
