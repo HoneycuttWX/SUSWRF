@@ -1,0 +1,12 @@
+SUSWRF 3.4.12 - Placing storms mid-run
+
+Fixed
+- Storms you place after the run has started could wait forever for graphics memory and never form, most often with chase mode open. They can now use memory that is free on the card.
+- If the card really is full, a placed storm waits up to an hour of model time, then starts at full strength once there is room.
+- The map now tells you when a storm is waiting or was refused, and why.
+
+Everything else is the same as 3.4.11.
+
+Good to know
+- This came from a bug report without a log, so we think it is the cause but can't be sure. If you still can't place storms, send us the Log text and say if chase mode was open.
+- Not tried yet: chase mode on a real 12 GB card that is completely full.

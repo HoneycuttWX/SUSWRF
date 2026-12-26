@@ -978,6 +978,7 @@ async function poll() {
   }
   const firstAdopt = !S.run || S.run.run_id !== st.run_id;
   S.run = st;
+  showPlaceNote(st, firstAdopt);
   Syn.onPoll(st);
   Survey.onPoll(st);
   if (firstAdopt) {
@@ -1056,6 +1057,19 @@ async function poll() {
     if (S.live) { S.frameIdx = S.frames.length - 1; $('rpSlider').value = S.frameIdx; showFrame(); }
   }
   map.redraw();
+}
+
+// why a storm placed by hand did not start (sim._place_start), on the map for 12 s; not again for one already said
+let placeNoteTimer = 0;
+function showPlaceNote(st, first) {
+  const n = st.place_note, key = n ? `${st.run_id}:${n.id}` : '';
+  if (key === S.placeNote) return;
+  S.placeNote = key;
+  if (!n || first) return;
+  $('placenote').textContent = n.text;
+  $('placenote').classList.remove('hidden');
+  clearTimeout(placeNoteTimer);
+  placeNoteTimer = setTimeout(() => $('placenote').classList.add('hidden'), 12000);
 }
 
 function setStatus(cls, text) {
@@ -1418,6 +1432,7 @@ function drawOverlay(g, m) {
     const [x, y] = m.toScreen(s.x / 1000, s.y / 1000);
     g.strokeStyle = '#f2b84b'; g.lineWidth = 1.5;
     g.beginPath(); g.moveTo(x - 6, y); g.lineTo(x + 6, y); g.moveTo(x, y - 6); g.lineTo(x, y + 6); g.stroke();
+    if (s.waiting) { g.fillStyle = '#f2b84b'; g.font = '11px Segoe UI'; g.fillText('waiting for GPU memory', x + 8, y + 14); }
     if (s.vx !== undefined && (s.vx || s.vy)) {
       const L = 15 * 60 / 1000 * m.scale;
       g.beginPath(); g.moveTo(x, y); g.lineTo(x + s.vx * L, y - s.vy * L); g.stroke();
@@ -2041,7 +2056,7 @@ async function onMapClick(x, y, e) {
     if (a && (st.x < a[0] || st.x > a[2] || st.y < a[1] || st.y > a[3]) &&
         !confirm('This run has a fixed-size domain: storms start only inside the dotted box. It shifts to take ' +
                  'one outside it only if its storms still fit (the Log says if not). Try anyway?')) return;
-    if (runActive()) await api('/api/run/storm', st);
+    if (runActive()) { try { await api('/api/run/storm', st); } catch (e) { alert('Place a cell: ' + e.message); } }
     else { S.setup.storms.push(st); renderLists(); }
   } else if (S.tool === 'nudger') {
     if (!runActive()) { alert('Nudgers go at the storms of a running run.'); return; }

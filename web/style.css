@@ -582,6 +582,7 @@ aside#panel { width: 434px; min-width: 434px; flex-direction: row; }
 #mapbar .pop-panel input[type=number] { height:28px; min-width:60px; }
 #mapbar .pop.open { z-index:10; }
 #mapbar .mb-box:has(.pop.open) { z-index:12; }
+#placenote { top:calc(var(--hintTop,108px) + 44px); max-width:min(520px, calc(100% - 24px)); width:max-content; border-radius:9px; pointer-events:none; }
 #toolhint { top:var(--hintTop,108px); max-width:calc(100% - 24px); width:max-content; border-radius:9px; pointer-events:none; }
 #readout { max-width:184px; white-space:pre-wrap; overflow-wrap:anywhere; }
 .panel-main, .panel-main .tab { min-height:0; }

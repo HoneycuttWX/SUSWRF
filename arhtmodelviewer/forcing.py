@@ -527,7 +527,9 @@ class StormStart:
     applied: bool = False          # bubbles: already added
     why: str = ""                  # what started it ("warm sector", "cold front #1", "tower" = a satellite)
     waiting: bool = False          # no GPU memory for its patch yet (the engine tries again)
+    give_up: float = 0.0           # model time a waiting start placed by hand is dropped (engine.HAND_WAIT)
     retry_at: float = 0.0          # model time of the next try (0: never had to wait)
+    hand: bool = False             # placed by the user: it keeps its whole push while it waits for memory
     rmw: float = 0.0               # vortex: radius of maximum wind (m); radius = its outer radius, strength = vmax
     # a nudge's shape (thermal clusters, sim._thermal_cluster): stretched aspect : 1 along angle (rad), a lumpy
     # outline (lobes 0..0.5), leaning tilt_x / tilt_y m per m up, 3-D noise (0..1) roughening it, with its seed
@@ -556,12 +558,12 @@ class StormStart:
     def to_json(self) -> dict:
         return {"id": self.id, "x": self.x, "y": self.y, "t0": self.t0, "kind": self.kind,
                 "radius": self.radius, "strength": self.strength, "duration": self.duration,
-                "vx": self.vx, "vy": self.vy, "why": self.why, "waiting": self.waiting, "rmw": self.rmw}
+                "vx": self.vx, "vy": self.vy, "why": self.why, "waiting": self.waiting, "hand": self.hand, "rmw": self.rmw}
 
 
 def apply_nudging(patch, starts: list[StormStart], t: float, dt: float) -> None:
     import cupy as cp
-    act = [s for s in starts if s.kind == "nudge" and s.t0 <= t <= s.t1]
+    act = [s for s in starts if s.kind == "nudge" and s.t0 <= t <= s.t1 and not (s.hand and s.waiting)]
     if not act:
         return
     sh = lambda s, n, d: getattr(s, n, d)           # starts saved before the shapes have none
@@ -582,7 +584,7 @@ def apply_nudging(patch, starts: list[StormStart], t: float, dt: float) -> None:
 def apply_tendency(patch, starts: list[StormStart], t: float, dt: float) -> None:
     """Flournoy & Rasmussen (2023) tendency nudging: heat theta' by S0 R Z T dt (kernel heat_tendency)."""
     import cupy as cp
-    act = [s for s in starts if s.kind == "tendency" and s.t0 <= t <= s.t1]
+    act = [s for s in starts if s.kind == "tendency" and s.t0 <= t <= s.t1 and not (s.hand and s.waiting)]
     if not act:
         return
     ev = np.array([[s.x, s.y, s.vx, s.vy, s.t0, s.t0 + min(max(s.ramp, 0.0), s.duration), s.t1,

@@ -199,6 +199,7 @@ VRAM_SHARE = 0.72       # of the card's own memory this run may hold in all (its
 # page draws its WebGL on the same card, and a card filled to 86 % leaves it too little (sim.Simulation._gpu_mode)
 GPU_MODES = {"balanced": (VRAM_SHARE, 0.75),    # (share of the card's memory in all, share of the free memory taken)
              "max": (0.86, 0.88)}        # (not 0.95: Windows pages a full card out to shared RAM, ~100x slower)
+HAND_WAIT = 3600.0       # s of model time a storm placed by hand waits for GPU memory before it is given up
 _GPU_MODE = {"name": "balanced", "share": VRAM_SHARE, "free": 0.75}
 
 
@@ -260,7 +261,7 @@ def _pool_used_bytes() -> int:
         return 0
 
 
-def _vram_cells(cell_bytes: float = CELL_BYTES, base: int = 0) -> int:
+def _vram_cells(cell_bytes: float = CELL_BYTES, base: int = 0, share: float | None = None) -> int:
     """The most cells the card's physical memory holds (vram_share() of it, less CUDA's own and the
     arrays that are not patches').  Windows lets a program run past its GPU's memory into shared system
     RAM, so "free" device memory can read more than the card has; there the model runs ~100x slower (a
@@ -269,7 +270,7 @@ def _vram_cells(cell_bytes: float = CELL_BYTES, base: int = 0) -> int:
     total = _vram_total()
     if not total:
         return 1 << 62
-    return max(0, int((vram_share() * total - CONTEXT_BYTES - base) / cell_bytes))
+    return max(0, int(((share or vram_share()) * total - CONTEXT_BYTES - base) / cell_bytes))
 
 
 _REFUSED = object()      # Engine._place: patches at their size limit cannot take a storm start
@@ -512,6 +513,9 @@ class Engine:
         self.nstep = 0
         self.patches: list[Patch] = []
         self.starts: list[forcing.StormStart] = []
+        self.hand_max = False                  # storms placed by hand may use the "max" share (sim._gpu_mode)
+        self._placing_hand = False             # one is being given its patch now
+        self._retrying = False                 # ... again, after it had to wait
         self._next_start_id = 1
         self.tracks = interactions.Tracks()    # every deep updraft, minute by minute (manage)
         self.track_w = None                    # (x, y) -> m/s a deep updraft there needs to be followed (12 if None)
@@ -1607,7 +1611,7 @@ class Engine:
         if not self._ensure_covered(s):
             self.starts.remove(s)
             return None
-        self.note("start", f"storm start #{s.id} ({s.kind}) at "
+        self.note("start", f"storm start #{s.id} ({s.kind}{', waiting for GPU memory' if s.waiting else ''}) at "
                            f"({s.x / 1000:.0f}, {s.y / 1000:.0f}) km, t0={s.t0:.0f} s")
         return s
 
@@ -1751,6 +1755,13 @@ class Engine:
         """A patch for a storm start.  False: refused (a fixed-size domain, or patches at their
         size limit, cannot hold it with their storms).  A start the GPU memory cannot take now
         waits (``s.waiting``) and is tried again as memory frees up (_retry_waiting)."""
+        self._placing_hand, self._retrying = s.hand, s.hand and s.retry_at > 0.0
+        try:
+            return self._cover(s)
+        finally:
+            self._placing_hand = self._retrying = False
+
+    def _cover(self, s: forcing.StormStart) -> bool:
         if self.fixed:
             return self._cover_fixed(s)
         if getattr(self, "window_mode", False) and not self._window_take(s):
@@ -1772,19 +1783,25 @@ class Engine:
 
     def _wait_for_memory(self, s: forcing.StormStart) -> None:
         if s.retry_at == 0.0:
-            self.note("memory", f"storm start #{s.id} waits for GPU memory (tried again every 5 min while its "
-                                "push lasts)")
+            self.note("memory", f"storm start #{s.id} waits for GPU memory (tried again every "
+                                + (f"minute for {HAND_WAIT / 60:.0f} min, then it starts with its whole push)" if s.hand
+                                   else "5 min while its push lasts)"))
+            s.give_up = self.t + HAND_WAIT
         s.waiting = True
-        s.retry_at = self.t + 300.0
+        s.retry_at = self.t + (60.0 if s.hand else 300.0)
 
     def _retry_waiting(self) -> None:
-        """Storm starts that found no GPU memory get it once memory frees up, while their push lasts."""
+        """Storm starts that found no GPU memory get it once memory frees up, while their push lasts.  One placed by
+        hand waits HAND_WAIT and has its whole push still to come: its clock starts when it gets its patch."""
         for s in list(self.starts):
+            if s.waiting and s.hand:
+                s.t0 = max(s.t0, self.t)
             if not s.waiting or self.t < max(s.retry_at, self._mem_full_until):
                 continue
             s.waiting = False
-            if self.t > s.t1 - 120.0:
-                self.note("memory", f"storm start #{s.id} never got GPU memory before its push ended: not started")
+            if self.t > (s.give_up if s.hand else s.t1 - 120.0):
+                self.note("memory", f"storm start #{s.id} never got GPU memory "
+                                    f"{'in time' if s.hand else 'before its push ended'}: not started")
                 self.starts.remove(s)
             elif not self._ensure_covered(s):
                 self.starts.remove(s)
@@ -2027,7 +2044,21 @@ class Engine:
 
     def _fits_budget(self, rect: Rect, replacing: list) -> bool:
         others = sum(q.rect.cells for q in self.patches if q not in replacing)
-        return (others + rect.cells) * self.env.grid.nz <= self.opt.max_cells
+        cells = (others + rect.cells) * self.env.grid.nz
+        # a layout no bigger than the one running always fits: the budget can come down below what the run holds (the
+        # chase page opened), and its patches must still move with their storms
+        return cells <= max(self.opt.max_cells, self.total_cells()) or self._fits_hand(cells)
+
+    def _fits_hand(self, cells: int) -> bool:
+        """Whether a storm placed by hand may take the layout to ``cells``: up to the "max" share of the card, also
+        while the run itself is held to the balanced one (the chase page is open), if that memory is really free.
+        Without it, opening the chase page stopped every new storm in a run that had filled more than that."""
+        if not (self._placing_hand and self.hand_max and self._auto_budget) or self.t < self._mem_full_until:
+            return False
+        share, free = GPU_MODES["max"]
+        if cells > _vram_cells(self._cell_bytes, self._pool_base, share):
+            return False
+        return (cells - self.total_cells()) * self._cell_bytes <= free * _gpu_free_bytes()
 
     def _commit(self, rect: Rect, members: list, reason: str) -> Patch | None:
         """Put one patch on ``rect`` holding the contents of ``members``
@@ -2039,6 +2070,8 @@ class Engine:
         if getattr(self, "window_mode", False) and self.window is not None:
             rect = self._window_clip(rect)       # (storm patches in a fixed domain: never past its window)
         if not self._fits_budget(rect, members):
+            if self._retrying:                       # (said when it first had to wait)
+                return None
             self.note("memory", f"{reason}: a {rect.nx}x{rect.ny} patch would exceed the GPU "
                                 f"budget ({self.opt.max_cells / 1e6:.1f} M cells, {self.total_cells() / 1e6:.1f} M "
                                 "in use); keeping the current layout")
@@ -3136,7 +3169,7 @@ class Engine:
         self._update_airmass()
         # bubbles due now
         for s in self.starts:
-            if s.kind == "bubble" and not s.applied and s.t0 <= self.t:
+            if s.kind == "bubble" and not s.applied and not s.waiting and s.t0 <= self.t:
                 for p in self.patches:
                     if p.rect.intersects(self._start_rect(s)):
                         forcing.apply_bubble(p, s)

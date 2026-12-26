@@ -1,3 +1,20 @@
+# 3.4.12 | Placed storms start again when the graphics card is full
+
+A fix for a bug report: storms could not be added once the run had started. The report had no log, so this is the likely cause, not a confirmed one. The model's physics and the chase graphics are unchanged.
+
+### Placing storms during a run
+
+- With the chase page open on this PC, a storm you place may use the "maximum" GPU share (86 % of the card) if that memory is really free. Since 3.4.6 opening the page cut the limit to 72 %, and a run already holding more than that could start no new storm. Automatic storms keep the lower limit. This applies with the GPU setting on maximum, the default.
+- If the card is really full, a placed storm waits for up to an hour of model time and is tried again every minute. It then starts with its whole push. Before, the push ran out while it waited, and a warm bubble was lost at once.
+- The map says why a placed storm is waiting or was refused, and marks it "waiting for GPU memory". Before, only the log said so, right after saying that the storm had started.
+- A run holding more than its limit can still move its patches with their storms, as long as they do not grow.
+
+### Known issues
+
+- Not tested: chase mode open on a real 12 GB card that is full (a smaller card was simulated), and what a placed storm's extra memory does to the chase frame rate.
+- In a fixed domain, a storm too far from the others is still refused. The map is meant to say so now; that message was not tried in the page.
+- A run over its limit can fill the log with "would exceed the GPU budget" lines, as before.
+
 # 3.4.11 | Rounder tornadoes, a faster first start, real debris, bug reports
 
 ### Tornadoes and clouds

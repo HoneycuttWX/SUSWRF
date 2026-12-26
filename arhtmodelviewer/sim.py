@@ -641,6 +641,7 @@ class Simulation:
         self._az_hist = {}              # auto zoom: storm id -> deque of (t, Vrot) from the warnings' looks
         self._az_zooms = {}             # the auto zoom's own zooms: zoom id -> {storm, born, alive} (model s)
         self.gov = None                 # speedgov.SpeedGovernor while the run has a speed target
+        self.place_note = None          # why the last storm placed by hand did not start: {"id", "text"}
         self.chase_page_at = 0.0        # time.monotonic() of this PC's chase page's last poll while open and visible
         self.host_page_at = 0.0         # time.monotonic() of this PC's chase page's last "I'm driving" poll (0: never)
         self._fields_every = RADAR_FIELDS_EVERY   # s of model time between radar field rebuilds (real-time chase trims it)
@@ -1511,8 +1512,20 @@ class Simulation:
             ramp = float(kw.get("ramp", min(300.0, 0.4 * dur)))
             self._thermal_cluster(x, y, rh, wt, ramp, dur, vx, vy, "placed", t0=t0)
             return
-        s = StormStart(x=x, y=y, t0=t0, kind=kind, radius=rh, strength=wt, duration=dur, vx=vx, vy=vy)
-        self.engine.add_start(s)
+        self._place_start(StormStart(x=x, y=y, t0=t0, kind=kind, radius=rh, strength=wt, duration=dur, vx=vx, vy=vy,
+                                     hand=True))
+
+    def _place_start(self, s) -> None:
+        """A storm start placed by hand.  When it cannot start now the page says why (info's "place_note")."""
+        eng = self.engine
+        if eng.add_start(s) is None:
+            why = next((e["text"] for e in reversed(eng.events) if e["kind"] == "domain"), "it does not fit: not started")
+        elif s.waiting:
+            why = (f"storm start #{s.id} is waiting for GPU memory and starts when there is room. To make room, remove "
+                   "a tornado zoom or a patch you do not need (Storms tab)")
+        else:
+            return
+        self.place_note = {"id": s.id, "text": why[0].upper() + why[1:]}
 
     def _add_tendency(self, kw, x, y, vx, vy):
         """A Flournoy & Rasmussen (2023) heat source riding with the storm motion: S0 (K/s, "strength",
@@ -1534,8 +1547,8 @@ class Simulation:
             end = peak + 20.0
         t0 = float(kw.get("t0", self.engine.t if self.engine else 0.0))
         s = StormStart(x=x, y=y, t0=t0, kind="tendency", radius=rw, zc=zw, depth=hd, strength=s0,
-                       ramp=60.0 * peak, duration=60.0 * end, vx=vx, vy=vy)
-        self.engine.add_start(s)
+                       ramp=60.0 * peak, duration=60.0 * end, vx=vx, vy=vy, hand=True)
+        self._place_start(s)
 
     # ------------------------------------------------------------ nudgers
     NUDGER_KEYS = ("at_min", "lead_min", "aim_km", "motion", "strength", "radius_km")
@@ -1665,7 +1678,7 @@ class Simulation:
         t = self.engine.t
         if self.synoptic is not None:
             return True                         # the weather goes on, and makes its own storms
-        if any(s.t1 + 60.0 >= t for s in self.engine.starts):
+        if any(s.t1 + 60.0 >= t or (s.hand and s.waiting) for s in self.engine.starts):
             return True
         if any(z.t_end > t for z in self.zones):
             return True
@@ -4733,6 +4746,8 @@ class Simulation:
         at = max(float(getattr(self, "chase_page_at", 0.0) or 0.0), float(getattr(self, "host_page_at", 0.0) or 0.0))
         page = at > 0.0 and time.monotonic() - at <= self.HOST_PAGE_STALE
         want = "max" if g.get("max", True) and not page else "balanced"
+        if self.engine is not None:
+            self.engine.hand_max = bool(g.get("max", True))
         if engmod.set_gpu_mode(want) and apply and self.engine is not None:
             what = self.engine.apply_gpu_mode()
             why = ("this PC's chase page is open, so it keeps room on the card" if page and g.get("max", True)
@@ -4804,6 +4819,7 @@ class Simulation:
                               storm=next(iter(self._az_zooms.values()))["storm"] if self._az_zooms else None),
             "lows": [lo.to_json(self.boundaries) for lo in self.lows],
             "chase_record": self.chase_rec.status(),
+            "place_note": self.place_note,
             "uh_peak": self.uh_peaks[-1] if self.uh_peaks else None,
         }
         if self.syn_progress is not None:
