@@ -366,7 +366,7 @@ def _pointer(a) -> int:
 def pack_args(args) -> tuple[ctypes.Array, list]:
     """(void* array, keep-alive list) for cuLaunchKernel-style arguments, CuPy's conversions:
     arrays pass their data pointer, NumPy scalars and 0-d host (NumPy, not stand-in) arrays their
-    bytes -- a structured one is a C struct passed by value, as CuPy does (the radar's SweepArgs) --
+    bytes -- a structured one (also as an array of one) is a C struct passed by value, as CuPy does (the radar's SweepArgs) --
     Python int/float/bool as int64/float64/bool."""
     n = len(args)
     slots = ctypes.create_string_buffer(16 * max(n, 1))
@@ -375,7 +375,9 @@ def pack_args(args) -> tuple[ctypes.Array, list]:
     keep = [slots]
     for k, a in enumerate(args):
         off = 16 * k
-        by_value = isinstance(a, np.generic) or (type(a) is np.ndarray and a.ndim == 0)
+        # (a structured host array of one item too: ArWen's rk_bookkeeping table, 64 rows of addresses in a struct)
+        by_value = isinstance(a, np.generic) or (type(a) is np.ndarray and (
+            a.ndim == 0 or (a.size == 1 and a.dtype.kind == "V")))
         if isinstance(a, np.ndarray) and not by_value:
             struct.pack_into("<Q", slots, off, _pointer(a))
         elif by_value:
@@ -621,11 +623,13 @@ def _parse_params(text: str):
 
 
 def _is_dtype(name: str) -> bool:
+    if len(name) == 1:                       # a placeholder, as in CuPy (NumPy reads V as void, U as text, f as float32)
+        return False
     if name in _CTYPES:
         return True
     try:
         np.dtype(name)
-        return name not in ("T", "U", "S")
+        return True
     except TypeError:
         return False
 

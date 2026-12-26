@@ -30,6 +30,17 @@ def threads() -> int:
     return max(1, os.cpu_count() or 1)
 
 
+def no_gpu_images() -> None:
+    """ArWen 3.1 puts its ready-made NVIDIA kernel images in front of CuPy's compiler at the first kernel it asks for.
+    The processor has no use for them (and must never be handed one): that step does nothing here."""
+    try:
+        from gpuwm.core import device_cache
+    except ImportError:                      # ArWen not installed (yet), or one without that step
+        return
+    if hasattr(device_cache, "_install_prebuilt_images"):
+        device_cache._install_prebuilt_images = lambda: None
+
+
 def compiler_available() -> bool:
     import importlib.util
     return importlib.util.find_spec("ziglang") is not None

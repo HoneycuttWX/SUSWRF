@@ -1,6 +1,8 @@
 """cupy.cuda.runtime on the CPU: the processor as device 0, host RAM as its memory."""
 from __future__ import annotations
 
+import ctypes
+
 is_hip = False
 cudaLimitStackSize = 0
 cudaLimitPrintfFifoSize = 1
@@ -12,6 +14,7 @@ cudaMemcpyHostToDevice = 1
 cudaMemcpyDeviceToHost = 2
 cudaMemcpyDeviceToDevice = 3
 cudaMemcpyDefault = 4
+memcpyHostToHost, memcpyHostToDevice, memcpyDeviceToHost, memcpyDeviceToDevice, memcpyDefault = range(5)
 _LIMITS = {cudaLimitStackSize: 1024, cudaLimitPrintfFifoSize: 1 << 20, cudaLimitMallocHeapSize: 8 << 20}
 
 
@@ -58,6 +61,22 @@ def getDeviceProperties(device: int = 0) -> dict:
 
 def memGetInfo() -> tuple[int, int]:
     return _ram()
+
+
+def memcpy(dst: int, src: int, size: int, kind: int = memcpyDefault) -> None:
+    ctypes.memmove(int(dst), int(src), int(size))        # "device" memory is ordinary memory
+
+
+def memcpyAsync(dst: int, src: int, size: int, kind: int = memcpyDefault, stream: int = 0) -> None:
+    ctypes.memmove(int(dst), int(src), int(size))
+
+
+def memset(ptr: int, value: int, size: int) -> None:
+    ctypes.memset(int(ptr), int(value), int(size))
+
+
+def memsetAsync(ptr: int, value: int, size: int, stream: int = 0) -> None:
+    ctypes.memset(int(ptr), int(value), int(size))
 
 
 def deviceSynchronize() -> None:

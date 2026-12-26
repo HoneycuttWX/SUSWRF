@@ -2,8 +2,9 @@
 
 - Updated code to utilize ArWen 3.1.1
 - Changed vertical advection to 5th order for momentum, scalar variables.
-- Momentum advection now utilizes the WENO scheme. WENO for moisture and scalars is optional (Physics tab, off by default): with it on, 1 km test storms died out much too soon.
+- WENO for moisture and scalars is optional (Physics tab, off by default): with it on, 1 km test storms died out much too soon.
 - Time off-centering coefficient in the vertically implicit acoustic solver now has a slight forward-in-time bias.
+- Fixed running without an NVIDIA card (processor mode): it crashed on the first model step, in 3.4.12 too.
 
 # 3.4.12 | Placed storms start again when the graphics card is full
 

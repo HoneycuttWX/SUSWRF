@@ -75,6 +75,7 @@ def activate(requested: str | None = None) -> str:
         shim = str(cpu.SHIM)
         if shim not in sys.path:
             sys.path.insert(0, shim)
+        cpu.no_gpu_images()
     NAME = name
     os.environ[ENV] = name                 # child processes (the server's engine) follow
     if name == "cuda" and _rocm():
