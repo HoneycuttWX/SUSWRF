@@ -2981,62 +2981,72 @@ const Chase = (() => {
             `<button data-copy="${esc(link)}">Copy link</button> <button data-copy="${esc(link + '?code=' + ns.code)}">Copy link with the code in it</button>` +
             `<p>Anyone with the link still needs the code (unless you send the one with the code in it). A new link each time you start it.</p>`
           : busy ? '<p>Starting a free Cloudflare tunnel… (the first time it downloads Cloudflare’s cloudflared, ~60 MB, once)</p>'
-          : `<p>A free Cloudflare quick tunnel gives you an https link to chase mode only: the rest of the viewer stays private.${t.state === 'error' ? ` <span style="color:#ffb347">Last try: ${esc(t.error)}</span>` : ''}</p>`) +
+          : `<p>A free Cloudflare quick tunnel gives you an https link to chase mode only: the rest of the viewer stays private.${t.state === 'error' ? ` <span class="warn">Last try: ${esc(t.error)}</span>` : ''}</p>`) +
       `<button id="tunBtn">${on || busy ? 'Stop the internet link' : 'Start the internet link'}</button>`;
   }
   const esc = t => String(t).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
-  // the Multiplayer tab
-  async function fillMulti() {
+  // the Multiplayer tab: written only when it would read differently, so focus and a click under way survive the timer.
+  // reset: something was pressed; the controls go back to what the state says, also when the page reads the same
+  let multiHtml = null;
+  async function fillMulti(reset) {
     const ns = Net.st, el = $('multi');
     if (!el) return;
     if (Net.local) await Net.hostStatus();
     const players = [...ns.others.values()];
     // (a spectator: Watch on each chaser instead of Ride along / Drive to)
     const spec = !!st.spec, tgt = spec && st.spec.mode === 'follow' ? st.spec.target : null;
-    const rows = players.map(o => `<li><span style="color:rgb(${o.color.map(v => Math.min(255, v + 80)).join(',')})">●</span> ${esc(o.name)}${Number.isFinite(o.sc) ? ` <span class="hint">${o.sc.toLocaleString()} pts</span>` : ''}${st.riding === o.id ? ' <span class="hint">(riding)</span>' : ''}${spec ? `${tgt === o.id ? ' <span class="hint">(watching)</span>' : ''} <button data-watch="${o.id}">${tgt === o.id ? 'Watching' : 'Watch'}</button>` : ` <button data-ride="${o.id}">${st.riding === o.id ? 'Leave car' : 'Ride along'}</button> <button data-go="${o.id}">Drive to</button>`}</li>`).join('');
+    const rows = players.map(o => `<li><i class="dot" style="color:rgb(${o.color.map(v => Math.min(255, v + 80)).join(',')})"></i> ${esc(o.name)}${Number.isFinite(o.sc) ? ` <span class="hint">${o.sc.toLocaleString()} pts</span>` : ''}${st.riding === o.id ? ' <span class="hint">(riding)</span>' : ''}${spec ? `${tgt === o.id ? ' <span class="hint">(watching)</span>' : ''} <button data-watch="${o.id}">${tgt === o.id ? 'Watching' : 'Watch'}</button>` : ` <button data-ride="${o.id}">${st.riding === o.id ? 'Leave car' : 'Ride along'}</button> <button data-go="${o.id}">Drive to</button>`}</li>`).join('');
     const where = ns.urls.length ? ns.urls.map(u => `<b>${esc(u)}</b>`).join(' or ')
       : '<b>http://&lt;this PC address&gt;:8830/chase</b> (the viewer needs --lan, which Atmos-WRF.cmd gives it)';
-    el.innerHTML = Net.local
+    let html = Net.local
       ? `<label class="chk"><input id="hostOn" type="checkbox" ${ns.hosting ? 'checked' : ''}> Let friends join (LAN or Tailscale)</label>` +
         (ns.hosting ? `<div class="code">${ns.code}</div><p>On your network (or a VPN such as Tailscale) friends open ${where} and type this code.</p>` +
                       '<button id="newCode">New code (kicks everyone)</button>' + tunnelHtml(ns)
                     : '<p>Off: nobody else can reach chase mode or the run.</p>')
       : `<p>Joined the host as <b>${esc(st.name)}</b>${spec ? ' (spectating)' : ''}.</p>`;
-    el.innerHTML += `<h3>Chasers</h3><ul class="plist">${spec ? '' : `<li>● ${esc(st.name)} (you)${scoreOn() ? ` <span class="hint">${Score.net().toLocaleString()} pts</span>` : ''}</li>`}${rows || (spec ? '<li>Nobody driving yet</li>' : '')}</ul>`;
+    html += `<h3>Chasers</h3><ul class="plist">${spec ? '' : `<li><i class="dot"></i> ${esc(st.name)} (you)${scoreOn() ? ` <span class="hint">${Score.net().toLocaleString()} pts</span>` : ''}</li>`}${rows || (spec ? '<li>Nobody driving yet</li>' : '')}</ul>`;
     // the spectators (the host's list, you among them; an older host or none joined: you alone) and whom they watch
     const sp = ns.spectators && ns.spectators.length ? ns.spectators : spec ? [{ id: ns.id, name: st.name, color: st.color, watch: tgt }] : [];
-    if (sp.length) el.innerHTML += `<h3>Watching</h3><ul class="plist">${sp.map(q => {
+    if (sp.length) html += `<h3>Watching</h3><ul class="plist">${sp.map(q => {
       const me = spec && q.id === ns.id, w = me ? tgt : q.watch, wo = w !== null && w !== undefined ? ns.others.get(w) : null;
       const what = wo ? esc(wo.name) : w === ns.id && w !== null ? 'you' : me && st.spec.mode === 'tornado' ? 'the tornado cam' : 'a free camera';
       const col = Array.isArray(q.color) ? `rgb(${q.color.map(v => Math.min(255, v + 80)).join(',')})` : 'var(--dim)';
-      return `<li><span style="color:${col}">◉</span> ${esc(q.name)}${me ? ' (you)' : ''} <span class="hint">· ${what}</span></li>`;
+      return `<li><i class="dot ring" style="color:${col}"></i> ${esc(q.name)}${me ? ' (you)' : ''} <span class="hint">· ${what}</span></li>`;
     }).join('')}</ul>`;
-    el.innerHTML += spec
+    html += spec
       ? '<h3>Drive</h3><p>A car of your own on the nearest road where you are watching (behind the chaser you follow).</p><button id="roleBtn">Start driving</button>'
       : '<h3>Spectate</h3><p>Leave your car and watch: follow the other chasers, fly a free camera or circle a tornado.</p><button id="roleBtn">Spectate</button>';
+    if (html === multiHtml) {
+      if (reset) {
+        for (const b of el.querySelectorAll('button')) b.disabled = false;
+        if ($('hostOn')) $('hostOn').checked = !!ns.hosting;
+      }
+      return;
+    }
+    multiHtml = el.innerHTML = html;
     const on = $('hostOn');
-    if (on) on.onchange = async () => { try { await Net.host(on.checked); } catch (e) { say(e.message, 3000); } fillMulti(); };
+    if (on) on.onchange = async () => { try { await Net.host(on.checked); } catch (e) { say(e.message, 3000); } fillMulti(true); };
     const tb = $('tunBtn');
     if (tb) tb.onclick = async () => {
       tb.disabled = true;
       try { await Net.tunnel(!(ns.tunnel && ['on', 'starting'].includes(ns.tunnel.state))); } catch (e) { say(e.message, 3000); }
-      fillMulti();
+      fillMulti(true);
     };
     for (const b of el.querySelectorAll('[data-copy]')) b.onclick = async () => {
       try { await navigator.clipboard.writeText(b.dataset.copy); say('Copied', 1000); } catch (e) { prompt('Copy this:', b.dataset.copy); }
     };
     const nc = $('newCode');
-    if (nc) nc.onclick = async () => { await Net.host(true, true); fillMulti(); };
+    if (nc) nc.onclick = async () => { await Net.host(true, true); fillMulti(true); };
     const rb = $('roleBtn');
-    if (rb) rb.onclick = async () => { rb.disabled = true; await (st.spec ? startDriving() : startSpectating()); fillMulti(); };
-    for (const b of el.querySelectorAll('[data-watch]')) b.onclick = () => { if (st.spec) specWatch(+b.dataset.watch); fillMulti(); };
+    if (rb) rb.onclick = async () => { rb.disabled = true; try { await (st.spec ? startDriving() : startSpectating()); } finally { fillMulti(true); } };
+    for (const b of el.querySelectorAll('[data-watch]')) b.onclick = () => { if (st.spec) specWatch(+b.dataset.watch); fillMulti(true); };
     for (const b of el.querySelectorAll('[data-ride]')) b.onclick = () => {
       const id = +b.dataset.ride;
-      if (st.riding === id) { toggleFoot(); fillMulti(); return; }
+      if (st.riding === id) { toggleFoot(); fillMulti(true); return; }
       const o = (st.lastOthers || []).find(o => o.id === id) || Net.others().find(o => o.id === id);
       if (!o) { say('Waiting for player position…', 1500); return; }
       rideIn(o);
-      fillMulti();
+      fillMulti(true);
     };
     for (const b of el.querySelectorAll('[data-go]')) b.onclick = () => {
       if (st.foot) { say('Get back in the car (F) to teleport', 2000); return; }
@@ -3616,18 +3626,19 @@ const Chase = (() => {
     const kHint0 = $('keyHint').textContent;
     const bindHint = (m, warn) => { $('keyHint').textContent = m || kHint0; $('keyBar').classList.toggle('warn', !!warn); };
     let bindWait = null;
-    const kbdOf = d => [...document.querySelectorAll(`kbd[data-code="${d}"]`)];
+    // (the key caps beside settings, .keyhint, only show the key: it is changed on the Controls page, where the hint is)
+    const kbdOf = d => [...document.querySelectorAll(`#tabControls kbd[data-code="${d}"]`)];
     const labelKeys = () => {
       for (const k of document.querySelectorAll('kbd[data-code]')) {
         const d = k.dataset.code;
         k.textContent = (k.dataset.shift ? '⇧' : '') + keyLabel(d);
         k.classList.toggle('moved', keyBound(d) !== d);
-        k.title = `${(KEY_BIND.find(a => a[0] === d) || [0, ''])[1]}: click to change`;
+        k.title = k.classList.contains('keyhint') ? 'This key changes the setting too' : `${(KEY_BIND.find(a => a[0] === d) || [0, ''])[1]}: click to change`;
       }
     };
     bindCancel = () => { if (!bindWait) return; bindWait = null; for (const k of document.querySelectorAll('kbd.wait')) k.classList.remove('wait'); labelKeys(); bindHint(); };
     bindReset = () => { bindCancel(); keyBinds = {}; keySave(); labelKeys(); bindHint('Every key back to its default'); };
-    for (const k of document.querySelectorAll('kbd[data-code]')) k.onclick = () => {
+    for (const k of document.querySelectorAll('#tabControls kbd[data-code]')) k.onclick = () => {
       const d = k.dataset.code, a = KEY_BIND.find(x => x[0] === d);
       if (!a) return;
       bindCancel();
@@ -3694,7 +3705,7 @@ const Chase = (() => {
     for (const b of navs) b.onclick = () => openPage(b);
     srch.oninput = findSetting;
     srch.onkeydown = e => { if (e.code === 'Escape') { e.stopPropagation(); if (srch.value) { srch.value = ''; findSetting(); } else srch.blur(); } };
-    // each setting's description (its tooltip) shown under its name; hovering the name shows all of it
+    // each setting's description (its tooltip) shown under its name
     for (const [r] of rows) {
       const l = r.querySelector('.lbl');
       if (l && l.title && !l.querySelector('.desc')) { const d = document.createElement('span'); d.className = 'desc'; d.textContent = l.title; l.appendChild(d); }
@@ -3726,8 +3737,8 @@ const Chase = (() => {
     // 3.4.3: Storm data (key 1): what a chaser reads off the laptop in the passenger seat -- a big radar round you, the
     // model's ingredients where you are (chase.py env: CAPE, shear, helicity, the composites, a hodograph), the storm
     // cells near you and where they are going, and each tornado's wind and pressure over its life.  Drawn only while
-    // the page is open: the radar every tick, the rest about once a second; the ingredients are asked for every 20 s
-    // at most, or once you have moved 2 km.
+    // the page is open: the radar when something on it changed (looked at every tick), the rest about once a second and
+    // only where it reads differently; the ingredients are asked for every 20 s at most, or once you have moved 2 km.
     {
       const DPROD = [['REF', 'REF'], ['VEL', 'VEL'], ['SRV', 'SRV'], ['RHO', 'CC'], ['ZDR', 'ZDR'], ['cref', 'CREF'], ['uh25', 'UH 2–5'],
                      ['vort', 'Vort'], ['pprime', 'p′'], ['thp', 'θ′'], ['none', 'Off']];
@@ -3737,7 +3748,8 @@ const Chase = (() => {
                       'rgba(255,90,90,.12)', 'rgba(215,100,255,.15)'];
       const HODO_COL = z => (z <= 1 ? '#ff5a5a' : z <= 3 ? '#5ee08a' : z <= 6 ? '#ffd23a' : '#4fd8ff');
       const D = { R: 25, slow: 0, env: null, envErr: '', envBusy: false, envAt: -1e9, envNext: 0, envP: null, envKey: '',
-                  radHover: null, radLbl: '', radHov: '', tor: null, torUser: false, torHover: null, torDirty: false, chipKey: '' };
+                  radHover: null, radLbl: '', radHov: '', tor: null, torUser: false, torHover: null, torDirty: false, chipKey: '',
+                  radSig: null, radAt: null, geoRun: undefined, geo: '', torGeo: '', segKey: '', hodoSig: null, torSig: null };
       try { const r = +localStorage.getItem('chase.radR'); if (DRANGE.includes(r)) D.R = r; } catch (e) { /* private */ }
       const num = x => x !== null && x !== undefined && Number.isFinite(+x);
       const isMph = () => st.units === 'mph';
@@ -3757,16 +3769,23 @@ const Chase = (() => {
         g.fillStyle = col; g.fillText(t, x, y);
       };
       const nice = x => { const e = 10 ** Math.floor(Math.log10(Math.max(1e-9, x))), f = x / e; return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * e; };
+      const sameSig = (p, q) => !!p && p.length === q.length && p.every((x, i) => Object.is(x, q[i]));
+      const sizeOf = cv => { const r = cv.getBoundingClientRect(); return [r.width, r.height, window.devicePixelRatio || 1]; };
+      const put = (el, h) => { if (el.pageHtml !== h) { el.pageHtml = h; el.innerHTML = h; } };
       const minus = x => `${x < 0 ? '−' : ''}${Math.abs(Math.round(x))}`;
 
       // ---- the radar: the minimap's product (shared with it on purpose), its own range
       const prodEl = $('radProd'), rangeEl = $('radRange'), radCv = $('radCv');
       prodEl.innerHTML = DPROD.map(([k, l]) => `<button type="button" data-v="${k}">${l}</button>`).join('');
       rangeEl.innerHTML = DRANGE.map(r => `<button type="button" data-v="${r}">${r} km</button>`).join('');
+      const LOOP_ICON = on => `<svg viewBox="0 0 16 16" aria-hidden="true">${on ? '<path d="M5.5 3.5v9M10.5 3.5v9"/>' : '<path d="M5 3.2v9.6l7.5-4.8z"/>'}</svg>Loop`;
       const chipSync = () => {
+        const key = `${st.vis.mmProduct}|${D.R}|${MiniMap.st.loop.on}`;
+        if (key === D.segKey) return;
+        D.segKey = key;
         for (const b of prodEl.children) b.classList.toggle('on', b.dataset.v === st.vis.mmProduct);
         for (const b of rangeEl.children) b.classList.toggle('on', +b.dataset.v === D.R);
-        $('radLoop').textContent = MiniMap.st.loop.on ? '⏸ Loop' : '▶ Loop';
+        $('radLoop').innerHTML = LOOP_ICON(MiniMap.st.loop.on);
       };
       prodEl.onclick = e => { const b = e.target.closest('button'); if (!b) return; st.vis.mmProduct = b.dataset.v; show(); save(); chipSync(); };
       const setR = r => { D.R = r; try { localStorage.setItem('chase.radR', String(r)); } catch (e) { /* private */ } chipSync(); };
@@ -3779,9 +3798,40 @@ const Chase = (() => {
       }, { passive: false });
       radCv.onmousemove = e => { const r = radCv.getBoundingClientRect(); D.radHover = [e.clientX - r.left, e.clientY - r.top]; };
       radCv.onmouseleave = () => { D.radHover = null; };
-      const radDraw = () => {
-        const [g, S] = fit(radCv), a = activeActor(), v = st.vis;
-        g.fillStyle = '#0b1118'; g.fillRect(0, 0, S, S);
+      // everything the radar's picture is made of: the same list, the same picture. The run is a new object at every
+      // poll (its lines are read once each); minimap.js replaces its map picture, frame list and product data as they
+      // arrive. You and the tornadoes count as moved past a quarter of a pixel. The loop's frame comes first.
+      const radState = a => {
+        const v = st.vis, M = MiniMap.st, b = M.bases.radar, d = M.data, f = M.frames, r = st.run || {};
+        const size = sizeOf(radCv), px = size[0] * Math.min(2, size[2]) / (2000 * D.R);
+        if (D.geoRun !== st.run) {
+          D.geoRun = st.run;
+          D.geo = JSON.stringify([(r.warnings || []).filter(w => w.active && w.poly).map(w => [w.kind, w.poly]),
+                                  liveCells().map(c => [c.id, c.x, c.y, c.vx, c.vy]), (r.radars || []).map(q => [q.icao, q.x, q.y])]);
+          D.torGeo = JSON.stringify((r.tornado_tracks || []).map(t => [t.id, (t.pts || []).map(p => [p[1], p[2]])]));
+        }
+        if (!a || !a.p) D.radAt = null;
+        else {
+          const yaw = Number.isFinite(a.yaw) ? a.yaw : 99, m = D.radAt;
+          if (!m || Math.hypot(a.p[0] - m[0], a.p[1] - m[1]) * px > 0.25 || Math.abs(yaw - m[2]) > 0.02) D.radAt = [a.p[0], a.p[1], yaw];
+        }
+        const pos = MiniMap.activeFrame().pos;
+        // (drawing also asks for new frames, every 4 s: due, then draw)
+        const due = v.mmProduct !== 'none' && !f.busy && performance.now() - f.at > 4000;
+        return [pos, ...size, D.radAt, D.R, st.units, v.mmBase, v.mmProduct, v.mmSite, v.mmOpacity, v.mmDim, v.markers, D.radHover,
+                b && b.img, b && b.box, b && b.key, d.key, d.busy, f.list, MiniMap.label(v.mmProduct), due ? {} : null, D.geo,
+                v.markers === 'on' ? D.torGeo + tornadoes().map(t => `${t.id},${Math.round(t.x * px * 4)},${Math.round(t.y * px * 4)}`).join(';') : ''];
+      };
+      const radTick = () => {
+        const a = activeActor(), was = radState(a);
+        if (sameSig(D.radSig, was)) return;
+        radDraw(a);
+        const now = radState(a);                       // (drawing takes up what had arrived; the loop moved on meanwhile: draw again)
+        D.radSig = now[0] === was[0] ? now : was;
+      };
+      const radDraw = a => {
+        const [g, S] = fit(radCv), v = st.vis;
+        g.fillStyle = '#0f0f10'; g.fillRect(0, 0, S, S);
         if (!a || !a.p) return;
         const cx = a.p[0], cy = a.p[1], R = D.R * 1000, sc = S / (2 * R), c0 = S / 2;
         const P = (x, y) => [c0 + (x - cx) * sc, c0 - (y - cy) * sc];
@@ -3872,7 +3922,7 @@ const Chase = (() => {
         const E = D.env, el = $('envBody'), mph = isMph();
         $('envSrc').textContent = E ? `${E.source || 'model'}${num(E.t) ? ' · model time ' + fmtT(E.t) : ''}${D.envP && !D.envBusy ? '' : ' · updating…'}` : '';
         if (!E) {
-          el.innerHTML = `<p class="dnone">${D.envErr ? 'Could not get the ingredients here (' + D.envErr.replace(/[<&]/g, '') + '); trying again shortly.' : 'Asking the model about the air where you are…'}</p>`;
+          put(el, `<p class="dnone">${D.envErr ? 'Could not get the ingredients here (' + D.envErr.replace(/[<&]/g, '') + '); trying again shortly.' : 'Asking the model about the air where you are…'}</p>`);
           return;
         }
         const dg = E.diag || {};
@@ -3896,7 +3946,7 @@ const Chase = (() => {
         };
         const tile = (l, v, c, t) => `<div class="tile ${c || ''}"${t ? ` title="${t}"` : ''}><span>${l}</span><b>${v}</b></div>`;
         const grp = (h, ts) => `<h5>${h}</h5><div class="tiles">${ts.join('')}</div>`;
-        el.innerHTML = (E.err ? `<p class="dnone">${String(E.err).replace(/[<&]/g, '')}</p>` : '') +
+        put(el, (E.err ? `<p class="dnone">${String(E.err).replace(/[<&]/g, '')}</p>` : '') +
           grp('Instability', [
             tile('SBCAPE', j(dg.sbcape), up(dg.sbcape, 1000, 2500, 4000), 'Surface-based CAPE'),
             tile('MLCAPE', j(dg.mlcape), up(dg.mlcape, 1000, 2500, 4000), 'Mixed-layer (lowest 100 hPa) CAPE'),
@@ -3933,15 +3983,11 @@ const Chase = (() => {
             tile('Bunkers RM', mot(dg.rm), '', 'Right-moving supercell motion (from / speed)'),
             tile('Bunkers LM', mot(dg.lm), '', 'Left-moving supercell motion (from / speed)'),
             tile('0–6 km mean', mot(dg.mean6), '', '0–6 km mean wind (from / speed)'),
-          ]);
+          ]));
       };
       // the hodograph: the wind profile from the ground to 10 km, coloured by layer, with the storm motions
       const hodoDraw = () => {
-        const [g, W, H] = fit($('hodoCv')), E = D.env, mph = isMph(), k = mph ? 1.94384 : 1;
-        g.clearRect(0, 0, W, H);
-        g.font = '12px Segoe UI'; g.textAlign = 'center';
-        if (!E || !E.hodo || !E.hodo.length) { g.fillStyle = '#627285'; g.fillText(D.envErr ? 'No hodograph' : 'Waiting for the model…', W / 2, H / 2); return; }
-        const dg = E.diag || {}, pts = E.hodo.filter(p => p && num(p[0]) && num(p[1]) && num(p[2]));
+        const E = D.env, mph = isMph(), k = mph ? 1.94384 : 1;
         // the nearest live cell's own motion, as the tracker has it: how the storm really moves next to Bunkers
         let obs = null;
         const a = activeActor();
@@ -3952,6 +3998,14 @@ const Chase = (() => {
             if (d < bd && (c.vx || c.vy)) { bd = d; obs = [c.vx, c.vy]; }
           }
         }
+        const sig = [...sizeOf($('hodoCv')), E, D.envErr, mph, String(obs)];
+        if (sameSig(D.hodoSig, sig)) return;
+        D.hodoSig = sig;
+        const [g, W, H] = fit($('hodoCv'));
+        g.clearRect(0, 0, W, H);
+        g.font = '12px Segoe UI'; g.textAlign = 'center';
+        if (!E || !E.hodo || !E.hodo.length) { g.fillStyle = '#8b8b91'; g.fillText(D.envErr ? 'No hodograph' : 'Waiting for the model…', W / 2, H / 2); return; }
+        const dg = E.diag || {}, pts = E.hodo.filter(p => p && num(p[0]) && num(p[1]) && num(p[2]));
         const uvOk = uv => uv && num(uv[0]) && num(uv[1]);
         let m = 0;
         for (const p of pts) m = Math.max(m, Math.hypot(p[1], p[2]) * k);
@@ -3984,7 +4038,7 @@ const Chase = (() => {
         const mark = (uv, col, t, sq) => {
           if (!uvOk(uv)) return;
           const s = Q(uv[0], uv[1]);
-          g.fillStyle = col; g.strokeStyle = '#0b1118'; g.lineWidth = 1.5; g.beginPath();
+          g.fillStyle = col; g.strokeStyle = '#0f0f10'; g.lineWidth = 1.5; g.beginPath();
           if (sq) g.rect(s[0] - 4, s[1] - 4, 8, 8); else g.arc(s[0], s[1], 4.5, 0, 7);
           g.fill(); g.stroke();
           halo(g, t, s[0] + 7, s[1] + 4, col);
@@ -3998,7 +4052,7 @@ const Chase = (() => {
       // ---- the storm cells near you: where, where to, and how close they come if you stay put
       const cellsDraw = () => {
         const a = activeActor(), el = $('cellTbl');
-        if (!a || !a.p) { el.innerHTML = '<p class="dnone">Nowhere to measure from yet.</p>'; return; }
+        if (!a || !a.p) { put(el, '<p class="dnone">Nowhere to measure from yet.</p>'); return; }
         const mph = isMph(), sp = x => (mph ? `${Math.round(x * 1.94384)} kt` : `${Math.round(x * 3.6)} km/h`);
         const rm = D.env && D.env.diag && D.env.diag.rm, rmOk = rm && num(rm[0]) && num(rm[1]) && Math.hypot(rm[0], rm[1]) > 0.5;
         const list = [];
@@ -4007,7 +4061,7 @@ const Chase = (() => {
           if (d <= 150000) list.push([d, c, dx, dy]);
         }
         list.sort((p, q) => p[0] - q[0]);
-        if (!list.length) { el.innerHTML = '<p class="dnone">No storm cells within 150 km.</p>'; return; }
+        if (!list.length) { put(el, '<p class="dnone">No storm cells within 150 km.</p>'); return; }
         let h = '<table class="dtable"><thead><tr><th>Storm</th><th>Where</th><th>Motion</th><th>Passes you</th><th>Updraft</th></tr></thead><tbody>';
         for (const [d, c, dx, dy] of list.slice(0, 8)) {
           const vx = c.vx || 0, vy = c.vy || 0, v2 = vx * vx + vy * vy, s = Math.sqrt(v2);
@@ -4026,7 +4080,7 @@ const Chase = (() => {
           }
           h += `<tr><td>#${c.id}</td><td>${fmtDist(d)} ${bearing(dx, dy)}</td><td>${mo}</td><td>${pass}</td><td>${num(c.w) ? Math.round(c.w) + ' m/s' : '–'}</td></tr>`;
         }
-        el.innerHTML = h + '</tbody></table>';
+        put(el, h + '</tbody></table>');
       };
 
       // ---- the tornadoes: each one's max wind and lowest p' over its life, like a figure in a paper
@@ -4040,9 +4094,12 @@ const Chase = (() => {
       torCv.onmousemove = e => { D.torHover = e.clientX - torCv.getBoundingClientRect().left; D.torDirty = true; };
       torCv.onmouseleave = () => { D.torHover = null; D.torDirty = true; };
       const torDraw = () => {
-        const [g, W, H] = fit(torCv), mph = isMph();
+        const mph = isMph(), tr = torList().find(t => String(t.id) === D.tor), pts = (tr && tr.pts) || [];
+        const sig = [...sizeOf(torCv), JSON.stringify(pts), mph, D.torHover];
+        if (sameSig(D.torSig, sig)) return;
+        D.torSig = sig;
+        const [g, W, H] = fit(torCv);
         g.clearRect(0, 0, W, H);
-        const tr = torList().find(t => String(t.id) === D.tor), pts = (tr && tr.pts) || [];
         if (!pts.length) { $('torRead').textContent = ''; return; }
         const L = 44, Rg = 50, T = 22, B = 24, pw = W - L - Rg, ph = H - T - B;
         const t0 = pts[0][0], tmax = Math.max(1, (pts[pts.length - 1][0] - t0) / 60);
@@ -4113,7 +4170,7 @@ const Chase = (() => {
                  (w === null ? '–' : `${Math.round(w)} m/s (${mph ? Math.round(w * 2.23694) + ' mph' : Math.round(w * 3.6) + ' km/h'}) · ${w < 29 ? 'below EF0' : 'EF' + efOf(w)}`) +
                  ` · p′ ${q === null ? '–' : minus(q) + ' hPa'}${res(p) === 0 ? ' · not resolved (estimated)' : ''}`;
         }
-        $('torRead').textContent = read;
+        if ($('torRead').textContent !== read) $('torRead').textContent = read;
       };
       const torUpdate = () => {
         const list = torList(), mph = isMph();
@@ -4135,7 +4192,7 @@ const Chase = (() => {
         }
         torDraw();
         const tr = list.find(t => String(t.id) === D.tor), pts = tr.pts || [];
-        if (!pts.length) { $('torStats').innerHTML = ''; return; }
+        if (!pts.length) { put($('torStats'), ''); return; }
         let wpk = 0, pmin = null, len = 0, wid = 0;
         for (let i = 0; i < pts.length; i++) {
           const p = pts[i];
@@ -4159,19 +4216,20 @@ const Chase = (() => {
           const dx = last[1] - a.p[0], dy = last[2] - a.p[1];
           h += tile('From you', `${fmtDist(Math.hypot(dx, dy))} ${bearing(dx, dy)}`, 'c3');
         }
-        $('torStats').innerHTML = h;
+        put($('torStats'), h);
       };
 
       // ---- the page's clock: nothing unless it is open
       const visible = () => st.started && !$('help').classList.contains('hidden') && !$('tabData').classList.contains('hidden');
       const tick = force => {
-        if (!visible()) return;
+        if (!visible()) { D.radSig = null; return; }
+        if (force === true) D.radSig = D.hodoSig = D.torSig = null;
         const now = performance.now();
         try {
-          radDraw();
+          chipSync(); radTick();
           if (force === true || now - D.slow >= 1000) {
             D.slow = now; D.torDirty = false;
-            chipSync(); envPoll(); envRender(); hodoDraw(); cellsDraw(); torUpdate();
+            envPoll(); envRender(); hodoDraw(); cellsDraw(); torUpdate();
           } else if (D.torDirty) { D.torDirty = false; torDraw(); }
         } catch (e) { console.warn('Storm data:', e); }
       };

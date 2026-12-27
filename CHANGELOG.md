@@ -1,3 +1,30 @@
+# 3.5 | One look for the main page, chase mode and Skew-T Lab
+
+The three pages were redesigned to look like one program. Every setting, page and key is still there. The chase graphics and shaders are unchanged; one change to the model's WENO option is listed below.
+
+### Look
+
+- Plain dark grey surfaces, one blue, line icons and a new hook-echo mark. The gradients, glows and blur are gone. The main page keeps its light and dark themes.
+- No page loads fonts from the internet any more.
+- Main page: the map toolbar takes two rows and about half the height it had in a 1440-wide window.
+- Chase menu: settings are plain rows with their whole description showing. Full screen, Radar product and minimap Size show their key.
+- Skew-T Lab: matches the other two, its top bar fits on one row in a 1440-wide window, and the hodograph tools and key numbers take less room. The sounding math is unchanged.
+
+### Chase mode
+
+- Storm data draws its radar only when something on it changed (about one redraw every two seconds while parked, from about three a second). The Multiplayer page is no longer rebuilt every few seconds, so it does not lose the button you are on.
+- The frame rate is about the same as before (RTX 4070 Ti).
+
+### Model
+
+- With WENO for moisture and scalars on (Physics tab, off by default), scalars other than moisture use the plain WENO scheme, not the positive-definite one.
+
+### Known issues
+
+- Not tested: the new pages during a real model run, multiplayer between two PCs, and AMD, Intel or other NVIDIA cards.
+- The radar menu on the main page has nothing picked when the page first opens, as before.
+- The loop maker, survey, tropics and METAR tools still use text symbols for some buttons.
+
 # 3.4.13 | Codebase, Dynamics Update
 
 - Updated code to utilize ArWen 3.1.1

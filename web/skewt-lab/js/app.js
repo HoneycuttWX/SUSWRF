@@ -585,6 +585,9 @@
     .forEach(function (el) { if (el) ro.observe(el); });
   window.addEventListener('resize', relayout);
 
+  // inside the viewer its window already carries the name
+  document.documentElement.classList.toggle('embedded', window.self !== window.top);
+
   load(Samples.list[0]);
   skewt.resize(); hodo.resize();
 

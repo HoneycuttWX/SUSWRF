@@ -4,15 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Skew-T Lab</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
 <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
 
 <header class="bar">
-  <div class="brand"><span class="logo">◭</span> Skew-T&nbsp;Lab</div>
+  <div class="brand"><svg class="mark" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 3.2C10.6 1.6 6 1.9 3.8 4.6c-2.3 2.9-1.4 7 1.7 8.6 2.5 1.3 5.5.2 6.1-2.2.5-2-1-3.8-2.9-3.6-1.4.1-2.3 1.3-1.9 2.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>Skew-T&nbsp;Lab</div>
 
   <label class="ctl">Sounding
     <select id="preset"></select>
@@ -42,16 +39,18 @@
   </label>
 
   <span class="ctl chks">Show
-    <label class="chk"><input type="checkbox" id="showWb"> T<sub>w</sub></label>
-    <label class="chk"><input type="checkbox" id="showTv"> T<sub>v</sub></label>
+    <label class="chk"><input type="checkbox" id="showWb"> <span>T<sub>w</sub></span></label>
+    <label class="chk"><input type="checkbox" id="showTv"> <span>T<sub>v</sub></span></label>
   </span>
 
   <div class="spacer"></div>
 
+  <div class="acts">
   <button id="undo" class="btn" title="Ctrl+Z">Undo</button>
   <button id="redo" class="btn" title="Ctrl+Shift+Z">Redo</button>
   <button id="importBtn" class="btn">Import</button>
   <button id="exportBtn" class="btn primary">Export SHARPpy</button>
+  </div>
 </header>
 
 <main>
@@ -63,16 +62,16 @@
     <div class="hodo-wrap">
       <canvas id="hodo" title="Drag a point to change that wind. Drag empty space to turn and resize the whole hodograph about the pivot (Shift: turn only, in 5° steps; Alt or Ctrl: resize only)"></canvas>
       <div class="hodo-tools" title="Turn and resize the whole hodograph, keeping its shape: every wind is turned / scaled about the pivot, so shear, helicity and storm motion follow.">
-        <button class="btn sm" id="hRotL" title="Back the winds (counter-clockwise)">⟲</button>
+        <button class="btn icon" id="hRotL" title="Back the winds (counter-clockwise)" aria-label="Back the winds (counter-clockwise)"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8a5 5 0 1 0 1.6-3.7L3 5.8M3 2.6v3.2h3.2"/></svg></button>
         <input id="hRot" type="number" value="10" min="1" max="180" step="5" aria-label="Degrees to turn"><span>°</span>
-        <button class="btn sm" id="hRotR" title="Veer the winds (clockwise)">⟳</button>
-        <button class="btn sm" id="hShrink" title="Make the hodograph smaller">−</button>
+        <button class="btn icon" id="hRotR" title="Veer the winds (clockwise)" aria-label="Veer the winds (clockwise)"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.6-3.7L13 5.8M13 2.6v3.2H9.8"/></svg></button>
+        <button class="btn icon" id="hShrink" title="Make the hodograph smaller" aria-label="Make the hodograph smaller"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10"/></svg></button>
         <input id="hScale" type="number" value="10" min="1" max="100" step="5" aria-label="Percent to resize"><span>%</span>
-        <button class="btn sm" id="hGrow" title="Make the hodograph larger">+</button>
-        <select id="hPivot" aria-label="Pivot" title="The point that stays put">
-          <option value="origin">about the origin</option>
-          <option value="sfc">about the surface wind</option>
-          <option value="mean">about the 0–6 km mean wind</option>
+        <button class="btn icon" id="hGrow" title="Make the hodograph larger" aria-label="Make the hodograph larger"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg></button>
+        <select id="hPivot" aria-label="Pivot" title="The point that stays put: the origin, the surface wind or the 0–6 km mean wind">
+          <option value="origin">about origin</option>
+          <option value="sfc">about surface</option>
+          <option value="mean">about 0–6 mean</option>
         </select>
       </div>
       <div class="hodo-foot" id="hodoFoot"></div>

@@ -1589,7 +1589,7 @@ function zoomButtons(list) {
     };
     const outLab = document.createElement('span'); outLab.className = 'zoomKmUnit'; outLab.textContent = '× out';
     const x = document.createElement('button');
-    x.className = 'tool'; x.textContent = '✕'; x.title = `Remove tornado zoom #${z.id} (the others carry on)`;
+    x.className = 'tool'; x.innerHTML = ico('x'); x.title = `Remove tornado zoom #${z.id} (the others carry on)`;
     x.onclick = async () => { try { await api('/api/run/tornado/remove', { id: z.id }); } catch (e) { alert(e.message); } };
     function field(control, unit) {
       const pair = document.createElement('span');
@@ -1712,7 +1712,7 @@ function drawTornadoZoom(g, m, run) {
   if (ol.dataset.tip === undefined) ol.dataset.tip = ol.title;
   ol.title = (nm && Object.keys(nm).length ? 'Now: ' + Object.entries(nm).sort().map(([k, v]) =>
     `${k} (${fmtM(v.dx)} m) ${v.nests} nest${v.nests === 1 ? '' : 's'} ${Math.round(v.ms)} ms/step`).join(', ') + '\n\n' : '') + ol.dataset.tip;
-  $('tornadoRemove').textContent = list.length > 1 ? '✕ zooms' : '✕ zoom';
+  setHTML('tornadoRemove', ico('x') + (list.length > 1 ? ' zooms' : ' zoom'));
   if (list.length > 1) {                       // the others first, the first (the 3-D view's) on top
     for (const z of list.slice(1)) drawOneZoom(g, m, run, z, list.length);
   }
@@ -2326,7 +2326,7 @@ function renderBrushes() {
   if (!el) return;
   el.innerHTML = brushList().map((b, i) => `<div class="item"><div>Stroke ${i + 1} <span class="meta">${b.back > 0 ? 'backed ' + b.back + '°' : b.back < 0 ? 'veered ' + -b.back + '°' : 'same direction'}` +
     `, ${b.add >= 0 ? '+' : ''}${b.add} m/s below ${b.depth} m, ${b.radius / 1000} km wide</span></div>` +
-    `<button data-brush="${i}" title="Remove this stroke">✕</button></div>`).join('');
+    `<button data-brush="${i}" title="Remove this stroke">${ico('x')}</button></div>`).join('');
 }
 
 function drawBrushes(g, m) {
@@ -2392,7 +2392,7 @@ function renderPockets() {
   if (!el) return;
   el.innerHTML = pocketList().map((p, i) => `<div class="item"><div>${esc(p.title || 'Sounding')} <span class="meta">at ` +
     `${Math.round(p.x_km)}, ${Math.round(p.y_km)} km, ${p.radius_km} km radius</span></div>` +
-    `<button data-pocket="${i}" title="Remove this pocket">✕</button></div>`).join('');
+    `<button data-pocket="${i}" title="Remove this pocket">${ico('x')}</button></div>`).join('');
 }
 
 function drawPockets(g, m) {
@@ -2551,6 +2551,9 @@ function renderLists() {
   renderPockets();
 }
 
+// a line icon from the set at the top of index.html
+const ico = name => `<svg class="ico" aria-hidden="true"><use href="#i-${name}"/></svg>`;
+
 function setHTML(id, html) {
   const el = $(id);
   if (el._last !== html) { el.innerHTML = html; el._last = html; }
@@ -2581,7 +2584,7 @@ function applyTheme(dark) {
   if (dark) document.documentElement.setAttribute('data-theme', 'dark');
   else document.documentElement.removeAttribute('data-theme');
   const b = $('themeToggle');
-  if (b) { b.textContent = dark ? '\u2600' : '\u263e'; b.title = dark ? 'Light mode' : 'Dark mode'; }
+  if (b) { b.innerHTML = ico(dark ? 'sun' : 'moon'); b.title = dark ? 'Light mode' : 'Dark mode'; }
   try { localStorage.setItem('arht-theme', dark ? 'dark' : 'light'); } catch (e) { /* private window */ }
   if (typeof map !== 'undefined' && map && map.redraw) map.redraw();
 }
@@ -2985,7 +2988,7 @@ function step(d) {
 
 function togglePlay() {
   S.playing = !S.playing;
-  $('rpPlay').textContent = S.playing ? '❚❚' : '▶';
+  $('rpPlay').innerHTML = ico(S.playing ? 'pause' : 'play');
   if (S.playing) {
     S.live = false; $('rpLive').classList.remove('on');
     const tick = async () => {

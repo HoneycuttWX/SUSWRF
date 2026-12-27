@@ -90,7 +90,7 @@ var HodoView = (function () {
 
     // rings, centred on the true origin
     var ox = this.X(0), oy = this.Y(0);
-    c.font = '9px "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace';
+    c.font = '10px "Cascadia Mono", Consolas, ui-monospace, monospace';
     c.textAlign = 'center'; c.textBaseline = 'middle';
     c.save();
     c.beginPath(); c.rect(0, 0, this.w, this.h); c.clip();
@@ -138,7 +138,7 @@ var HodoView = (function () {
     if (P) {
       this.marker(c, P.bunkers.rm, '#ff6b6b', 'RM');
       this.marker(c, P.bunkers.lm, '#5aa9ff', 'LM');
-      this.marker(c, P.bunkers.mean, '#c8d3e2', 'MW', true);
+      this.marker(c, P.bunkers.mean, '#d0d0d4', 'MW', true);
       if (P.storm) {
         c.beginPath();
         c.arc(this.X(P.storm[0]), this.Y(P.storm[1]), 9, 0, 6.2832);
@@ -161,26 +161,26 @@ var HodoView = (function () {
     }
 
     // km labels along the trace
-    c.font = '9px "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace';
-    c.fillStyle = '#9fb0c6';
+    c.font = '10px "Cascadia Mono", Consolas, ui-monospace, monospace';
+    c.fillStyle = '#a1a1a6';
     for (var km = 1; km <= this.opts.maxZ / 1000; km++) {
       var wv = prof.windAtAgl(km * 1000);
       if (prof.pAtAgl(km * 1000) <= prof.ptop) break;
       c.beginPath();
       c.arc(this.X(wv[0]), this.Y(wv[1]), 2, 0, 6.2832);
-      c.fillStyle = '#e6edf7'; c.fill();
-      c.fillStyle = '#9fb0c6';
+      c.fillStyle = '#ededed'; c.fill();
+      c.fillStyle = '#a1a1a6';
       c.textAlign = 'left'; c.textBaseline = 'bottom';
       c.fillText(String(km), this.X(wv[0]) + 5, this.Y(wv[1]) - 3);
     }
 
     if (this.hoverInfo) {
-      c.font = '10px "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace';
+      c.font = '10px "Cascadia Mono", Consolas, ui-monospace, monospace';
       var s = this.hoverInfo;
       var tw = c.measureText(s).width + 12;
-      c.fillStyle = 'rgba(10,14,20,0.85)';
+      c.fillStyle = 'rgba(15,15,16,0.85)';
       c.fillRect(6, this.h - 24, tw, 18);
-      c.fillStyle = '#dfe6f0'; c.textAlign = 'left'; c.textBaseline = 'middle';
+      c.fillStyle = '#ededed'; c.textAlign = 'left'; c.textBaseline = 'middle';
       c.fillText(s, 12, this.h - 15);
     }
 
@@ -205,7 +205,7 @@ var HodoView = (function () {
     c.strokeStyle = color; c.fillStyle = color; c.lineWidth = 1.6;
     if (square) { c.strokeRect(x - 4, y - 4, 8, 8); }
     else { c.beginPath(); c.arc(x, y, 4.5, 0, 6.2832); c.stroke(); }
-    c.font = 'bold 9px "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace';
+    c.font = '600 10px "Cascadia Mono", Consolas, ui-monospace, monospace';
     c.textAlign = 'left'; c.textBaseline = 'top';
     c.fillText(label, x + 6, y + 3);
     c.restore();

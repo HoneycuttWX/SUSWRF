@@ -1,0 +1,23 @@
+SUSWRF 3.5 - A new look
+
+New look
+- The main page, chase mode and Skew-T Lab now match: clean dark grey, one blue, proper icons and a new hook-echo logo. No more gradients, glows or blur.
+- The map toolbar takes up about half the space it did.
+- Chase menu: every setting shows its full description, and some show their shortcut key.
+- Skew-T Lab: tidier top bar, and more room for the numbers.
+- Every setting, page and key is still there.
+
+Chase mode
+- The Storm data and Multiplayer pages only redraw when something changes. The frame rate is about the same.
+
+Also new since 3.4.12
+- Runs on ArWen 3.1.1.
+- Tornadoes no longer pulse thin and wide every 18 seconds.
+- Clouds around a tornado no longer draw in and spring back out.
+- Clouds and rain fade over instead of jumping when the fine grids move.
+- Smoother lightning: hidden flashes no longer cut off in one frame.
+- Processor mode (no NVIDIA card) works again. It crashed on the first step in 3.4.12.
+- New Okubo-Weiss maps that show where rotation beats deformation. They are not a tornado detector.
+
+Good to know
+- Not tried yet: the new pages during a real model run, multiplayer between two PCs, and AMD, Intel or other NVIDIA cards. If something looks wrong, send us a bug report file!

@@ -4,15 +4,27 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Atmos-WRF</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" media="print" onload="this.media='all'" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
 <script>try { if (localStorage.getItem("arht-theme") === "dark") document.documentElement.setAttribute("data-theme", "dark"); } catch (e) {}</script>
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-chev" viewBox="0 0 16 16"><path d="M4.5 6.5 8 10l3.5-3.5"/></symbol>
+  <symbol id="i-x" viewBox="0 0 16 16"><path d="m4 4 8 8M12 4l-8 8"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></symbol>
+  <symbol id="i-minus" viewBox="0 0 16 16"><path d="M3 8h10"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 16 16"><path d="M2 5h6M12 5h2M2 11h2M8 11h6"/><circle cx="10" cy="5" r="2"/><circle cx="6" cy="11" r="2"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 16 16"><path d="M13.5 9.6A5.8 5.8 0 0 1 6.4 2.5a5.8 5.8 0 1 0 7.1 7.1z"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.8"/><path d="M8 1.5v1.3M8 13.2v1.3M1.5 8h1.3M13.2 8h1.3M3.4 3.4l.9.9M11.7 11.7l.9.9M3.4 12.6l.9-.9M11.7 4.3l.9-.9"/></symbol>
+  <symbol id="i-play" viewBox="0 0 16 16"><path d="M5 3.2v9.6L12.5 8z"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 16 16"><path d="M5.5 3.5v9M10.5 3.5v9"/></symbol>
+  <symbol id="i-prev" viewBox="0 0 16 16"><path d="M11.5 3.2v9.6L5.5 8zM3.5 3.5v9"/></symbol>
+  <symbol id="i-next" viewBox="0 0 16 16"><path d="M4.5 3.2v9.6L10.5 8zM12.5 3.5v9"/></symbol>
+  <symbol id="i-turnr" viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.6-3.7L13 5.8M13 2.6v3.2H9.8"/></symbol>
+  <symbol id="i-turnl" viewBox="0 0 16 16"><path d="M3 8a5 5 0 1 0 1.6-3.7L3 5.8M3 2.6v3.2h3.2"/></symbol>
+</svg>
 <header id="top">
-  <div class="brand"><span class="mark" aria-hidden="true"></span><span class="name">Atmos-<b>WRF</b></span> <span class="sub">ArWen WRF core</span></div>
+  <div class="brand"><svg class="mark" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 3.2C10.6 1.6 6 1.9 3.8 4.6c-2.3 2.9-1.4 7 1.7 8.6 2.5 1.3 5.5.2 6.1-2.2.5-2-1-3.8-2.9-3.6-1.4.1-2.3 1.3-1.9 2.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg><span class="name">Atmos-<b>WRF</b></span> <span class="sub">ArWen WRF core</span></div>
   <div id="status" role="status" class="status building">Loading</div>
   <div id="clock" class="clock"></div>
   <div id="perf" class="perf"></div>
@@ -20,7 +32,7 @@
     <button id="btnPause" disabled>Pause</button>
     <button id="btnStop" disabled title="End this run and keep saved frames and Level II files">Stop run</button>
   </div>
-  <button id="themeToggle" class="theme-toggle" type="button" title="Dark mode" aria-label="Switch between light and dark mode">☾</button>
+  <button id="themeToggle" class="theme-toggle" type="button" title="Dark mode" aria-label="Switch between light and dark mode"><svg class="ico" aria-hidden="true"><use href="#i-moon"/></svg></button>
 </header>
 <main>
   <aside id="panel">
@@ -746,7 +758,7 @@
 
     <section id="tab-credits" class="tab">
       <div class="credits">
-        <div class="credits-mark"></div>
+        <svg class="mark credits-mark" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 3.2C10.6 1.6 6 1.9 3.8 4.6c-2.3 2.9-1.4 7 1.7 8.6 2.5 1.3 5.5.2 6.1-2.2.5-2-1-3.8-2.9-3.6-1.4.1-2.3 1.3-1.9 2.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
         <h2>Atmos-WRF</h2>
         <p class="credits-line">Made by <b>Wazap</b></p>
         <p class="credits-line">Adapted by <b>Garammasala</b></p>
@@ -775,11 +787,11 @@
           <select id="radarSel" title="Radar for radar products"></select>
           <select id="palette" title="Color table"></select>
           <label id="owRange" class="hidden" style="flex-direction:row;align-items:center;gap:4px;white-space:nowrap" title="Where the Okubo-Weiss colors end, 1/s2 (they begin four powers of ten lower). Colors only: the values stay the same">± <input id="owMax" type="number" step="any" min="1e-6" max="10" value="0.1" style="width:76px"> s⁻²</label>
-          <label class="filebtn" title="Import GR2Analyst / GRLevelX color tables (.pal)">+<input id="palOpen" type="file" accept=".pal" multiple hidden></label>
+          <label class="filebtn" title="Import GR2Analyst / GRLevelX color tables (.pal)"><svg class="ico" aria-hidden="true"><use href="#i-plus"/></svg><input id="palOpen" type="file" accept=".pal" multiple hidden></label>
           <select id="basemap" title="The map under the radar and the 3-D view's ground: plain, OpenStreetMap (light or dark) or satellite imagery (Esri World Imagery, optionally with roads and place names). Tiles come from the internet once and are kept in output/cache/tiles"><option value="plain">Plain map</option><option value="osm">OpenStreetMap</option><option value="osmdark">OpenStreetMap dark</option><option value="sat">Satellite</option><option value="satlabels">Satellite + labels</option></select>
         </div>
         <div class="pop" id="layersPop">
-          <button class="tool pop-btn" type="button" title="What is drawn over the map">Layers ▾</button>
+          <button class="tool pop-btn" type="button" title="What is drawn over the map">Layers <svg class="ico" aria-hidden="true"><use href="#i-chev"/></svg></button>
           <div class="pop-panel">
             <label class="chk"><input id="smooth" type="checkbox"> Smooth radar</label>
             <hr>
@@ -792,10 +804,9 @@
             <label class="chk" title="The storm starts (updraft pushes, bubbles, core pushes) as crosshairs with their motion lines, and the nudger cells' paths"><input id="showStarts" type="checkbox" checked> Storm starts</label>
           </div>
         </div>
-        <span class="mb-sep"></span>
         <div class="mb-group">
           <button id="toolMove" class="tool" title="Move patches and nests by hand during a run: drag a patch (anywhere inside it) or a nest (white box) to a new place. A patch stays there 15 min, then follows its storms again (hold Shift while dropping: locked there until you click Follow in its list, Storms tab). A nest dropped on a storm follows that storm from then on. Click a storm without dragging: a nest is added on it (up to 3 by hand)">Move</button>
-          <button id="toolVolume" class="tool"title="3-D view: drag a box on the map around a storm and see it in 3-D (reflectivity, updrafts, vorticity, or the cloud as the eye sees it), like GR2Analyst's volume explorer; orbit, fly or stand on the ground, and go back in time like the radar's replay">3-D view</button>
+          <button id="toolVolume" class="tool" title="3-D view: drag a box on the map around a storm and see it in 3-D (reflectivity, updrafts, vorticity, or the cloud as the eye sees it), like GR2Analyst's volume explorer; orbit, fly or stand on the ground, and go back in time like the radar's replay">3-D view</button>
           <button id="toolLoop" class="tool" title="Make an animated GIF loop of a radar product at a tilt over any range of volumes, framed on the map in view">Loop maker</button>
           <button id="toolSurvey" class="tool" title="Every tornado of the run, rated and named, with its damage survey (Google Earth, GR2Analyst placefile)">Tornado list</button>
           <button id="toolRuler" class="tool" title="Ruler (R): click points on the map to measure the distance (great-circle, km and miles) of each leg and in all, with the bearing from north of the leg to the cursor. Snaps onto storm starts, tornado zooms, tornado track ends and chasers. Double-click or Enter finishes, Backspace removes the last point, right-click or Esc clears; drag to pan as usual. Click again or press R to put it away">Ruler</button>
@@ -806,7 +817,7 @@
           <button id="toolTornado" class="tool" title="Tornado zoom: during a run, click a storm (the box takes the size set beside this tool; as you hover, the solid box shows where it will go: the rotation near the ground nearest the cursor, else the low-level mesocyclone; Shift-click puts it exactly under the cursor), or drag a small box (2-10 km) around a tornado or a low-level mesocyclone. To move a running zoom, drag it (its box with this tool or Move, the circle at its centre otherwise): it is moved, not rebuilt, keeping what it resolved, and stays where you put it for two model minutes (Shift: no snap). Nests down to about 100 m go on it and follow its vortex by themselves (no redrawing); the map shows the surface pressure minimum's track. Costs roughly half the run's speed again">Tornado zoom</button>
           <select id="tornadoDetail" title="How fine the tornado zoom's grid is. Lite (~350 m, a ~20 km box) and Medium (~200 m, ~14 km) are for weaker cards: the mesocyclone and a broad tornadic circulation, on the run's own levels (on a grid of 350 m or finer Lite has nothing to add). Its finest grid gets its own levels too, from 8-25 m at the ground (like CM1 tornado runs). High: ~110 m, the box up to 10 km, costs about 0.5 s a model step. High+ (100 m), High++ (83 m), Ultra- (67 m and 62 m): steps between High and Ultra (a 62 m zoom with a 6 km box costs about half a 55 m Ultra one), which the speed target also uses instead of jumping from Ultra to High. Ultra: ~55 m, up to 6 km, a few times more. Extreme: ~37 m, about 4 km: research-run detail, slower than real time on most cards. PC explosion (~10 m): suction-vortex scale, a 1-2 km box. PC explosion (~1 m): debris scale, a box of a few hundred metres, minutes of real time per model second. The box can be any size you drag (0.05-60 km): a level that will not fit in the GPU memory is not built, and the Log says so"><option value="lite">Lite (~350 m)</option><option value="medium">Medium (~200 m)</option><option value="high">High (~110 m)</option><option value="high100">High+ (100 m)</option><option value="high83">High++ (83 m)</option><option value="ultra67">Ultra- (67 m)</option><option value="ultra62">Ultra- (62 m)</option><option value="ultra" selected>Ultra (~55 m)</option><option value="extreme">Extreme (~37 m)</option><option value="pc10">PC explosion (~10 m)</option><option value="pc1">PC explosion (~1 m)</option></select>
           <div class="pop" id="zoomPop">
-            <button class="tool pop-btn" type="button" title="Tornado zoom settings: the click box, the vortex core, adding zooms, overlapped nests">⚙</button>
+            <button class="tool pop-btn" type="button" title="Tornado zoom settings: the click box, the vortex core, adding zooms, overlapped nests"><svg class="ico" aria-hidden="true"><use href="#i-settings"/></svg></button>
             <div class="pop-panel">
               <label class="chk" title="Click-to-zoom box: with the tornado zoom tool on, click a storm and the zoom's inner (finest) box goes on it at this size (km a side), snapped onto the storm's strongest rotation near the ground within ~12 km of the click (its low-level mesocyclone if it has none yet). Each zoom detail keeps its own size (Lite ~20, Medium ~14, High ~10, Ultra ~6, Extreme ~4, PC explosion ~2 and ~0.3 km to start). Dragging a box still works and takes the size you drag">Click box <input id="tornadoBoxKm" type="number" value="6" min="0.05" max="60" step="0.5" style="width:56px"> km</label>
               <div class="pop-row"><select id="tornadoCore" title="Vortex core: a finer grid inside the zoom's finest one (Ultra ~55 m or Extreme ~37 m) that goes onto the zoom's own vortex whenever it is EF0 or stronger, follows it every half second of model time and goes again once the vortex weakens. It starts from the finer level's air, so the tornado carries on into it (nothing is rebuilt from the run's grid). ~10 m: the most detail, about twice the cost of ~20 m for the same box. ~20 m: a bigger tornado in a bigger box for the same cost. Changing it on a running core builds the core again from the level outside it"><option value="off">No core</option><option value="10">10 m core</option><option value="20">20 m core</option></select> <label class="chk" title="The vortex core's box (km a side): make it bigger than the tornado (at most half the zoom's box)">Core box <input id="tornadoCoreKm" type="number" value="0.8" min="0.2" max="3" step="0.1" style="width:48px"> km</label></div>
@@ -818,7 +829,7 @@
         <div class="mb-group mb-box">
           <label class="chk" id="tornadoAutoLabel" title="Auto zoom: the tornado zoom goes on by itself (at the detail and vortex core chosen here; the PC explosion grids only by hand, Ultra instead) onto a mature storm a few minutes before its tornadogenesis -- when the trend of its low-level rotation (the radar's Vrot, looked at every model minute with the warnings) says it reaches tornado strength within the lead time set beside it, or it is at tornado strength now, or a tornado is on the ground -- on the strongest rotation near the ground there. It stays on its storm's rotation (put back on it when it has no vortex of its own and drifts over 3 km off), and comes off by itself once that rotation has been gone 8 minutes, if no tornado has formed 15 minutes after it went on, or when its storm is gone, freeing it for the next storm. A zoom you put on or take off by hand always wins: it never moves yours, and a storm whose auto zoom you removed is left alone for 30 minutes"><input id="tornadoAuto" type="checkbox"> Auto zoom</label>
           <div class="pop" id="autoPop">
-            <button class="tool pop-btn" type="button" title="Auto zoom settings: how long before tornadogenesis it goes on, and on how many storms at once">▾</button>
+            <button class="tool pop-btn" type="button" title="Auto zoom settings: how long before tornadogenesis it goes on, and on how many storms at once"><svg class="ico" aria-hidden="true"><use href="#i-chev"/></svg></button>
             <div class="pop-panel">
               <label class="chk" title="How long before tornadogenesis the auto zoom goes on: it fits a line to the storm's low-level rotation (Vrot) over the last few minutes and goes on when that line reaches tornado strength (the run's own tornado detection, 14 m/s of model Vrot) within ~2, ~4 or ~7 minutes, once the rotation is steadily tightening and not levelling off. A fast spin-up can still give less; a mesocyclone that stalls short of a tornado sometimes gets one (its zoom comes off after 15 minutes without a tornado)">Goes on <span class="mb-in"><select id="tornadoAutoSens" title="How long before tornadogenesis the auto zoom goes on: it fits a line to the storm's low-level rotation (Vrot) over the last few minutes and goes on when that line reaches tornado strength (the run's own tornado detection, 14 m/s of model Vrot) within ~2, ~4 or ~7 minutes, once the rotation is steadily tightening and not levelling off. A fast spin-up can still give less; a mesocyclone that stalls short of a tornado sometimes gets one (its zoom comes off after 15 minutes without a tornado)"><option value="low">~2 min before</option><option value="normal" selected>~4 min before</option><option value="high">~7 min before</option></select></span></label>
               <label class="chk" title="Build up: the auto zoom goes on at this cheaper detail when a tornado looks near (a little earlier than without), and is refined to the detail asked for as the tornado comes -- part way when the storm's low-level rotation is 80% of tornado strength, all the way at 93% (or genesis within ~45 s by its trend; the zoom's own grid is looked at every 12 s of model time), at once on a tornado. The time saved goes to the minutes before genesis, when the zoom only follows the mesocyclone"><input type="checkbox" id="tornadoAutoBuild" checked> Build up from <select id="tornadoAutoFrom"><option value="lite">Lite</option><option value="medium" selected>Medium</option><option value="high">High</option></select></label>
@@ -829,7 +840,7 @@
         <div class="mb-group mb-box hidden" id="zoomRun" title="The tornado zooms running">
           <span id="tornadoList" title="Remove one tornado zoom (the others carry on)"></span>
           <button id="tornadoView" class="tool hidden" title="The tornado zoom in 3-D, following it: the cloud (with the funnel when the model condenses one), the pressure drop, the spin and the updraft from the finest grid, with the pressure minimum's track and the air going into it">Tornado 3-D</button>
-          <button id="tornadoRemove" class="tool hidden" title="Remove the tornado zoom (its nests go, the run carries on); with several, all of them">✕ zoom</button>
+          <button id="tornadoRemove" class="tool hidden" title="Remove the tornado zoom (its nests go, the run carries on); with several, all of them"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg> zoom</button>
         </div>
       </div>
     </div>
@@ -842,7 +853,7 @@
     <div id="volWin" class="vol-win hidden">
       <div class="cyc-head"><span class="cyc-badge" style="background:#7cc8ff">3-D</span><span id="volStatus" class="vol-status"></span>
         <button id="volReset" class="vol-btn" title="Everything back to how the 3-D view starts: the view, the mode, the field and every slider">Reset all</button>
-        <button id="volRefresh" class="vol-btn" title="Load the newest model step again">↻</button><button id="volX" class="cyc-x" title="Close">✕</button></div>
+        <button id="volRefresh" class="vol-btn" title="Load the newest model step again"><svg class="ico" aria-hidden="true"><use href="#i-turnr"/></svg></button><button id="volX" class="cyc-x" title="Close"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button></div>
       <div class="vol-view"><canvas id="volCanvas"></canvas><canvas id="volOverlay" title="Drag: turn · right-drag or Shift-drag: move · wheel: zoom"></canvas>
         <div id="volLegend" class="vol-legend"></div></div>
       <div id="volTimeRow" class="vol-time">
@@ -888,14 +899,14 @@
       </div>
     </div>
     <div id="replay">
-      <button id="rpPlay" title="Play/pause (Space)">▶</button>
-      <button id="rpPrev" title="Step back (←)">◀</button>
+      <button id="rpPlay" title="Play/pause (Space)"><svg class="ico" aria-hidden="true"><use href="#i-play"/></svg></button>
+      <button id="rpPrev" title="Step back (←)"><svg class="ico" aria-hidden="true"><use href="#i-prev"/></svg></button>
       <input id="rpSlider" aria-label="Replay frame" type="range" min="0" max="0" value="0">
-      <button id="rpNext" title="Step forward (→)">▶|</button>
+      <button id="rpNext" title="Step forward (→)"><svg class="ico" aria-hidden="true"><use href="#i-next"/></svg></button>
       <button id="rpLive" class="on" title="Follow the newest frame">Live</button>
       <span id="rpTime"></span>
       <span class="sep"></span>
-      <label class="chk" title="Cap the run's real-time speed live while it is running"><select id="liveSpeed" style="padding:3px 6px">
+      <label class="chk" title="Cap the run's real-time speed live while it is running"><select id="liveSpeed">
         <option value="0">Speed: Max</option><option value="60">Cap 60×</option><option value="30">Cap 30×</option>
         <option value="20">Cap 20×</option><option value="15">Cap 15×</option><option value="10">Cap 10×</option>
         <option value="5">Cap 5×</option><option value="2">Cap 2×</option><option value="1">Cap 1× (real time)</option>
@@ -914,7 +925,7 @@
       <button id="seUndo" title="Undo (Ctrl+Z)">Undo</button>
       <button id="seRedo" title="Redo (Ctrl+Y)">Redo</button>
       <button id="seReset" title="Back to the sounding as it was when the editor opened">Reset</button>
-      <button id="seClose" title="Close (Esc)">✕</button>
+      <button id="seClose" class="icon" title="Close (Esc)"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button>
     </div>
     <div class="modal-body">
       <div class="se-left">
@@ -939,12 +950,12 @@
           <div class="se-side">
             <canvas id="seHodo" title="Drag a point to change that wind. Drag empty space to turn and resize the whole hodograph about the pivot (hold Shift to only turn, in 5° steps; Alt or Ctrl to only resize)"></canvas>
             <div class="se-hodotools" title="Turn and resize the whole hodograph, keeping its shape: every wind of the profile is turned / scaled about the pivot. Shear, helicity and storm motion follow; temperatures and moisture do not change.">
-              <button id="seHRotL" title="Back the winds (counter-clockwise on the plot)">⟲</button>
+              <button id="seHRotL" title="Back the winds (counter-clockwise on the plot)"><svg class="ico" aria-hidden="true"><use href="#i-turnl"/></svg></button>
               <input id="seHRot" type="number" value="10" min="1" max="180" step="5" aria-label="Degrees to turn"> °
-              <button id="seHRotR" title="Veer the winds (clockwise on the plot)">⟳</button>
-              <button id="seHShrink" title="Make the hodograph smaller">−</button>
+              <button id="seHRotR" title="Veer the winds (clockwise on the plot)"><svg class="ico" aria-hidden="true"><use href="#i-turnr"/></svg></button>
+              <button id="seHShrink" title="Make the hodograph smaller"><svg class="ico" aria-hidden="true"><use href="#i-minus"/></svg></button>
               <input id="seHScale" type="number" value="10" min="1" max="100" step="5" aria-label="Percent to resize"> %
-              <button id="seHGrow" title="Make the hodograph larger">+</button>
+              <button id="seHGrow" title="Make the hodograph larger"><svg class="ico" aria-hidden="true"><use href="#i-plus"/></svg></button>
               <select id="seHPivot" aria-label="Pivot" title="The point that stays put">
                 <option value="origin">about the origin</option>
                 <option value="sfc">about the surface wind</option>
@@ -954,7 +965,7 @@
             <div id="seDiag" class="diag"></div>
           </div>
         </div>
-        <p class="hint">Type in the table or drag the points on the skew-T and hodograph. Shift-drag moves nearby levels too. Drag empty space on the hodograph (or use the ⟲ ⟳ − + buttons) to turn or resize the whole hodograph and keep its shape.</p>
+        <p class="hint">Type in the table or drag the points on the skew-T and hodograph. Shift-drag moves nearby levels too. Drag empty space on the hodograph (or use the buttons under it) to turn or resize the whole hodograph and keep its shape.</p>
       </div>
     </div>
     <div class="modal-foot">
@@ -973,7 +984,7 @@
       <span id="stlTitle" class="meta"></span>
       <span class="grow"></span>
       <button id="stlReload" title="Load the setup's sounding into Skew-T Lab again">Reload sounding</button>
-      <button id="stlClose" class="icon" title="Close (Esc)" aria-label="Close">✕</button>
+      <button id="stlClose" class="icon" title="Close (Esc)" aria-label="Close"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button>
     </div>
     <div class="stl-body"><iframe id="stlFrame" title="Skew-T Lab"></iframe></div>
     <div class="modal-foot">

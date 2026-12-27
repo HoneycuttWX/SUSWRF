@@ -59,6 +59,6 @@ test('no upload: the module has no way to the network, and reads neither the HUD
 test('the version is the change log\'s', () => {
   const c = path.join(WEB, '..', 'CHANGELOG.md');
   if (!fs.existsSync(c)) return console.log('  (no CHANGELOG.md beside this web folder: not checked)');
-  assert.equal(fs.readFileSync(c, 'utf8').match(/\d+\.\d+\.\d+/)[0], B.VERSION);
+  assert.equal(fs.readFileSync(c, 'utf8').match(/^# (\d+(?:\.\d+)+)/)[1], B.VERSION);
 });
 console.log(`bugreport: ${n} passed`);
