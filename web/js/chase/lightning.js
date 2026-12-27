@@ -229,6 +229,7 @@ const Lightning = (() => {
     } else if (d < NEAR_KM * 1000 && ((f.air = airOf(f)) || (e && e.air))) {
       // (a host's channel hidden from here or switched off: its light still flickers as it does for the others)
       const A = f.air || e.air;
+      f.hid = !f.air && !!A.crawl;
       if (A.crawl) {                              // the leader's run, then the whole channel pulsing once or twice more
         f.strokes = [0];
         for (let k = 0, t1 = A.ms * 0.55; k < 3; k++) { f.strokes.push(t1); t1 += 150 + rnd() * 350; }
@@ -284,7 +285,8 @@ const Lightning = (() => {
     if (t < 0 || t > f.dur) return 0;
     let b = 0;
     for (const s of f.strokes) if (t >= s) b = Math.max(b, Math.exp(-(t - s) / 55));
-    return f.peak * Math.max(b, (f.air && f.air.crawl ? 0.35 : 0.12) * (t < f.dur - 120 ? 1 : 0));
+    // (the glow fades out over the flash's last quarter second: cut off in one frame, the whole sky stepped down with it)
+    return f.peak * Math.max(b, ((f.air && f.air.crawl) || f.hid ? 0.35 : 0.12) * Math.max(0, Math.min(1, (f.dur - 120 - t) / 250)));
   }
   // where flash f lights the cloud from now: a crawler's light goes with the tip of its main leader
   function place(f, now) {
@@ -295,21 +297,24 @@ const Lightning = (() => {
     return p.pts[i];
   }
   // (a flash whose channel shows lights the cloud less: at a buried flash's full light the channel is lost in the glare)
-  const glow = f => (!f.air ? 1 : f.air.crawl ? 0.22 : 0.4);
-  // render.js's flash: the brightest flash now, where it is and how bright, and the light round the eye
+  // (hid: a crawler that is hidden from here lights the cloud as it does for those who see it, not five times as much for two seconds)
+  const glow = f => (f.hid ? 0.22 : !f.air ? 1 : f.air.crawl ? 0.22 : 0.4);
+  // render.js's flash: the two brightest flashes now, where they are and how bright, and the light round the eye
   function light(now, eye, intensity = 1) {
     const kI = Math.max(0, Number.isFinite(intensity) ? intensity : 1);
-    let best = null, bb = 0, amb = 0;
+    let best = null, bb = 0, amb = 0, next = null, nb = 0;
     for (const f of st.flashes) {
       const b = bright(f, now) * kI * glow(f);
       if (b <= 0) continue;
       const q = place(f, now), d = Math.hypot(q[0] - eye[0], q[1] - eye[1], (q[2] - eye[2]) * 0.5) / 1000;
       amb += b * 0.22 / (1 + (d / 5) * (d / 5));
       const v = b / (1 + d / 20);
-      if (v > bb) { bb = v; best = f; }
+      if (v > bb) { nb = bb; next = best; bb = v; best = f; } else if (v > nb) { nb = v; next = f; }
     }
     const a = Math.min(amb, 2.5 * Math.max(1, kI));
-    return { p: best ? place(best, now) : [0, 0, 0], I: best ? bright(best, now) * glow(best) * 30 * kI : 0, amb: [a * 0.78, a * 0.83, a * 1.0] };
+    // (the two brightest: with one alone a stroke far off put out the glow of a flash near by for its length)
+    const at = f => f ? place(f, now) : [0, 0, 0], I = f => f ? bright(f, now) * glow(f) * 30 * kI : 0;
+    return { p: at(best), I: I(best), p2: at(next), I2: I(next), amb: [a * 0.78, a * 0.83, a * 1.0] };
   }
   // the channels for render.js (drawBolts), to the ground and in the air: through the rain they fade with
   // distance (rainI 0..1 at the eye)

@@ -1134,6 +1134,7 @@ class Nests:
         eng = self.engine
         p = Patch(self.env, nest_rect, parent.cfg.dt / self.ratio)
         p.nest_level = self.level
+        p.around = lambda: self._parent_of(pr)           # the grid it lies in now (volume._around)
         self._fill_from_parent(p, parent, pr)
         seeds = getattr(eng, "_nest_seeds", None)
         if seeds:

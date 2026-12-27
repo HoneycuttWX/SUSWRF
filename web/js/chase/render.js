@@ -19,6 +19,7 @@ const Render = (() => {
   const mixSt = { t0: 0, dur: 0, f: 1, at: 0, dirty: false, fMain: 1, atMain: 0, fIns: 1, atIns: 0, insBlend: [false, false, false, false], lightB: -1,
                   tA: null, tAIns: null, tB: null, tPrev: null, tMain: null, tIns: null,
                   warp: false, insWarp: [false, false, false, false], insBoxA: [null, null, null, null],
+                  wBoxA: [null, null, null, null], wBoxB: [null, null, null, null],     // where each nest's wind lies (m)
                   // the model time each blend's start was captured at, and how each nest's rotation travels (m/s)
                   tSrc: null, tSrcIns: [null, null, null, null], tWindIns: [null, null, null, null], tT: null, dimsA: null, dims: null, insVel: [[0, 0], [0, 0], [0, 0], [0, 0]] };
   // The start of a blend has nothing left to say from this fraction on. The next volume normally comes in at ~0.87
@@ -922,7 +923,6 @@ const Render = (() => {
   // change showed as a hard line at the nest's edge
   // (detBox: the nest's place gliding over the blend, not insBox: a nest that is recentred on its tornado, a
   // few cells every so often, moved the cloud base kilometres off in one frame)
-  uniform vec4 detBox[4];
   float insWd(vec3 p, int i) {
     vec4 b = detBox[i];
     vec3 u = vec3((p.x - b.x) / (b.z - b.x), (p.y - b.y) / (b.w - b.y), p.z / insTop[i]);
@@ -1017,7 +1017,9 @@ const Render = (() => {
       else run = min(run, clearRun(textureLod(ins3, u, 0.0).ba, p, inv, sp, textureSize(ins3, 0)));
       if (run.y <= 0.0) return vec2(0.0);
       // deep in it nothing coarser shows (insW 1): up to where that ends
-      vec3 li = vec3(lo.xy + 0.2 * sp.xy + reach.xy, -1.0), hd = hi - 0.2 * sp - reach;
+      vec4 wa = winK < 1.0 ? winA[i] : winB[i], wb = winB[i];
+      vec2 fa = 0.2 * (wa.zw - wa.xy), fb = 0.2 * (wb.zw - wb.xy);
+      vec3 li = vec3(max(wa.xy + fa, wb.xy + fb) + reach.xy, -1.0), hd = vec3(min(wa.zw - fa, wb.zw - fb), 0.8 * insTop[i]) - reach;
       if (all(greaterThan(p, li)) && all(lessThan(p, hd))) {
         vec3 e = max((li - p) * inv, (hd - p) * inv);
         return min(run, vec2(min(e.x, min(e.y, e.z))));
@@ -1192,7 +1194,7 @@ const Render = (() => {
   uniform vec3 litDir; uniform float litMoon;
   const vec3 MOONC = vec3(0.80, 0.88, 1.0) * 0.015;
   uniform float dustHaze;                                    // 0..1: blowing dust in the air (a dryline's dry side)
-  uniform vec4 flashP; uniform vec3 flashC;
+  uniform vec4 flashP, flashP2; uniform vec3 flashC;           // (flashP2: the second brightest flash)
   // (3.4.10) Lightning under the night's picture gain.  flashL: its share of flashC; flashSoft 0: as 3.4.9
   uniform vec3 flashL; uniform float flashSoft;
   // A display choice, not physics: the gain (expo, up to 8) stands for an eye used to the dark, and with it every cloud within
@@ -1298,6 +1300,7 @@ const Render = (() => {
     if (flashP.w > 0.0) {
       vec3 d = (p - flashP.xyz) * toKm;
       float f = flashP.w / (1.0 + dot(d, d) / 1.6);
+      d = (p - flashP2.xyz) * toKm; f += flashP2.w / (1.0 + dot(d, d) / 1.6);
       r += f * flashDim(f) * vec3(0.82, 0.86, 1.0);
     }
     // the power flashes' blue-green light on the cloud and rain round them: a column over each, s (pwS) km across --
@@ -1703,6 +1706,12 @@ const Render = (() => {
     // geoWins: with the detailed map the geometry (the map, the cars on it) is never hidden by the model's coarser ground
     // gfxOn: Settings, Experimental graphics (1 on): the storm's coloured light on the detailed map (geoHooks)
     src = src.replace(head, head + '\n  uniform float cloudContrast; uniform int geoWins; uniform float gfxOn, gndA;' + NIGHT_UNI + RAIN_GLSL);
+    // a nest's weight goes by its window, not by its texture's box, which holds both its places while it moves (setVolume): the
+    // window of the old place (winA) fades into that of the new (winB).  One box gliding over covered corners that neither holds
+    const nBoxes = 'uniform vec4 insBox[4];', nEdge = '    vec2 e = min(u.xy, 1.0 - u.xy);\n    return smoothstep(0.0, 1.0, clamp(min(min(e.x, e.y), 1.0 - u.z) / 0.2, 0.0, 1.0));';
+    if (src.split(nBoxes).length !== 2 || src.split(nEdge).length !== 2) throw new Error('chase: nest weight hook not found');
+    src = src.replace(nBoxes, nBoxes + ' uniform vec4 detBox[4], winA[4], winB[4]; uniform float winK;\n  float winAt(vec2 p, vec4 w, float z) { vec2 q = (p - w.xy) / (w.zw - w.xy), e = min(q, 1.0 - q); return smoothstep(0.0, 1.0, clamp(min(min(e.x, e.y), z) / 0.2, 0.0, 1.0)); }').replace(nEdge, `    float w = winAt(p.xy, winB[i], 1.0 - u.z);
+    return winK < 1.0 ? mix(winAt(p.xy, winA[i], 1.0 - u.z), w, winK) : w;`);
     // the cloud's detail carried with the storm (FLOW_GLSL): media() as volume.js's, its detail from flowK's coordinates
     const media = 'vec2 media(vec3 p, int mode) {', ret = '    return s;\n  }\n  float sig(vec2 s)';
     const m0 = src.indexOf(media), m1 = src.indexOf('\n  float sig(vec2 s)');
@@ -2680,7 +2689,7 @@ const Render = (() => {
   // by its own wind (wa, wb: 3 bytes a point, 0.5 m/s steps about 128).  org, span: the grid's box (its corner and
   // size, m east, north, up).
   // A grid that moved between the two (a nest following its tornado: moved 1) has its start (a) in its old box (orgA,
-  // spanA): read there by world position, the newest alone where the old box did not reach.  sa, sb come from the
+  // spanA): read there by world position, the newest alone where the old box did not reach (its window fades over: winBoxes).  sa, sb come from the
   // blend's own fraction, which runs past 1 while the next volume is late (the newest carried on along its wind);
   // f, the share of the newest, stops at 1.
   const MIX_FS = `#version 300 es
@@ -2688,6 +2697,7 @@ const Render = (() => {
   out vec4 frag;
   uniform sampler3D a, b, wa, wb; uniform float f, sa, sb; uniform int layer, warp, moved;
   uniform vec3 org, span, orgA, spanA, res;
+  uniform vec3 orgB, spanB, orgWA, spanWA, orgWB, spanWB;       // where b, wa and wb lie (a nest on its way: org, span hold both its places)
   uniform vec2 vel; uniform float lag; uniform int coded;      // (warpOf)
   const int STEPS = 0;                                         // of the trace round a vortex (0: 3.4.9's single one; cloudmotion.js STEPS)
   vec3 wind(sampler3D t, vec3 uvw) { return (texture(t, uvw).rgb * 255.0 - 128.0) * 0.5; }
@@ -2748,6 +2758,14 @@ const Render = (() => {
     vec2 e = min(ua.xy, 1.0 - ua.xy);
     return smoothstep(0.0, 1.0, clamp(min(min(e.x, e.y), 1.0 - ua.z) / (moved == 1 ? 0.15 : 0.02), 0.0, 1.0));
   }
+  // the newest's share: a nest on its way (moved 1) shows at each point whichever of its two places holds it, both where both do
+  float share(float ia, vec3 ub) {
+    if (moved != 1) return mix(1.0, f, ia);
+    // (the newest is good up to its own edge: over a feather as wide as the old place's a funnel near it showed twice)
+    float e = min(min(ub.x, 1.0 - ub.x), min(ub.y, 1.0 - ub.y));
+    float g = max(f, 1e-3) * smoothstep(0.0, 0.05, e), h = max(1.0 - f, 1e-3) * ia;
+    return g / max(g + h, 1e-9);
+  }
   void main() {
     ivec3 c = ivec3(ivec2(gl_FragCoord.xy), layer);
     if (warp == 0 && moved == 0) { frag = pair(texelFetch(a, c, 0), texelFetch(b, c, 0), f); return; }
@@ -2756,20 +2774,22 @@ const Render = (() => {
     vec3 pa = pm, pb = pm;
     if (warp == 0) {
       vec3 ua0 = (pa - orgA) / spanA;
-      frag = pair(texture(a, ua0), texture(b, uvw), mix(1.0, f, inA(ua0)));
+      vec3 ub0 = (pb - orgB) / spanB;
+      frag = pair(texture(a, ua0), texture(b, ub0), share(inA(ua0), ub0));
       return;
     }
     // pm in each volume's own wind field: moved back to that wind's moment along the vortex's track
     vec3 V = vec3(vel, 0.0);
-    pb = pm + V * sb; pb += traceFlow(wb, pb, org, span, sb);
-    vec4 vb = texture(b, (pb - org) / span);
+    pb = pm + V * sb; pb += traceFlow(wb, pb, orgWB, spanWB, sb);
+    vec3 ub = (pb - orgB) / spanB;
+    vec4 vb = texture(b, ub);
     if (f >= 1.0) { frag = pair(vb, vb, 1.0); return; }          // the start no longer shows: half the reads
-    pa = pm - V * (sa + lag); pa += traceFlow(wa, pa, orgA, spanA, -sa) + V * lag;
+    pa = pm - V * (sa + lag); pa += traceFlow(wa, pa, orgWA, spanWA, -sa) + V * lag;
     // The floor is a boundary. A backward trace through it must not switch
     // immediately to B in an updraft while the neighbouring voxels still mix.
     pa.z = max(pa.z, orgA.z);
     vec3 ua = (pa - orgA) / spanA;
-    frag = pair(texture(a, ua), vb, mix(1.0, f, inA(ua)));
+    frag = pair(texture(a, ua), vb, share(inA(ua), ub));
   }`;
   // The box and the nests over it, as the cloud pass nests them (volume.js nested), read onto another grid: the start
   // of a nest that has just appeared, or the end of one that is going (setVolume). A nest then always blends between
@@ -2778,20 +2798,20 @@ const Render = (() => {
   precision highp float; precision highp sampler3D;
   out vec4 frag;
   uniform sampler3D v, n0, n1, n2, n3; uniform vec3 org, span, res; uniform int layer, nN;
-  uniform vec4 vBox, nBox[4]; uniform float vTop, nTop[4];
-  vec4 over(vec4 c, sampler3D t, vec4 b, float top, vec3 p) {
+  uniform vec4 vBox, nBox[4], nWin[4]; uniform float vTop, nTop[4];
+  vec4 over(vec4 c, sampler3D t, vec4 b, vec4 win, float top, vec3 p) {
     vec3 u = vec3((p.xy - b.xy) / (b.zw - b.xy), p.z / top);
     if (any(lessThan(u, vec3(0.0))) || any(greaterThan(u, vec3(1.0)))) return c;
-    vec2 e = min(u.xy, 1.0 - u.xy);
+    vec2 q = (p.xy - win.xy) / (win.zw - win.xy), e = min(q, 1.0 - q);
     return mix(c, texture(t, u), smoothstep(0.0, 1.0, clamp(min(min(e.x, e.y), 1.0 - u.z) / 0.2, 0.0, 1.0)));
   }
   void main() {
     vec3 p = org + (vec3(gl_FragCoord.xy, float(layer) + 0.5)) / res * span;
     vec4 c = texture(v, vec3((p.xy - vBox.xy) / (vBox.zw - vBox.xy), p.z / vTop));
-    if (nN > 3) c = over(c, n3, nBox[3], nTop[3], p);
-    if (nN > 2) c = over(c, n2, nBox[2], nTop[2], p);
-    if (nN > 1) c = over(c, n1, nBox[1], nTop[1], p);
-    if (nN > 0) c = over(c, n0, nBox[0], nTop[0], p);
+    if (nN > 3) c = over(c, n3, nBox[3], nWin[3], nTop[3], p);
+    if (nN > 2) c = over(c, n2, nBox[2], nWin[2], nTop[2], p);
+    if (nN > 1) c = over(c, n1, nBox[1], nWin[1], nTop[1], p);
+    if (nN > 0) c = over(c, n0, nBox[0], nWin[0], nTop[0], p);
     frag = c;
   }`;
   const OCC_SEEN_FS = `#version 300 es
@@ -3169,6 +3189,9 @@ const Render = (() => {
     if (w) {
       gl.uniform3f(u.org, ...w.org); gl.uniform3f(u.span, ...w.span);
       gl.uniform3f(u.orgA, ...(w.orgA || w.org)); gl.uniform3f(u.spanA, ...(w.spanA || w.span));
+      for (const [k, d] of [['B', ''], ['WA', 'A'], ['WB', 'B']]) {
+        gl.uniform3f(u['org' + k], ...(w['org' + k] || w['org' + d] || w.org)); gl.uniform3f(u['span' + k], ...(w['span' + k] || w['span' + d] || w.span));
+      }
     }
     if (w && w.warp) {
       gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_3D, w.wa); gl.uniform1i(u.wa, 2);
@@ -3188,9 +3211,9 @@ const Render = (() => {
   // grid (a nest's header) filled into dst from vol over h and nests [{ins, tex}], finest first (COMPOSE_FS)
   function composeInto(dst, grid, vol, h, nests) {
     if (!composeProg) composeProg = program(L().VS, COMPOSE_FS);
-    const two = h.channels === 2, u = composeProg.u, B = new Float32Array(16), T = new Float32Array(4).fill(1);
+    const two = h.channels === 2, u = composeProg.u, B = new Float32Array(16), N = new Float32Array(16), T = new Float32Array(4).fill(1);
     alloc3D(dst, two ? gl.RG8 : gl.R8, grid.nx, grid.ny, grid.nz, two ? gl.RG : gl.RED, gl.UNSIGNED_BYTE, null);
-    nests.forEach((n, i) => { B.set(n.ins.box, 4 * i); T[i] = n.ins.ztop; });
+    nests.forEach((n, i) => { B.set(n.ins.box, 4 * i); N.set(n.win || n.ins.box, 4 * i); T[i] = n.ins.ztop; });
     gl.disable(gl.BLEND); gl.useProgram(composeProg); gl.bindVertexArray(vao);
     [vol, 0, 1, 2, 3].forEach((t, i) => {
       gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_3D, i ? (nests[t] ? nests[t].tex : vol) : vol);
@@ -3199,7 +3222,7 @@ const Render = (() => {
     const g = grid.box;
     gl.uniform3f(u.org, g[0], g[1], 0); gl.uniform3f(u.span, g[2] - g[0], g[3] - g[1], grid.ztop); gl.uniform3f(u.res, grid.nx, grid.ny, grid.nz);
     gl.uniform4f(u.vBox, h.box[0], h.box[1], h.box[2], h.box[3]); gl.uniform1f(u.vTop, h.ztop);
-    gl.uniform1i(u.nN, nests.length); gl.uniform4fv(u.nBox, B); gl.uniform1fv(u.nTop, T);
+    gl.uniform1i(u.nN, nests.length); gl.uniform4fv(u.nBox, B); gl.uniform4fv(u.nWin, N); gl.uniform1fv(u.nTop, T);
     gl.bindFramebuffer(gl.FRAMEBUFFER, mixFbo); gl.viewport(0, 0, grid.nx, grid.ny);
     for (let k = 0; k < grid.nz; k++) {
       gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, dst, 0, k);
@@ -3446,11 +3469,14 @@ const Render = (() => {
   // The server packs finest first. A new fine nest changes every following
   // slot. Match overlapping footprints at the same resolution, then put the
   // unused texture handles in the remaining slots (never alias two targets).
+  // A nest that moves (setVolume): box, nx, ny are its texture's, over its old and its new place while it is on its way; own its
+  // newest packet's; win where it shows, if not all of own
+  const ownOf = s => s.at || s.own || s, winOf = s => s.win || (s.own || s).box;
   function insetOrder(old, next) {
     const order = [-1,-1,-1,-1], free = new Set([0,1,2,3]), pairs = [];
     next.forEach((n,i) => old.forEach((o,j) => {
       if (o.ztop !== n.ztop || o.dx !== n.dx) return;
-      const a = o.box, b = n.box;
+      const a = ownOf(o).box, b = ownOf(n).box;
       const x = (a[0]+a[2]-b[0]-b[2]) / Math.min(a[2]-a[0], b[2]-b[0]);
       const y = (a[1]+a[3]-b[1]-b[3]) / Math.min(a[3]-a[1], b[3]-b[1]);
       const d = x*x + y*y;
@@ -3540,20 +3566,52 @@ const Render = (() => {
     // A nest that is going stays for this one blend, its end the picture of the grids that take over (from: the
     // server's own nests, whose points the packet holds). Then it shows nothing they do not, and goes unseen.
     const old = head ? head.insets || [] : [], sent = header.insets, gone = shareOf(mixSt.fIns) >= 1;
+    // (where each nest's points and wind are in the packet: one of them may wait, below)
+    let inAt = data.byteOffset + header.nx * header.ny * header.nz * header.channels + (header.ground ? 2 * header.nx * header.ny : 0);
+    for (const m of sent) { m.dataAt = inAt; inAt += m.nx * m.ny * m.nz * header.channels; }
+    const windAt = inAt;
+    if (header.wind && header.wind.dims) inAt += 3 * header.wind.dims[0] * header.wind.dims[1] * header.wind.dims[2];
+    for (const m of sent) if (m.wind) { m.windAt = inAt; inAt += 3 * m.wind[0] * m.wind[1] * m.wind[2]; }
+    const detWas = blend ? detBoxes(old) : null, easeWas = blend ? detEase(old) : null;
+    const oldTex = old.map(o => gone && o.own || o);            // (what the blend starts from: setVolume's swap below)
     if (blend) {
       const m = insetOrder(old, sent), used = new Set(m.order.filter((j, i) => i < sent.length && m.matched[i]));
-      const ghosts = old.filter((o, j) => !used.has(j) && !(o.ghost && gone)).slice(0, 4 - sent.length)
-        .map(o => ({ box: o.box, nx: o.nx, ny: o.ny, nz: o.nz, ztop: o.ztop, dx: o.dx, ghost: true }));
-      if (ghosts.length) header.insets = [...sent, ...ghosts].sort((p, q) => p.dx - q.dx);
+      let going = old.map((o, j) => j).filter(j => !used.has(j) && !(old[j].ghost && gone));
+      // All four places taken: a nest that went at once took its part of the storm with it in one frame (the clear slot beside a
+      // tornado shut by the box's coarse rain, 3.4.13).  It fades first; the coarsest of the new ones waits for the next packet
+      // (once: the packets may keep coming before the blend is through, and one that is still going then makes room)
+      let over = sent.length + going.length - 4;
+      going = going.filter(j => !(old[j].ghost && over > 0 && over--));
+      const wait = new Set();
+      for (let i = sent.length - 1; i >= 0 && over > 0; i--) if (!m.matched[i]) { wait.add(i); over--; }
+      const list = sent.map((s, i) => ({ s, j: m.matched[i] ? m.order[i] : -1 })).filter((_, i) => !wait.has(i));
+      for (const j of going) {
+        const s = { box: oldTex[j].box, nx: oldTex[j].nx, ny: oldTex[j].ny, nz: oldTex[j].nz, ztop: old[j].ztop, dx: old[j].dx,
+                    ghost: true, at: { box: ownOf(old[j]).box }, win: detWas[j] };
+        const k = list.findIndex(q => q.s.dx > s.dx || q.s.dx === s.dx && q.j > j);      // (over the same ones as before)
+        list.splice(k < 0 ? list.length : k, 0, { s, j });
+      }
+      if (going.length) header.insets = list.map(q => q.s);
     }
     const {matched, order} = insetOrder(old, header.insets), oldIns = order.map(j => old[j]);
-    // A nest that is new starts from what the picture shows there now.
+    // A nest that is new starts from what the picture shows there now: of the coarser ones only, the finer go over it as before
     const fresh = [];
     if (blend) header.insets.forEach((ins, i) => {
       if (matched[i]) return;
       if (!fadeTex[i]) fadeTex[i] = gl.createTexture();
-      composeInto(fadeTex[i], ins, volTex, head, old.map((o, j) => ({ ins: o, tex: insTex[j] })));
+      const under = old.map((o, j) => ({ ins: o, tex: insTex[j], win: detWas[j], i: matched.findIndex((q, k) => q && order[k] === j) }));
+      composeInto(fadeTex[i], ins, volTex, head, under.filter(q => q.i < 0 || q.i > i));
       fresh.push(i);
+    });
+    // One that moved gets a texture over both its places, on its own points, and its window fades from the one to the other
+    // (winBoxes): ground it had not reached showed the newest at once, ground it left went back to the coarser grid at once
+    if (blend) header.insets.forEach((ins, i) => {
+      if (!matched[i] || ins.ghost) return;
+      const w = detWas[order[i]], q = ins.box, cx = (q[2] - q[0]) / ins.nx, cy = (q[3] - q[1]) / ins.ny, up = (d, c) => Math.max(0, Math.ceil(d / c - 1e-3));
+      const l = up(q[0] - w[0], cx), d = up(q[1] - w[1], cy), e = up(w[2] - q[2], cx), n = up(w[3] - q[3], cy);
+      if (!(l || d || e || n) && w.every((v, k) => Math.abs(v - q[k]) < 1e-6)) return;
+      ins.own = { box: q, nx: ins.nx, ny: ins.ny, nz: ins.nz, ztop: ins.ztop };
+      ins.box = [q[0] - l * cx, q[1] - d * cy, q[2] + e * cx, q[3] + n * cy, ...q.slice(4)]; ins.nx += l + e; ins.ny += d + n;
     });
     // Main and inset textures are stepped on different frames. Neither is
     // necessarily at the clock's interpolated time when the next packet arrives.
@@ -3570,7 +3628,8 @@ const Render = (() => {
       }
       [windA, windB] = [windB, windA];
       for (let i = 0; i < 4; i++) [wInsA[i], wInsB[i]] = [wInsB[i], wInsA[i]];
-      for (const slots of [insA, wInsA, dsim.slot]) {
+      [mixSt.wBoxA, mixSt.wBoxB] = [mixSt.wBoxB, mixSt.wBoxA];
+      for (const slots of [insA, wInsA, dsim.slot, mixSt.wBoxA]) {
         const held = slots.slice();
         order.forEach((j,i) => { slots[i] = held[j]; });
       }
@@ -3586,7 +3645,6 @@ const Render = (() => {
     const gridOf = h => ({ nx: h.nx, ny: h.ny, nz: h.nz });
     const dimsA = blend ? (rawMain ? gridOf(head) : mixSt.dims || gridOf(head)) : null;
     const dims = blend ? { nx: Math.max(dimsA.nx, header.nx), ny: Math.max(dimsA.ny, header.ny), nz: Math.max(dimsA.nz, header.nz) } : gridOf(header);
-    const detWas = blend ? detBoxes(old) : null, easeWas = blend ? detEase(old) : null;
     const cellWas = NEST_EASE && blend ? boxCell() : null, cellOld = cellFrom, cellAt = cellEase();
     head = header; box = b; loadSeq++; volData = data;
     cellFrom = !cellWas ? null : boxCell().some((v, i) => Math.abs(v / cellWas[i] - 1) > 0.01) ? cellWas : cellAt < 1 ? cellOld : null;
@@ -3634,33 +3692,33 @@ const Render = (() => {
         texParams(gl.TEXTURE_2D, floatLinear ? gl.LINEAR : gl.NEAREST, gl.CLAMP_TO_EDGE);
       }
     }
-    let off = data.byteOffset + header.nx * header.ny * header.nz * header.channels + (header.ground ? 2 * header.nx * header.ny : 0);
     header.insets.forEach((ins, i) => {
-      const n = ins.ghost ? 0 : ins.nx * ins.ny * ins.nz * header.channels;
+      const g = ins.own || ins, n = g.nx * g.ny * g.nz * header.channels;
       // Blend corresponding nests on their original levels even after recropping.
-      const o = oldIns[i];
+      const o = oldTex[order[i]];
       mixSt.insBlend[i] = blend;
       mixSt.insBoxA[i] = blend && matched[i] && (!sameBox(o.box, ins.box) || !sameGrid(o, ins)) ? { box: o.box, ztop: o.ztop } : null;
-      alloc3D(insB[i], ifmt, ins.nx, ins.ny, ins.nz, fmt, gl.UNSIGNED_BYTE, ins.ghost ? null : new Uint8Array(data.buffer, off, n));
+      alloc3D(insB[i], ifmt, g.nx, g.ny, g.nz, fmt, gl.UNSIGNED_BYTE, ins.ghost ? null : new Uint8Array(data.buffer, ins.dataAt, n));
       // A clipped nest may change dimensions. Keep its old texture intact;
       // MIX_FS samples it at its original world coordinates.
       if (!mixSt.insBlend[i]) alloc3D(insA[i], sfmt, ins.nx, ins.ny, ins.nz, scol, gl.UNSIGNED_BYTE, null);
       alloc3D(insTex[i], sfmt, ins.nx, ins.ny, ins.nz, scol, gl.UNSIGNED_BYTE, null);
-      off += n;
     });
     header.insets.forEach((ins, i) => {
-      if (ins.ghost) composeInto(insB[i], ins, volB, header, header.insets.map((q, j) => ({ ins: q, tex: insB[j] })).filter(q => !q.ins.ghost));
+      if (ins.ghost) composeInto(insB[i], ins, volB, header, header.insets.map((q, j) => ({ ins: q.own || q, tex: insB[j], ghost: q.ghost, j })).filter(q => !q.ghost && q.j > i));
     });
     // then the wind: the box's, each nest's (RGB bytes at every second point)
     if (hasWind) {
+      let off = windAt;
       const put = (tex, d) => { const n = d[0] * d[1] * d[2] * 3, a = new Uint8Array(data.buffer, off, n); alloc3D(tex, gl.RGB8, d[0], d[1], d[2], gl.RGB, gl.UNSIGNED_BYTE, a); off += n; return a; };
       dsim.pB.data = put(windB, header.wind.dims);
       dsim.pB.dims = header.wind.dims;
       header.insets.forEach((ins, i) => {
         const prev = oldIns[i];
         if (ins.wind) {
+          off = ins.windAt; mixSt.wBoxB[i] = (ins.own || ins).box;
           const data = put(wInsB[i], ins.wind);
-          dsim.slot[i].b = { box: ins.box.slice(0, 4), ztop: ins.ztop, dx: ins.dx, dims: ins.wind, data };
+          dsim.slot[i].b = { box: (ins.own || ins).box.slice(0, 4), ztop: ins.ztop, dx: ins.dx, dims: ins.wind, data };
         }
         const slot = dsim.slot[i], raw = rawIns && matched[i] && wasInsWarp[order[i]];
         const dt = tT !== null && tInset !== null && step > 0 ? tT - tInset : 0;
@@ -4662,9 +4720,11 @@ ${pass === 'near' ? `    float th = float[7](0.02, 0.05, 0.02, 0.012, 0.17, 0.4,
   function reachCell() { const c = boxCell(); return cellFrom ? c.map((v, i) => Math.max(v, cellFrom[i])) : c; }
   const smooth01 = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
   const detScale = km => [km, smooth01(0.1, 0.25, km), smooth01(0.12, 0.35, km)];
+  // the windows the nests show through: from, to, and the share of the second (cloudSource)
+  const winBoxes = ins => ({ a: ins.map((s, i) => (detFrom[i] || winOf(s)).slice(0, 4)), b: ins.map(s => winOf(s).slice(0, 4)), k: shareOf(blendFrac(performance.now())) });
   function detBoxes(ins) {
-    const k = Math.min(1, blendFrac(performance.now()));
-    return ins.map((s, i) => s.box.slice(0, 4).map((v, j) => detFrom[i] ? detFrom[i][j] + (v - detFrom[i][j]) * k : v));
+    const k = shareOf(blendFrac(performance.now()));           // (there when the newest is all that shows: the next packet starts from it)
+    return ins.map((s, i) => winOf(s).slice(0, 4).map((v, j) => detFrom[i] ? detFrom[i][j] + (v - detFrom[i][j]) * k : v));
   }
 
   // (3.4.11) The cloud base of every column of the box (baseSee): [updraft just under it m/s, its height km, 1 where there is one under
@@ -4823,7 +4883,13 @@ ${pass === 'near' ? `    float th = float[7](0.02, 0.05, 0.02, 0.012, 0.17, 0.4,
         const fi = mixSt.insBlend[i] ? share : 1, from = mixSt.insBlend[i] ? mixSt.insBoxA[i] : null;
         const wa = mixSt.tWindIns[i] === mixSt.tPrev ? wInsA[i] : wInsB[i];
         const wi = mixSt.insWarp[i] ? warpOf(wa, ins.ghost ? wa : wInsB[i], ins.box, ins.ztop, from, true, materialTime(mixSt.tAIns, mixSt.tT, fw), mixSt.tSrcIns[i], mixSt.tWindIns[i], mixSt.insVel[i])
-          : from ? warpOf(null, null, ins.box, ins.ztop, from, false) : null;
+          : from || ins.own ? warpOf(null, null, ins.box, ins.ztop, from, false) : null;
+        if (wi) {
+          const put = (k, b) => { if (b) { wi['org' + k] = [b[0], b[1], 0]; wi['span' + k] = [b[2] - b[0], b[3] - b[1], ins.ztop]; } };
+          const boxW = wa === wInsA[i] ? mixSt.wBoxA[i] : mixSt.wBoxB[i];
+          put('B', (ins.own || ins).box); put('WA', boxW); put('WB', ins.ghost ? boxW : mixSt.wBoxB[i]);
+          if (ins.own) wi.moved = true;
+        }
         mixInto(insTex[i], insA[i], insB[i], fi, ins.nx, ins.ny, ins.nz, wi);
       });
       mixSt.fIns = fw; mixSt.atIns = now;
@@ -4934,7 +5000,7 @@ ${pass === 'near' ? `    float th = float[7](0.02, 0.05, 0.02, 0.012, 0.17, 0.4,
     const blocks = k => main3.map((m, i) => isMain ? 0 : Math.ceil(0.825 * all.detail * k * m * dims[i] / span[i] / B - 1e-6));
     // (while its detail's box glides, a nest's middle is not known by its own sides)
     // (nor while its own scale comes in or goes: the box's warp reaches into it till then)
-    const still = isMain || (!detFrom[slot] || detFrom[slot].every((v, j) => Math.abs(v - n.box[j]) < 1e-6)) &&
+    const still = isMain || !n.own && (!detFrom[slot] || detFrom[slot].every((v, j) => Math.abs(v - n.box[j]) < 1e-6)) &&
       !(NEST_EASE && (n.ghost || easeFrom[slot] < 1));
     gl.uniform3i(u.core, ...blocks(still ? held : 1)); gl.uniform3i(u.rim, ...blocks(1));
     gl.uniform3f(u.blockUV, B / n.nx, B / n.ny, B / n.nz);
@@ -5780,6 +5846,10 @@ ${pass === 'near' ? `    float th = float[7](0.02, 0.05, 0.02, 0.012, 0.17, 0.4,
     const D = new Float32Array(16);
     detBoxes(ins).forEach((q, i) => D.set([(q[0] / 1000 - cx) * G.k, (q[1] / 1000 - cy) * G.k, (q[2] / 1000 - cx) * G.k, (q[3] / 1000 - cy) * G.k], 4 * i));
     gl.uniform4fv(u.detBox, D);
+    if (u.winB) {
+      const w = winBoxes(ins), W = q => { const a = new Float32Array(16); q.forEach((v, i) => a.set([(v[0] / 1000 - cx) * G.k, (v[1] / 1000 - cy) * G.k, (v[2] / 1000 - cx) * G.k, (v[3] / 1000 - cy) * G.k], 4 * i)); return a; };
+      gl.uniform4fv(u.winA, W(w.a)); gl.uniform4fv(u.winB, W(w.b)); gl.uniform1f(u.winK, w.k);
+    }
     if (u.detG0) {
       const E = new Float32Array(16), ez = detEase(ins);
       ins.forEach((s, i) => E.set([...detScale((s.box[2] - s.box[0]) / 1000 / s.nx), ez[i]], 4 * i));
@@ -5859,6 +5929,8 @@ ${pass === 'near' ? `    float th = float[7](0.02, 0.05, 0.02, 0.012, 0.17, 0.4,
       const fl = view.flash, pa = pw.amb, fa = fl && fl.amb;
       if (fl && fl.I > 0) { const fp = toBox(G, fl.p); gl.uniform4f(u.flashP, fp[0], fp[1], fp[2], fl.I); }
       else gl.uniform4f(u.flashP, 0, 0, 0, 0);
+      const f2 = fl && fl.I2 > 0 ? toBox(G, fl.p2) : null;
+      if (u.flashP2) gl.uniform4f(u.flashP2, f2 ? f2[0] : 0, f2 ? f2[1] : 0, f2 ? f2[2] : 0, f2 ? fl.I2 : 0);
       gl.uniform3f(u.flashL, fa ? fa[0] : 0, fa ? fa[1] : 0, fa ? fa[2] : 0);
       gl.uniform1f(u.flashSoft, view.flashSoft === undefined ? 16 : view.flashSoft);
       gl.uniform3f(u.flashC, (fa ? fa[0] : 0) + pa[0], (fa ? fa[1] : 0) + pa[1], (fa ? fa[2] : 0) + pa[2]);
@@ -6193,7 +6265,7 @@ ${pass === 'near' ? `    float th = float[7](0.02, 0.05, 0.02, 0.012, 0.17, 0.4,
       for (let i = 0; i < 4; i++) {
         const has = i < ins.length, had = i < pIns.length;
         const moved = has && (!mixSt.insBlend[i] || !!mixSt.insBoxA[i] ||
-          (had && (!sameBox(ins[i].box, pIns[i].box) || ins[i].ztop !== pIns[i].ztop)));
+          (had && (!sameBox((ins[i].own || ins[i]).box, pIns[i].box) || ins[i].ztop !== pIns[i].ztop)));
         if (recount ? has || had : moved || (had && !has)) {
           tc.nestAge[i] = 4;
           // A matched source may have moved to another slot. Cover each original
@@ -6211,7 +6283,7 @@ ${pass === 'near' ? `    float th = float[7](0.02, 0.05, 0.02, 0.012, 0.17, 0.4,
     const elapsed = p && typeof CloudMotion !== 'undefined' ? CloudMotion.textureStep : null;
     const motion = {
       k: G.k, cx: (box[0] + box[2]) / 2, cy: (box[1] + box[3]) / 2, size: [G.sx, G.sy, G.sz], ztopKm: head.ztop / 1000,
-      windB: hasWind ? windB : null, wInsB, hasWind, insets: ins.map((s, i) => ({ ...s, box: drawnBox(s, i) })), insWarp: mixSt.insWarp, insVel: tcInsVel(),
+      windB: hasWind ? windB : null, wInsB, hasWind, insets: ins.map((s, i) => ({ ...s, box: drawnBox(s.own || s, i) })), insWarp: mixSt.insWarp, insVel: tcInsVel(),
       drift: (head && head.drift) || [0, 0], detail: view.detail,
       dTShown: shown !== null && p && p.shown !== null && !(seqNew && !(mixSt.dur > 0)) ? shown - p.shown : 0,
       dTMain: elapsed && mixSt.warp ? elapsed(mixSt.tMain, p.tMain) : 0,
@@ -6311,7 +6383,7 @@ ${pass === 'near' ? `    float th = float[7](0.02, 0.05, 0.02, 0.012, 0.17, 0.4,
       const k = info.keep;
       tc.prev = { glide: glide.map(g => g.slice()), VP: VPc, eye, eyeW: view.eye.slice(), fwd: k.fwd, fov: view.fov, W, H, dyn: view.dynRes === false ? 1 : perf.scale, gfx: !!view.gfx, mode,
                   scaleSet: view.cloudScale, cut: k.cut, box: box.slice(), k: G.k, key: k.key, seq: loadSeq, now,
-                  debug: info.debug, lightKey, lightB: mixSt.lightB, insets: (head.insets || []).map(s => ({ box: s.box, ztop: s.ztop })),
+                  debug: info.debug, lightKey, lightB: mixSt.lightB, insets: (head.insets || []).map(s => ({ box: (s.own || s).box, ztop: s.ztop })),
                   tMain: mixSt.tMain, tIns: mixSt.tIns, shown: k.shown,
                   vort: view.vortices || null };
       tc.last = tc.n;

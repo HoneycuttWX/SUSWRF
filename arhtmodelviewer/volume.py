@@ -48,7 +48,7 @@ PRECIP_SPECIES = ("qr", "qg", "qh")
 # The funnel: condensation where a tornado's pressure drop is, drawn from the cloud channel.  The model's own cloud
 # (Thompson, gpuwm) is saturation-limited at the grid's pressure, and a tornado's core pressure deficit is only
 # partly resolved, so its funnel is thin or missing.  Where there IS a tornado, the pressure drop (below each
-# level's mean over the window) is counted FUNNEL_BOOST times as deep when asking whether the air condenses: the
+# level's mean over the air around: _around) is counted FUNNEL_BOOST times as deep when asking whether the air condenses: the
 # extra expansion cools the air dry-adiabatically and whatever vapour that saturates is drawn as cloud.  Only
 # tornado-strength vortices count -- the zoom's own EF0 test (tornado.CORE_ON_WIND near-ground wind AND
 # tornado.CORE_ON_ZETA vorticity), found on a grid fine enough to resolve a funnel -- so a mesocyclone, a
@@ -56,6 +56,7 @@ PRECIP_SPECIES = ("qr", "qg", "qh")
 FUNNEL_BOOST = 2.0               # x the pressure drop when asking whether air condenses (1 = the model's own)
 FUNNEL_MAX_DX = 150.0            # m: coarser grids cannot resolve a funnel, so are left alone
 FUNNEL_WIND_R = 100.0            # m: how far from the strongest vorticity the EF0 wind may be found
+FUNNEL_AROUND = 3000.0           # m: the pressure drop is from the mean over a grid at least this wide (_around)
 FUNNEL_REACH = 150.0             # m: how far from a tornado's core the lowered threshold reaches (fading out)
 
 
@@ -75,6 +76,33 @@ def _species(patch, names):
         if q is not None and q.ndim == 3:
             a = q.astype("float32") if a is None else a + q
     return None if a is None else 1000.0 * a
+
+
+def _around(patch):
+    """Each of ``patch``'s levels' pressure (Pa) in the air around a tornado: the mean over the smallest grid that holds
+    the patch and is FUNNEL_AROUND wide (the patch itself, if it is).  Not over a narrower one: the ~0.8 km vortex core's
+    own mean has the tornado in it and changed with where the tornado was in it, so a steady funnel grew thinner as it
+    neared the core's edge and was wide again in one step when the core re-centred, every ~18 s."""
+    import cupy as cp
+    q = patch
+    while min(q.state.p.shape[1:]) * q.env.grid.dx < FUNNEL_AROUND:
+        up = getattr(q, "around", None)
+        up = up() if up is not None else None
+        if up is None or getattr(up, "state", None) is None:
+            break
+        q = up
+    mean = q.state.p.astype(cp.float32).mean(axis=(1, 2))
+    if q is patch:
+        return mean[:, None, None]
+
+    def heights(g):
+        z = np.asarray(cp.asnumpy(g.env.z_h) if hasattr(g.env.z_h, "device") else g.env.z_h, np.float64).ravel()
+        ht = getattr(g.state, "ht", None) if getattr(g.env, "terrain", None) is not None else None
+        return z[:g.state.p.shape[0]] + (float(ht.mean()) if ht is not None else 0.0)
+    z, zq, lp = heights(patch), heights(q), np.log(cp.asnumpy(mean).astype(np.float64))
+    k = np.clip(np.searchsorted(zq, z) - 1, 0, len(zq) - 2)      # (log-linear, carried on past the ends)
+    out = np.exp(lp[k] + (lp[k + 1] - lp[k]) * (z - zq[k]) / (zq[k + 1] - zq[k]))
+    return cp.asarray(out, dtype=cp.float32)[:, None, None]
 
 
 def _funnel(patch, win):
@@ -104,11 +132,11 @@ def _funnel(patch, win):
         return None
     kr = 2 * max(1, int(round(FUNNEL_REACH / dx))) + 1
     near = cp.clip(cnd.uniform_filter(core.astype(cp.float32), kr, mode="constant") * 4.0, 0.0, 1.0)[None]
-    # the air's temperature and pressure there; the pressure drop below each level's window mean, counted deeper
+    # the air's temperature and pressure there; the pressure drop below the air around (_around), counted deeper
     p = st.p[:, j0:j1, i0:i1].astype(cp.float32)
     thb = cp.asarray(np.asarray(env.base.thb, dtype=np.float32))[:, None, None]
     T = (thb + st.thp[:, j0:j1, i0:i1]) * (p / P0) ** KAPPA
-    deficit = cp.maximum(p.mean(axis=(1, 2), keepdims=True) - p, 0.0)
+    deficit = cp.maximum(_around(patch) - p, 0.0)
     p2 = p - near * (FUNNEL_BOOST - 1.0) * deficit
     T2 = T * (p2 / p) ** KAPPA                                   # the extra expansion cools it (dry adiabatically)
     es = 611.2 * cp.exp(17.67 * (T2 - 273.15) / (T2 - 29.65))

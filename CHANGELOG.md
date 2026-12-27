@@ -5,6 +5,9 @@
 - WENO for moisture and scalars is optional (Physics tab, off by default): with it on, 1 km test storms died out much too soon.
 - Time off-centering coefficient in the vertically implicit acoustic solver now has a slight forward-in-time bias.
 - Fixed running without an NVIDIA card (processor mode): it crashed on the first model step, in 3.4.12 too.
+- Fixed tornadoes pulsing in chase mode: with the vortex core on, the funnel slowly got thinner and jumped wide again about every 18 s. Its width now stays the same as the fine grid follows the tornado. With the core on, funnels look somewhat wider than before.
+- Clouds and rain no longer jump when the fine grids move or are swapped. They fade over.
+- Lightning: a flash hidden in the cloud no longer ends in one frame, and a far flash no longer switches off the glow of a near one.
 
 # 3.4.12 | Placed storms start again when the graphics card is full
 

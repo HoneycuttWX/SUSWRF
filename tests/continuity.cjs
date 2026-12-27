@@ -14,7 +14,7 @@ const c = {
   volA:{},volB:{},volTex:{},lightA:{},lightB:{},lightTex:{},windA:{},windB:{},
   insA:slots(),insB:slots(),insTex:slots(),wInsA:slots(),wInsB:slots(),dsim:{slot:slots()},
   hasWind:false,NEST_EASE:1,BASE_TEX:0,SWIRL:0,flowEpoch:0,gMap:null,WARP_MAX:240,OVERRUN:1.75,SHARE_END:0.8,shareOf:f=>Math.min(1,Math.max(0,f)/0.8),MIX_MAIN:125,MIX_INS:50,
-  mixSt:{dirty:false,tB:null,tMain:null,tIns:null,fIns:0,fMain:0,insBlend:[],insWarp:[],insBoxA:[],insVel:[],tSrcIns:[],tWindIns:[]},
+  mixSt:{dirty:false,tB:null,tMain:null,tIns:null,fIns:0,fMain:0,insBlend:[],insWarp:[],insBoxA:[],wBoxA:[],wBoxB:[],insVel:[],tSrcIns:[],tWindIns:[]},
   unpack:header=>({header,data:new Uint8Array(4000)}), dustVolume(){}, buildLight(){c.mixSt.lightB=c.loadSeq;return false;},
   alloc3D(t,fmt,nx,ny,nz){t.dims=[nx,ny,nz];}, mixInto(){}, composed:[], composeInto(t,g){t.dims=[g.nx,g.ny,g.nz];c.composed.push([t,g]);}, fadeTex:[],
 };
@@ -110,7 +110,7 @@ console.log('PASS snapshot clocks, wind and texture permutation, clipped, new an
   const at = () => c.detBoxes(c.head.insets)[0][0];
   now += 5000; upload(100,[inset(50)]); now += 5000; c.advance(); assert.equal(at(),0);
   upload(110,[inset(50,60)]); assert(Math.abs(at()) < 1e-9);
-  now += 500; const mid = at(); assert(mid > 25 && mid < 35, 'half way: '+mid);
+  now += 500; const mid = at(); assert(Math.abs(mid-37.5) < 1e-6, 'half way (it arrives when the newest is all that shows, at 0.8): '+mid);
   c.advance(); upload(120,[inset(50,90)]); assert(Math.abs(at()-mid) < 1e-6, 'a new packet part way does not jump');
   now += 5000; assert.equal(at(),90);
   upload(130,[inset(50,90),inset(25,1000)]); assert.equal(c.detBoxes(c.head.insets)[c.head.insets.findIndex(q=>q.dx===25)][0],1000);   // a new nest: its own place

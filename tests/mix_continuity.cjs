@@ -35,10 +35,14 @@ function client(cfg) {
       mixProg=program(L().VS,MIX_FS);mixFbo=gl.createFramebuffer();
       volA=gl.createTexture();volB=gl.createTexture();lightA=gl.createTexture();lightB=gl.createTexture();windA=gl.createTexture();windB=gl.createTexture();
       for(let i=0;i<4;i++){insTex.push(gl.createTexture());insA.push(gl.createTexture());insB.push(gl.createTexture());wInsA.push(gl.createTexture());wInsB.push(gl.createTexture());}
-      return {setVolume,advance:()=>{mixSt.dirty=true;advance({},[0,0,1],1,1);},st:mixSt,head:()=>head,insTex,volTex:()=>volTex};`;
+      return {setVolume,advance:()=>{mixSt.dirty=true;advance({},[0,0,1],1,1);},st:mixSt,head:()=>head,insTex,volTex:()=>volTex,boxes:${src.includes('winOf =')}?()=>winBoxes(head.insets):null};`;
     return new Function('gl', 'performance', 'unpack', 'console', body)(gl, { now: () => clock }, unpack, console);
   }
   const rfb = gl.createFramebuffer();
+  // a nest's weight as the cloud shader has it (insW): the window it fades from, the one it fades into
+  const winsOf = R => R.boxes ? R.boxes() : { a: R.head().insets.map(m => m.box), b: R.head().insets.map(m => m.box), k: 1 };
+  const shown = (W, i, x, y, top) => { const w = b => { const a = (x - b[0]) / (b[2] - b[0]), c = (y - b[1]) / (b[3] - b[1]), e = Math.max(0, Math.min(1, Math.min(a, 1 - a, c, 1 - c, 1 - top) / .2)); return e * e * (3 - 2 * e); };
+    return W.k < 1 ? w(W.a[i]) * (1 - W.k) + w(W.b[i]) * W.k : w(W.b[i]); };
   function read(tex, nx, ny, nz) {
     const out = new Uint8Array(nx * ny * nz * 2), p = new Uint8Array(nx * ny * 4);
     gl.bindFramebuffer(gl.FRAMEBUFFER, rfb);
@@ -73,7 +77,7 @@ function client(cfg) {
   }
   // the funnel seen side on: every level's most opaque line of sight, shown and true
   function compare(T, d, m) {
-    const R = Math.min(700, (m.box[2] - m.box[0]) * .33), dx = Math.max(20, T.m.dx), n = Math.floor(R / dx), nk = Math.min(T.m.nz, Math.round(1000 / T.m.ztop * T.m.nz)), dz = T.m.ztop / T.m.nz;
+    const R = Math.min(700, (T.m.box[2] - T.m.box[0]) * .33), dx = Math.max(20, T.m.dx), n = Math.floor(R / dx), nk = Math.min(T.m.nz, Math.round(1000 / T.m.ztop * T.m.nz)), dz = T.m.ztop / T.m.nz;
     let mt = 0, ms = 0, l1 = 0, I = 0, U = 0; const lv = [];
     for (let k = 0; k < nk; k++) {
       let bt = 0, bs = 0;
@@ -95,12 +99,11 @@ function client(cfg) {
     const S = {}; for (const v of cfg.versions) S[v] = await (await fetch('/w/' + v + '/js/chase/render.js')).text();
     // The funnel's surroundings as the cloud pass would see them: the box and its nests, water summed on a fixed grid
     const view = (R, c) => {
-      const h = R.head(), D = R.st.dims || h, G = [[read(R.volTex(), D.nx, D.ny, D.nz), { box: h.box, nx: D.nx, ny: D.ny, nz: D.nz, ztop: h.ztop }], ...h.insets.map((m, i) => [read(R.insTex[i], m.nx, m.ny, m.nz), m])];
+      const h = R.head(), W = winsOf(R), D = R.st.dims || h, G = [[read(R.volTex(), D.nx, D.ny, D.nz), { box: h.box, nx: D.nx, ny: D.ny, nz: D.nz, ztop: h.ztop }], ...h.insets.map((m, i) => [read(R.insTex[i], m.nx, m.ny, m.nz), m])];
       const n = 48, out = new Float32Array(n * n * 24);
       for (let k = 0; k < 24; k++) for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
         const x = c[0] + (i / n - .5) * 1600, y = c[1] + (j / n - .5) * 1600, z = (k + .5) * 40; let v = at(G[0][0], G[0][1], x, y, z);
-        for (let q = G.length - 1; q > 0; q--) { const m = G[q][1], a = (x - m.box[0]) / (m.box[2] - m.box[0]), b = (y - m.box[1]) / (m.box[3] - m.box[1]), e = Math.min(a, 1 - a, b, 1 - b, 1 - z / m.ztop) / .2;
-          if (e > 0) { const w = Math.min(1, e); v += (at(G[q][0], m, x, y, z) - v) * w * w * (3 - 2 * w); } }
+        for (let q = G.length - 1; q > 0; q--) { const m = G[q][1], w = shown(W, q - 1, x, y, z / m.ztop); if (w > 0) v += (at(G[q][0], m, x, y, z) - v) * w; }
         out[(k * n + j) * n + i] = 1 - Math.exp(-2 * g(v));        // opacity over 80 m
       }
       return out;
@@ -126,6 +129,50 @@ function client(cfg) {
       }
       if (gl.getError()) throw Error('GL error');
       await post({ jump: { version: v, kind, arrival: steps.filter((_, i) => !(i % 2)), between: steps.filter((_, i) => i % 2), back: times.some((t, i) => i && t !== undefined && t < times[i - 1] - 1e-6) } });
+    }
+    // A storm that does not change at all, seen through nests that do: any change of the picture is the renderer's own.  The coarser
+    // the grid the more of the clear slot beside the tornado it fills with rain, as the model's do.  full: another nest takes the place of one
+    // of four; hop: the nests recentred; crowd: two gone and two new at once; few: the tier's four nests down to two
+    if (cfg.jumps) for (const v of cfg.versions) for (const kind of ['full', 'hop', 'crowd', 'few', 'diag', 'early']) {
+      const water = (x, y, z, dx) => {
+        const r = Math.hypot(x, y), s = Math.max(40, dx), step = (a, w) => 1 / (1 + Math.exp(-a / w));
+        const rain = step(r - 900, s) * step(9000 - r, 400) * step(4000 - z, 300) * (1 - step(x, s) * step(5500 - r, s) * (dx < 200 ? 1 : dx < 400 ? .6 : 0));
+        return [z > 1200 && r < 12000 || r < 250 + .15 * z ? 1 : 0, 2 * rain];
+      };
+      const code = q => q < 1e-3 ? 0 : Math.max(1, Math.min(255, Math.round((Math.log10(q) + 3) * 40 + 1)));
+      const nest = (x, y, half, dx, ztop) => ({ box: [x - half, y - half, x + half, y + half], nx: 32, ny: 32, nz: 24, ztop, dx, wind: [16, 16, 12] });
+      const pack = (t, ins) => {
+        const h = { field: 'cloud', units: '', nx: 48, ny: 48, nz: 24, box: [-20000, -20000, 20000, 20000], ztop: 18000, scale: 40, offset: 121, channels: 2, ground: false, insets: ins, wind: { dims: [24, 24, 12], scale: 2, offset: 128 }, t, drift: [0, 0] };
+        const grids = [{ ...h, dx: 833 }, ...ins], winds = [h.wind.dims, ...ins.map(m => m.wind)].map(d => 3 * d[0] * d[1] * d[2]);
+        const H = new TextEncoder().encode(JSON.stringify(h)), o = new Uint8Array(4 + H.length + grids.reduce((s, m) => s + 2 * m.nx * m.ny * m.nz, 0) + winds.reduce((a, b) => a + b));
+        new DataView(o.buffer).setUint32(0, H.length, true); o.set(H, 4); let q = 4 + H.length;
+        for (const m of grids) for (let k = 0; k < m.nz; k++) for (let j = 0; j < m.ny; j++) for (let i = 0; i < m.nx; i++)
+          for (const w of water(m.box[0] + (i + .5) / m.nx * (m.box[2] - m.box[0]), m.box[1] + (j + .5) / m.ny * (m.box[3] - m.box[1]), (k + .5) / m.nz * m.ztop, m.dx)) o[q++] = code(w);
+        o.fill(128, q); return o.buffer;
+      };
+      const F = (x = 0, y = 0) => nest(x, y, 1500, 37, 5000), M = (x = 0, y = 0) => nest(x, y, 4000, 111, 5000), P = () => nest(2000, 0, 7000, 333, 8000), Q = () => nest(-16000, 12000, 3500, 333, 8000), S1 = () => nest(15000, 12000, 3500, 333, 8000), T2 = () => nest(15000, -14000, 3500, 333, 8000);
+      const [was, now] = { full: [() => [F(), M(), P(), Q()], () => [F(), M(), Q(), S1()]], hop: [() => [F(), M()], () => [F(900), M(1600)]], crowd: [() => [F(), M(), P(), Q()], () => [F(), M(), S1(), T2()]], few: [() => [F(), M(), P(), Q()], () => [F(), M()]], diag: [() => [F(), M()], () => [F(900, 900), M(1600, 1600)]], early: [() => [F(), M(), P(), Q()], () => [F(), M(), S1(), T2()]] }[kind];
+      const jump = (a, b) => a.reduce((s, q, i) => s + Math.abs(q - b[i]), 0) / a.length;      // mean change of the opacity over the slot
+      const eye = R => { const h = R.head(), D = R.st.dims || h, B = winsOf(R), G = [[read(R.volTex(), D.nx, D.ny, D.nz), { box: h.box, nx: D.nx, ny: D.ny, nz: D.nz, ztop: h.ztop }], ...h.insets.map((m, i) => [read(R.insTex[i], m.nx, m.ny, m.nz), m])];
+        const n = 36, out = new Float32Array(n * n * 12);
+        for (let k = 0; k < 12; k++) for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+          const x = 300 + i / n * 5000, y = (j / n - .5) * 9000, z = 100 + k * 250, rainAt = (d, m) => at(d.subarray(1), m, x, y, z); let v = rainAt(G[0][0], G[0][1]);
+          for (let q = G.length - 1; q > 0; q--) { const m = G[q][1], w = shown(B, q - 1, x, y, z / m.ztop); if (w > 0) v += (rainAt(G[q][0], m) - v) * w; }
+          out[(k * n + j) * n + i] = 1 - Math.exp(-2 * g(v));
+        }
+        return out; };
+      clock = 0; const R = build(S[v]), bx = [-20, -20, 20, 20], arrival = [], between = []; let prev = null;
+      const N = kind === 'early' ? 7 : 6; let missing = 0;      // (early: the packets come before the blends are through)
+      for (let n = 0; n < N; n++) {
+        const ins = n < 2 || n === 4 && kind !== 'early' ? was() : now();
+        clock += 1; R.setVolume(bx, pack(100 + 1.5 * n, ins), n ? kind === 'early' ? 2600 : 1725 : 0); R.advance();
+        if (n === N - 1) missing = ins.filter(m => !R.head().insets.some(q => !q.ghost && q.dx === m.dx && Math.hypot(q.box[0] - m.box[0], q.box[1] - m.box[1]) < 9e3)).length;
+        const a = eye(R); if (n > 1) arrival.push(jump(prev, a)); let last = a, most = 0;
+        for (let k = 0; k < 15; k++) { clock += 100; R.advance(); const w = eye(R); most = Math.max(most, jump(last, w)); last = w; }
+        prev = last; if (n > 1) between.push(most);
+      }
+      if (gl.getError()) throw Error('GL error');
+      await post({ jump: { version: v, kind, arrival, between, back: false, missing } });
     }
     if (cfg.time) for (let round = 0; round < 3; round++) for (const v of cfg.versions) {     // ms a blend pass (box and nests), GPU caught up
       TDStorm.setMode('cycle'); clock = 0; const R = build(S[v]), p = TDStorm.tornado(700), bx = [Math.round(p.x) - 50, Math.round(p.y) - 50, Math.round(p.x) + 50, Math.round(p.y) + 50], px = new Uint8Array(4), ms = {};
@@ -186,8 +233,8 @@ function finish(err) {
     if (!ok) bad++; console.log((ok ? 'PASS ' : 'FAIL ') + `${r.case} ${r.gap} s: the funnel stays whole between packets (its own water went ${mid[0].water.toFixed(0)} -> ${mid[mid.length - 1].water.toFixed(0)}, shown ${(mid[mid.length - 1].water * mid[mid.length - 1].mass).toFixed(0)})`);
   }
   if (own) for (const J of jumps) {
-    const ok = !J.back && Math.max(...J.arrival) < 0.06; if (!ok) bad++;
-    console.log((ok ? 'PASS ' : 'FAIL ') + `${J.kind}: no jump as a packet arrives`);
+    const ok = !J.back && !J.missing && Math.max(...J.arrival) < (J.missing === undefined ? 0.06 : 0.02); if (!ok) bad++;
+    console.log((ok ? 'PASS ' : 'FAIL ') + `${J.kind}: no jump as a packet arrives${J.missing ? `, but ${J.missing} nests never came in` : ''}`);
   }
   process.exit(bad ? 1 : 0);
 }
