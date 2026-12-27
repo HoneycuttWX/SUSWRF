@@ -273,7 +273,7 @@ class Environment:
             damp_opt=3, zdamp=ph.zdamp, dampcoef=ph.dampcoef, w_damping=ph.w_damping,
             moist=True, mp_physics=ph.mp_physics, morr_rimed_ice=ph.morr_rimed_ice,
             h_mom_adv_order=5, v_mom_adv_order=5, h_sca_adv_order=5, v_sca_adv_order=5,
-            momentum_adv_opt=1, moist_adv_opt=4 if ph.weno_scalars else 1, scalar_adv_opt=4 if ph.weno_scalars else 1,
+            momentum_adv_opt=1, moist_adv_opt=4 if ph.weno_scalars else 1, scalar_adv_opt=3 if ph.weno_scalars else 1,
             diff_opt=2, km_opt=ph.km_opt, c_s=0.25, c_k=ph.c_k, mix_isotropic=ph.mix_isotropic,
             diff_6th_opt=2, diff_6th_factor=g.diff6, diff_6th_slopeopt=1, diff_6th_thresh=0.1,
             isfflx=0, tke_drag_coefficient=0.0 if self.own_drag else float(self.cd), tke_heat_flux=0.0,
