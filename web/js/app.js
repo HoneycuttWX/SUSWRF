@@ -19,11 +19,21 @@ const GRID_PRODUCTS = [
   ['cref', 'Composite reflectivity'], ['ref1km', '1 km AGL reflectivity'], ['reflow', 'Lowest-level reflectivity'],
   ['thp', 'Surface θ′ (cold pools)'], ['pprime', 'Surface pressure perturbation'], ['wmax', 'Max updraft'], ['uh25', '2–5 km updraft helicity'],
   ['wspd', 'Lowest-level wind'], ['vort', 'Lowest-level vorticity'],
+  ['ow', 'Lowest-level Okubo-Weiss'], ['ow01', '0–1 km minimum Okubo-Weiss'], ['ow03', '0–3 km minimum Okubo-Weiss'],
+  ['ow1km', '1 km AGL Okubo-Weiss'], ['ow3km', '3 km AGL Okubo-Weiss'], ['ow5km', '5 km AGL Okubo-Weiss'],
   ['conv', 'Surface convergence'], ['rain', 'Accumulated rain'],
   ['uhtrack', 'Storm tracks (run-max UH)'], ['windtrack', 'Wind swaths (run-max)'], ['efswath', 'EF swath (tornado winds, ≤200 m grids)'],
+  ['owtrack', 'Minimum Okubo-Weiss swath'],
   ['ir', 'Satellite IR (simulated)'], ['wind10', '10 m wind (1-min sustained)'], ['slp', 'Sea-level pressure'],
   ['sst', 'Sea-surface temperature'],
 ];
+// what a product shows, on hovering over the menu
+const OW_TIP = 'Compares horizontal deformation with vertical relative vorticity. Negative values indicate rotation-dominated flow. ' +
+  'Positive values indicate deformation-dominated flow. Values depend on the grid spacing.';
+const PRODUCT_TIP = { ow: OW_TIP, ow01: OW_TIP + ' The lowest value of any level in the layer.', ow03: OW_TIP + ' The lowest value of any level in the layer.',
+  ow1km: OW_TIP, ow3km: OW_TIP, ow5km: OW_TIP,
+  owtrack: 'The lowest (most rotation-dominated) lowest-level Okubo-Weiss each place has had since the run began. Each grid at its own spacing: ' +
+    'a finer grid gives stronger values, and the pointer shows whose value it is. Not a tornado or damage track.' };
 const RADAR_PRODUCTS = [
   ['REF', 'Radar: base reflectivity 0.5°'], ['VEL', 'Radar: base velocity'], ['SRV', 'Radar: storm-relative velocity'],
   ['ZDR', 'Radar: differential reflectivity'], ['RHO', 'Radar: correlation coefficient'], ['SW', 'Radar: spectrum width'],
@@ -1118,6 +1128,19 @@ function fillPaletteSelect() {
   if (built.length) { try { want = localStorage.getItem('pal.' + fam) || 'default'; } catch (e) { want = 'default'; } }
   sel.value = [...sel.options].some(o => o.value === want) ? want : 'default';
   sel.disabled = !keys.length && !built.length;
+  $('product').title = PRODUCT_TIP[S.product] || '';
+  showOwRange();
+}
+
+// the Okubo-Weiss tables' custom range: its box shows only while that table is picked
+function showOwRange() {
+  $('owRange').classList.toggle('hidden', $('palette').value !== 'builtin:ow-custom');
+}
+function setOwRange(v, keep = true) {
+  const hi = Math.min(10, Math.max(1e-6, +v || 0.1));
+  $('owMax').value = hi;
+  Colors.setOwCustom(hi);
+  if (keep) { try { localStorage.setItem('ow.max', hi); } catch (e) { /* not kept */ } }
 }
 
 // One frame request at a time.  A change made while one loads (another product, radar, color table
@@ -1175,7 +1198,7 @@ async function drawFrame() {
 function packedToRaster(buf, pal) {
   const { header, data } = unpack(buf);
   const [scale, offset] = header.codec;
-  const lut = Colors.buildLUT(pal, scale, offset);
+  const lut = Colors.buildLUT(pal, scale, offset, 0, header.asinh);
   // the band outlines look across a patch's edge into the patch next to it (the EF swath's world-fixed tiles, at
   // different spacings): a tile seam inside a band is no edge
   const across = pal.edges ? nextPatchCodes(header.patches, data) : null;
@@ -1195,7 +1218,7 @@ function packedToRaster(buf, pal) {
     }
     if (pal.edges) bandEdges(img.data, codes, p.nx, p.ny, pal, scale, offset, (i, j) => across(p, i, j));
     g.putImageData(img, 0, 0);
-    return { x0: p.x0 / 1000, y0: p.y0 / 1000, x1: p.x1 / 1000, y1: p.y1 / 1000, nx: p.nx, ny: p.ny, canvas: cv, codes };
+    return { x0: p.x0 / 1000, y0: p.y0 / 1000, x1: p.x1 / 1000, y1: p.y1 / 1000, nx: p.nx, ny: p.ny, dx: p.dx, canvas: cv, codes };
   });
   return { header, patches, scale, offset };
 }
@@ -1308,9 +1331,10 @@ function unpack(buf) {
 }
 
 function drawLegend(pal, fam) {
-  const [lo, hi, step] = LEGEND_RANGE[fam] || [0, 1, 0.25];
+  const [lo, hi, step] = LEGEND_RANGE[fam] || (pal.axis ? [...pal.axis, 0] : [0, 1, 0.25]);
   const cv = $('legendBar'), g = cv.getContext('2d');
   const cols = Colors.legendGradient(pal, lo, hi, cv.width);
+  g.clearRect(0, 0, cv.width, cv.height);          // (see-through colors: not the last product's under them)
   for (let i = 0; i < cv.width; i++) {
     const c = cols[i];
     g.fillStyle = `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${(c[3] === undefined ? 255 : c[3]) / 255})`;
@@ -1319,6 +1343,18 @@ function drawLegend(pal, fam) {
   const ticks = [];
   if (pal.efTicks) {                 // the EF swath: each band's name and lowest gust (mph) at its start
     for (const [n, v, mph] of pal.efTicks) ticks.push(`<span style="left:${((v - lo) / (hi - lo) * 100).toFixed(1)}%">${n} ${mph}</span>`);
+    $('legendTicks').innerHTML = ticks.join('');
+    return;
+  }
+  if (pal.axis) {                    // Okubo-Weiss: 0 and the powers of ten either side of it that fit
+    const at = [[Colors.legendPlace(pal, lo, hi, 0), '0 s⁻²']];
+    for (let e = Math.floor(Math.log10(-lo) + 1e-9), n = 0; n < 12; e--, n++) {
+      for (const sgn of hi > 0 ? [-1, 1] : [-1]) {
+        const q = Colors.legendPlace(pal, lo, hi, sgn * 10 ** e);
+        if (at.every(a => Math.abs(a[0] - q) > 0.125)) at.push([q, (sgn < 0 ? '−' : '') + '10' + Colors.sup(e)]);
+      }
+    }
+    for (const [q, s] of at) ticks.push(`<span style="left:${(q * 100).toFixed(1)}%">${s}</span>`);
     $('legendTicks').innerHTML = ticks.join('');
     return;
   }
@@ -2421,6 +2457,12 @@ function valueAt(x, y) {
       if (x < p.x0 || x >= p.x1 || y < p.y0 || y >= p.y1) continue;
       const i = Math.floor((x - p.x0) / (p.x1 - p.x0) * p.nx), j = Math.floor((y - p.y0) / (p.y1 - p.y0) * p.ny);
       const c = p.codes[j * p.nx + i];
+      if (S.rasterInfo.header.asinh) {
+        // the swath's tiles lie over each other, a grid spacing each: where this one is empty, the one under it
+        if (!c) { if (S.rasterInfo.header.product === 'owtrack') continue; return 'no data'; }
+        return Colors.owText(Colors.codeValue(c, S.rasterInfo.scale, S.rasterInfo.offset, S.rasterInfo.header.asinh),
+          p.dx || (p.x1 - p.x0) / p.nx * 1000);
+      }
       const units = S.rasterInfo.header.codec[2];
       return c ? `${((c - S.rasterInfo.offset) / S.rasterInfo.scale).toFixed(['vort', 'conv'].includes(S.product) ? 4 : 1)} ${units}` : 'no data';
     }
@@ -2848,8 +2890,11 @@ function bindUI() {
   $('palette').onchange = () => {
     const fam = Colors.PRODUCT_PALETTE[S.product];
     if ((Colors.BUILTIN_PALETTES[fam] || []).length) { try { localStorage.setItem('pal.' + fam, $('palette').value); } catch (e) { /* not kept */ } }
+    showOwRange();
     showFrame();
   };
+  { let v = 0.1; try { v = localStorage.getItem('ow.max') || v; } catch (e) { /* private window */ } setOwRange(v, false); }
+  $('owMax').onchange = () => { setOwRange($('owMax').value); showFrame(); };
   $('smooth').onchange = () => {
     if (map.raster) map.raster.smooth = $('smooth').checked;
     if (map.ppi) { map.ppi.smooth = $('smooth').checked; map._ppiCache = null; }

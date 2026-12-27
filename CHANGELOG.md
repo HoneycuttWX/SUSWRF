@@ -10,6 +10,7 @@
 - Fixed fine grids sometimes losing the cloud along a whole side.
 - Clouds and rain no longer jump when the fine grids move or are swapped. They fade over.
 - Lightning: a flash hidden in the cloud no longer ends in one frame, and a far flash no longer switches off the glow of a near one.
+- New maps: Okubo-Weiss (deformation squared minus vorticity squared, in s⁻²) at the lowest level, 1, 3 and 5 km, the lowest value in 0–1 and 0–3 km, and a swath of the lowest value of the run. Blue is where rotation wins, yellow and red where deformation does. They only show the model's wind: they are not a tornado detector and change nothing in the simulation. See docs/Okubo-Weiss.md.
 
 # 3.4.12 | Placed storms start again when the graphics card is full
 

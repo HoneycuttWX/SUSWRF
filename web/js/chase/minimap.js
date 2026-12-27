@@ -7,14 +7,18 @@ const MiniMap = (() => {
   const GRID = [
     ['cref', 'Composite reflectivity'], ['ref1km', '1 km reflectivity'], ['reflow', 'Lowest-level reflectivity'],
     ['thp', 'Surface θ′ (cold pools)'], ['pprime', 'Surface pressure perturbation'], ['wmax', 'Max updraft'], ['uh25', '2–5 km updraft helicity'],
-    ['wspd', 'Lowest-level wind'], ['vort', 'Lowest-level vorticity'],
+    ['wspd', 'Lowest-level wind'], ['vort', 'Lowest-level vorticity'], ['ow', 'Lowest-level Okubo-Weiss'],
+    ['ow01', '0–1 km minimum Okubo-Weiss'], ['ow03', '0–3 km minimum Okubo-Weiss'],
+    ['ow1km', '1 km AGL Okubo-Weiss'], ['ow3km', '3 km AGL Okubo-Weiss'], ['ow5km', '5 km AGL Okubo-Weiss'],
     ['conv', 'Surface convergence'], ['rain', 'Accumulated rain'],
-    ['uhtrack', 'Storm tracks (run-max UH)'], ['windtrack', 'Wind swaths (run-max)'], ['ir', 'Satellite IR (simulated)'],
+    ['uhtrack', 'Storm tracks (run-max UH)'], ['windtrack', 'Wind swaths (run-max)'],
+    ['owtrack', 'Minimum Okubo-Weiss swath'], ['ir', 'Satellite IR (simulated)'],
   ];
   const RADAR = [['REF', 'Radar reflectivity'], ['VEL', 'Radar velocity'], ['SRV', 'Storm-relative velocity'],
                  ['ZDR', 'Differential reflectivity'], ['RHO', 'Correlation coefficient'], ['SW', 'Spectrum width']];
   const SHORT = { cref: 'CREF', ref1km: 'REF 1 km', reflow: 'REF low', thp: 'θ′', pprime: 'p′', wmax: 'W max', uh25: 'UH 2–5', wspd: 'Wind',
                   vort: 'Vort', conv: 'CONV', rain: 'Rain', uhtrack: 'UH tracks', windtrack: 'Wind swaths', ir: 'IR', REF: 'REF', VEL: 'VEL',
+                  ow: 'OW', ow01: 'OW 0–1', ow03: 'OW 0–3', ow1km: 'OW 1 km', ow3km: 'OW 3 km', ow5km: 'OW 5 km', owtrack: 'OW swath',
                   SRV: 'SRV', ZDR: 'ZDR', RHO: 'CC', SW: 'SW' };
   const LOOP_WINDOW_S = 1800, LOOP_STEP_MS = 220;
   const st = {
@@ -146,7 +150,7 @@ const MiniMap = (() => {
         if (!r.ok) throw new Error(`${product}: not in this frame`);
         const { header, data } = unpack(await r.arrayBuffer());
         const [scale, offset] = header.codec, pal = Colors.DEFAULT_PALETTES[Colors.PRODUCT_PALETTE[product]];
-        const lut = Colors.buildLUT(pal, scale, offset);
+        const lut = Colors.buildLUT(pal, scale, offset, 0, header.asinh);
         const patches = header.patches.map(p => {
           const cv = Object.assign(document.createElement('canvas'), { width: p.nx, height: p.ny });
           const g = cv.getContext('2d'), img = g.createImageData(p.nx, p.ny), codes = data.subarray(p.offset, p.offset + p.nx * p.ny);

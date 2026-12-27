@@ -625,6 +625,8 @@ class Simulation:
         self.tracks = products.TrackStore()
         from .efswath import EFSwath
         self.efswath = EFSwath()                 # the tornadoes' EF swath on the fine grids (efswath.py)
+        from . import okubo
+        self.owswath = okubo.MinSwath()         # the run-min Okubo-Weiss of every grid (okubo.py)
         self.swath_version = 0                  # swath updates so far (the placefile's image URL)
         self._next_swath = 0.0
         self.uh_peaks: list[dict] = []          # each new run-max 2-5 km UH: value, t, x, y
@@ -900,6 +902,7 @@ class Simulation:
             refine_inner_ratio=self._refine_inner(grid), refine_inner_km=float((s.get("refine") or {}).get("inner_km") or 16.0),
             ls_w_cms=self._large_scale_w(), ls_top_km=float((s.get("large_scale") or {}).get("top_km") or 10.0)))
         self.engine.domain_motion = self._domain_motion
+        self.engine.substep_cb = self._ow_add        # the nests' winds into the Okubo-Weiss swath, every sub-step
         self.engine.yield_cb = self._yield_lock      # the page's requests in between the nests' sub-steps
         self.engine.yield_wanted = self._yield_wanted  # (and whether there are any: the overlapped zooms wait for it)
         self.engine.overlap_nests = bool((s.get("engine") or {}).get("overlap_nests", False))
@@ -3240,6 +3243,7 @@ class Simulation:
                                 eng.note("nest", f"auto tornado zoom build-up skipped: {exc}")
                         self._checkpoint()
                         self._ef_step()
+                        self._ow_step()
                         PROF.lap("sim/EF swaths")
                         if self.ra_on():
                             try:
@@ -4496,6 +4500,10 @@ class Simulation:
         fr = Frame(t=eng.t, epoch_ms=epoch, patches=metas, products={})
         # storm-track swaths live on world tiles, so they stay after a patch moves on (_update_swaths)
         blobs = {dst: self.tracks.pack(eng.t, dst, dx) for dst in ("uhtrack", "windtrack")}
+        try:
+            blobs["owtrack"] = self.owswath.snapshot()       # (packed with the frame, _add_frame)
+        except Exception as exc:
+            self._ow_note(exc)
         # the EF swath: packed again only when it has changed (frames share the bytes)
         ef = None
         if self._ef_packed != self.efswath.version:
@@ -4524,6 +4532,9 @@ class Simulation:
         for name, lst in per.items():
             fr.products[name] = products.compress(products.pack_frame_product(fr.t, name, lst))
         for dst, blob in blobs.items():
+            if dst == "owtrack":
+                from . import okubo
+                blob = okubo.pack(fr.t, blob)
             if blob is not None:
                 fr.products[dst] = products.compress(blob)
         if ef is not None:
@@ -4552,6 +4563,7 @@ class Simulation:
         on top: each nest without its boundary frame (driven by the parent), trimmed to whole parent cells, and
         those parent cells blanked so the coarse grid doesn't show through where the nest has no echo.  Outer
         levels first, so an inner nest blanks its outer nest's codes before they are packed."""
+        from . import okubo
         from .nest import iter_levels
         for lv in iter_levels(self.engine.nests):           # (outer levels first)
             for n in lv.items:
@@ -4572,18 +4584,25 @@ class Simulation:
                     continue
                 made[n.patch.id] = prods
                 dxn = n.patch.env.grid.dx
-                meta = n.patch.to_json()
-                f = m * r
-                meta.update(x0=meta["x0"] + f * dxn, y0=meta["y0"] + f * dxn, x1=meta["x1"] - f * dxn,
-                            y1=meta["y1"] - f * dxn, nx=meta["nx"] - 2 * f, ny=meta["ny"] - 2 * f,
-                            nest=getattr(n.patch, "nest_level", 1), dx=dxn)
-                a0, b0 = pr.i0 + m - par.rect.i0, pr.j0 + m - par.rect.j0
                 pa = made[par.id]
+                metas = {}
                 for name, arr in prods.items():
                     if name not in pa:
                         continue
-                    pa[name][b0:b0 + pr.ny - 2 * m, a0:a0 + pr.nx - 2 * m] = 0
-                    per.setdefault(name, []).append((meta, arr[f:arr.shape[0] - f, f:arr.shape[1] - f]))
+                    # Okubo-Weiss: from inside the whole boundary zone (okubo.EDGE).  The blend toward the parent's wind
+                    # there makes deformation ~100 times the nest's own, a red frame round it
+                    q = max(m, -(-okubo.EDGE // r)) if name in okubo.PRODUCTS else m
+                    if pr.nx <= 2 * q or pr.ny <= 2 * q:
+                        continue
+                    f = q * r
+                    if q not in metas:
+                        meta = metas[q] = n.patch.to_json()
+                        meta.update(x0=meta["x0"] + f * dxn, y0=meta["y0"] + f * dxn, x1=meta["x1"] - f * dxn,
+                                    y1=meta["y1"] - f * dxn, nx=meta["nx"] - 2 * f, ny=meta["ny"] - 2 * f,
+                                    nest=getattr(n.patch, "nest_level", 1), dx=dxn)
+                    a0, b0 = pr.i0 + q - par.rect.i0, pr.j0 + q - par.rect.j0
+                    pa[name][b0:b0 + pr.ny - 2 * q, a0:a0 + pr.nx - 2 * q] = 0
+                    per.setdefault(name, []).append((metas[q], arr[f:arr.shape[0] - f, f:arr.shape[1] - f]))
 
     def _yield_wanted(self) -> bool:
         """Whether _yield_lock would let the page's requests in now (some waiting, not let in too recently)."""
@@ -4634,6 +4653,28 @@ class Simulation:
             if not getattr(self, "_ef_failed", False):
                 self._ef_failed = True
                 log.warning("EF swath: %s", exc)
+
+    def _ow_add(self, patch) -> None:
+        """A grid's winds into the run-min Okubo-Weiss swath (okubo.MinSwath); never the run's end."""
+        try:
+            self.owswath.add(patch)
+        except Exception as exc:              # (out of memory included)
+            self._ow_note(exc)
+
+    def _ow_step(self) -> None:
+        """The Okubo-Weiss swath after each model step: the run's own patches (the nests come by sub-step)."""
+        eng = self.engine
+        try:
+            cp_ = eng._checkpoint
+            self.owswath.step(eng.t, eng.patches, {p.id for p in eng.patches + eng.nest_patches()},
+                              cp_[0] if cp_ is not None else None)
+        except Exception as exc:
+            self._ow_note(exc)
+
+    def _ow_note(self, exc) -> None:
+        if not getattr(self, "_ow_failed", False):
+            self._ow_failed = True
+            log.warning("Okubo-Weiss swath: %s", exc)
 
     def _update_swaths(self):
         """The run-max swaths, every SWATH_EVERY s of model time: storm tracks (2-5 km UH) and wind

@@ -527,6 +527,7 @@ class Engine:
         self._last_manage = None
         self._next_checkpoint = 0.0
         self._checkpoint = None
+        self.substep_cb = None                 # (patch) after each nest sub-step: looks at its state only (sim._ow_add)
         self._ledger = None                    # the physics checks not read yet (_late_checks)
         self._drift_z = None                   # the run's levels on the card (_fast_drift)
         self._mem_full_until = -1.0             # model time: no new patches before this after a refusal
@@ -3352,6 +3353,8 @@ class Engine:
                                         self.opt.persistence * self.opt.persistence_root)
         _debug_nan(p, "persistence forcing")
         _clamp_vapour(p.state)
+        if self.substep_cb is not None:
+            self.substep_cb(p)
         PROF.lap("nests/surface drag, storm forcing, vapour clamp (a nest sub-step)")
 
     def release_gpu(self) -> None:

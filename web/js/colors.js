@@ -1,6 +1,7 @@
 'use strict';
 // Color tables: built-in defaults and GR2Analyst/GRLevelX .pal tables, turned into
-// 256-entry lookup tables for 8-bit codes (value = (code - offset) / scale, code 0 = no data).
+// 256-entry lookup tables for 8-bit codes (value = (code - offset) / scale, code 0 = no data; with an ``asinh`` in the
+// product's header, value = asinh * sinh((code - offset) / scale): the Okubo-Weiss products, okubo.py).
 
 const DEFAULT_PALETTES = {
   dbz: { units: 'dBZ', stops: [
@@ -125,11 +126,46 @@ DEFAULT_PALETTES.ef = { units: 'm/s', edges: true, efTicks: [
   { v: 74.21, c: [230, 30, 30, 255], solid: true }, { v: 89.86, c: [240, 60, 220, 255], solid: true },
 ] };
 
+// Okubo-Weiss (okubo.py), 1/s2: rotation-dominated (< 0) in blue - violet - white, deformation-dominated (> 0) in yellow -
+// red - maroon, nothing near zero.  Every table is the same two ramps over other values: ``lo`` where the colours begin,
+// ``hi`` where they end (beyond it the last one goes on).  ``stretch``: colours and legend run evenly in
+// asinh(value / stretch), not in the value; ``axis``: the legend's end.  Which table is picked changes nothing in the
+// numbers, and none of the values is a tornado threshold.
+const OW_ROT = [[73, 87, 102], [115, 153, 170], [130, 217, 232], [0, 221, 238], [0, 170, 255], [0, 102, 255], [52, 52, 255],
+                [101, 0, 200], [160, 0, 255], [255, 0, 255], [255, 182, 255], [255, 255, 255]];
+const OW_DEF = [[101, 89, 66], [165, 143, 81], [232, 205, 100], [255, 255, 0], [255, 187, 0], [255, 128, 0], [255, 69, 0],
+                [255, 0, 0], [192, 0, 0], [144, 0, 0], [101, 0, 0], [66, 0, 0]];
+function owPalette(lo, hi, minOnly = false) {
+  const n = OW_ROT.length, at = k => lo * (hi / lo) ** (k / (n - 1));
+  const alpha = k => (k === 0 ? 90 : k === 1 ? 190 : 255);
+  const stops = OW_ROT.map((c, k) => ({ v: -at(k), c: [...c, alpha(k)] })).reverse();
+  stops.push({ v: -lo / 3, c: [36, 39, 44, 0] }, { v: lo / 3, c: [36, 39, 44, 0] });
+  if (!minOnly) stops.push(...OW_DEF.map((c, k) => ({ v: at(k), c: [...c, alpha(k)] })));
+  stops.unshift({ v: -1e9, c: stops[0].c });                       // (stronger still: the last colour, not nothing)
+  return { units: '1/s2', stretch: lo / 3, axis: minOnly ? [-hi, 0] : [-hi, hi], stops };
+}
+const OW_RANGES = [
+  ['builtin:ow-env', 'Environmental (to 10⁻⁴ s⁻²)', 2e-7, 1e-4],
+  ['builtin:ow-cell', 'Supercell (to 10⁻² s⁻²)', 1e-6, 1e-2],
+  ['builtin:ow-tor', 'Tornado (to 1 s⁻²)', 1e-4, 1],
+];
+DEFAULT_PALETTES.ow = owPalette(1e-6, 1);                          // (a 1 km grid's mesocyclone is about -1e-5, a tornado
+DEFAULT_PALETTES.owmin = owPalette(1e-6, 1, true);                 // on a grid of tens of metres -0.01 to -1)
+for (const fam of ['ow', 'owmin']) {
+  BUILTIN_PALETTES[fam] = OW_RANGES.map(([key, name, lo, hi]) => ({ key, name, pal: owPalette(lo, hi, fam === 'owmin') }));
+  BUILTIN_PALETTES[fam].push({ key: 'builtin:ow-custom', name: 'Custom range…', custom: true, pal: DEFAULT_PALETTES[fam] });
+}
+// the custom range: colours end at ``hi`` 1/s2 and begin four decades under it
+function setOwCustom(hi) {
+  for (const fam of ['ow', 'owmin']) BUILTIN_PALETTES[fam].find(b => b.custom).pal = owPalette(hi * 1e-4, hi, fam === 'owmin');
+}
+
 // which default palette each product uses
 const PRODUCT_PALETTE = {
   cref: 'dbz', ref1km: 'dbz', reflow: 'dbz', REF: 'dbz', VEL: 'vel', SRV: 'vel', SW: 'sw', ZDR: 'zdr', RHO: 'cc',
   thp: 'thp', pprime: 'pprime', wmax: 'w', uh25: 'uh', wspd: 'wspd', vort: 'vort', conv: 'conv', rain: 'rain', uhtrack: 'uh', windtrack: 'wspd',
   ir: 'ir', sst: 'sst', slp: 'slp', wind10: 'hwind', efswath: 'ef',
+  ow: 'ow', ow01: 'ow', ow03: 'ow', ow1km: 'ow', ow3km: 'ow', ow5km: 'ow', owtrack: 'owmin',
 };
 // GR palette "Product:" keys that fit each family
 const PAL_FAMILY = { dbz: ['BR', 'REF', 'DBZ', 'CR'], vel: ['BV', 'SRV', 'VEL', 'SR'], zdr: ['ZDR'], cc: ['CC', 'RHO'], sw: ['SW'] };
@@ -151,12 +187,23 @@ function colorAt(stops, v) {
   return stops[stops.length - 1].c;
 }
 
-// LUT for codes: value = (code - offset) / scale; code 0 transparent
-function buildLUT(pal, scale, offset, minAlpha = 0) {
+// a table's colour at value v; one with a ``stretch`` is run through evenly in asinh(v / stretch)
+function palColor(pal, v) {
+  if (!pal.stretch) return colorAt(pal.stops, v);
+  const f = x => Math.asinh(x / pal.stretch);
+  if (!pal.even) pal.even = pal.stops.map(s => ({ ...s, v: f(s.v) }));
+  return colorAt(pal.even, f(v));
+}
+
+// the value of a code (header.codec's scale and offset, header.asinh)
+const codeValue = (code, scale, offset, asinh) =>
+  (asinh ? asinh * Math.sinh((code - offset) / scale) : (code - offset) / scale);
+
+// LUT for codes (codeValue); code 0 transparent
+function buildLUT(pal, scale, offset, minAlpha = 0, asinh = 0) {
   const lut = new Uint8ClampedArray(256 * 4);
   for (let code = 1; code < 256; code++) {
-    const v = (code - offset) / scale;
-    const c = colorAt(pal.stops, v);
+    const c = palColor(pal, codeValue(code, scale, offset, asinh));
     if (!c) continue;
     lut[code * 4] = c[0];
     lut[code * 4 + 1] = c[1];
@@ -186,11 +233,35 @@ function adaptGR(pal, family) {
 
 function legendGradient(pal, lo, hi, n = 64) {
   const out = [];
-  for (let i = 0; i < n; i++) {
-    const v = lo + (hi - lo) * i / (n - 1);
-    out.push(colorAt(pal.stops, v) || [0, 0, 0, 0]);
-  }
+  for (let i = 0; i < n; i++) out.push(palColor(pal, legendValue(pal, lo, hi, i / (n - 1))) || [0, 0, 0, 0]);
   return out;
 }
 
-window.Colors = { DEFAULT_PALETTES, BUILTIN_PALETTES, PRODUCT_PALETTE, PAL_FAMILY, buildLUT, adaptGR, colorAt, legendGradient };
+// the value a fraction q along a legend from lo to hi, and where on it a value is
+function legendValue(pal, lo, hi, q) {
+  if (!pal.stretch) return lo + (hi - lo) * q;
+  const a = Math.asinh(lo / pal.stretch), b = Math.asinh(hi / pal.stretch);
+  return pal.stretch * Math.sinh(a + (b - a) * q);
+}
+function legendPlace(pal, lo, hi, v) {
+  const f = x => (pal.stretch ? Math.asinh(x / pal.stretch) : x);
+  return (f(v) - f(lo)) / (f(hi) - f(lo));
+}
+
+// a small number as "−2.5 × 10⁻³" with ``digits`` after the point
+const sup = n => String(n).replace(/[-0-9]/g, c => (c === '-' ? '⁻' : '⁰¹²³⁴⁵⁶⁷⁸⁹'[+c]));
+function sci(v, digits = 1) {
+  if (!v) return '0';
+  const [m, e] = Math.abs(v).toExponential(digits).split('e');
+  return `${v < 0 ? '−' : ''}${m} × 10${sup(+e)}`;
+}
+
+// what the pointer reads on an Okubo-Weiss map: the value and which of the two wins there.  Two digits: the 8-bit code
+// is good to about 7 %
+function owText(v, dx) {
+  const kind = Math.abs(v) < 1e-9 ? 'Balanced, or both weak' : v < 0 ? 'Rotation-dominated' : 'Deformation-dominated';
+  return `Okubo-Weiss\n${sci(v)} s⁻²\n${kind}\n${dx >= 10 ? Math.round(dx) : +dx.toPrecision(2)} m grid`;
+}
+
+window.Colors = { DEFAULT_PALETTES, BUILTIN_PALETTES, PRODUCT_PALETTE, PAL_FAMILY, buildLUT, adaptGR, colorAt, legendGradient,
+                  codeValue, palColor, legendPlace, sci, sup, owText, owPalette, setOwCustom };

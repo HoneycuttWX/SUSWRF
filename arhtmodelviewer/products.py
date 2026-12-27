@@ -2,7 +2,8 @@
 
 Every product is a (ny, nx) uint8 array per patch; ``CODECS`` gives the
 value of a code (value = (code - offset) / scale, code 0 = no data), the
-same convention the Level II moments use.
+same convention the Level II moments use.  The products in ``ASINH`` carry
+the asinh of their value over that number instead (okubo.py).
 """
 from __future__ import annotations
 
@@ -10,6 +11,8 @@ import logging
 import zlib
 
 import numpy as np
+
+from . import okubo
 
 log = logging.getLogger(__name__)
 
@@ -30,12 +33,22 @@ CODECS = {
     "uhtrack": (0.1, 1.0, "m2/s2", "Run-max 2-5 km UH (storm tracks)"),
     "windtrack": (2.0, 1.0, "m/s", "Run-max lowest-level wind (wind swaths)"),
     "efswath": (2.0, 1.0, "m/s", "EF swath: the tornadoes' run-max wind (grids of 200 m or finer)"),
+    # Okubo-Weiss (okubo.py): the codes are of asinh(value / ASINH[name])
+    "ow": (okubo.CODE_SCALE, okubo.CODE_OFFSET, "1/s2", "Lowest-level Okubo-Weiss"),
+    "ow01": (okubo.CODE_SCALE, okubo.CODE_OFFSET, "1/s2", "0-1 km minimum Okubo-Weiss"),
+    "ow03": (okubo.CODE_SCALE, okubo.CODE_OFFSET, "1/s2", "0-3 km minimum Okubo-Weiss"),
+    "ow1km": (okubo.CODE_SCALE, okubo.CODE_OFFSET, "1/s2", "1 km AGL Okubo-Weiss"),
+    "ow3km": (okubo.CODE_SCALE, okubo.CODE_OFFSET, "1/s2", "3 km AGL Okubo-Weiss"),
+    "ow5km": (okubo.CODE_SCALE, okubo.CODE_OFFSET, "1/s2", "5 km AGL Okubo-Weiss"),
+    "owtrack": (okubo.CODE_SCALE, okubo.CODE_OFFSET, "1/s2", "Run-min lowest-level Okubo-Weiss (each grid at its own spacing)"),
     # hurricane runs (hurricane.py)
     "ir": (1.5, 166.0, "C", "Simulated IR satellite (10.3 um)"),
     "sst": (7.0, 1.0, "C", "Sea-surface temperature"),
     "slp": (1.6, -1407.0, "hPa", "Sea-level pressure"),
     "wind10": (2.0, 1.0, "m/s", "10 m wind (1-min sustained)"),
 }
+
+ASINH = dict.fromkeys(okubo.PRODUCTS + ("owtrack",), okubo.ASINH_S)
 
 TRACK_TILE = 64
 
@@ -270,6 +283,7 @@ def patch_products(patch, fields=None) -> dict:
     z0 = cp.gradient(v0, dx, axis=1) - cp.gradient(u0, dx, axis=0)
     out["vort"] = _encode(z0, "vort")
     out["conv"] = _encode(surface_convergence(patch), "conv")
+    out.update(okubo.patch_codes(patch))
     rain = st._scratch.get("mp_rainnc") if hasattr(st, "_scratch") else None
     if rain is not None and rain.shape == (patch.rect.ny, patch.rect.nx):
         out["rain"] = _encode(cp.log2(1.0 + rain), "rain", rain > 0.05)
@@ -293,6 +307,8 @@ def pack_frame_product(t: float, name: str, patches: list) -> bytes:
     ``patches``: list of (rect_json, uint8 array)."""
     import json
     header = {"t": t, "product": name, "codec": CODECS[name][:3], "patches": []}
+    if name in ASINH:
+        header["asinh"] = ASINH[name]
     blobs = []
     off = 0
     for meta, arr in patches:
