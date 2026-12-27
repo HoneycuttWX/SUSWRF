@@ -454,7 +454,9 @@ def _sample_points(f, X, Y, zv, zh, ox, oy, shape):
     import cupy as cp
     gi = (X - ox) / f.dx - 0.5
     gj = (Y - oy) / f.dx - 0.5
-    inside = (gi >= 0) & (gi <= shape[-1] - 1) & (gj >= 0) & (gj <= shape[-2] - 1)
+    # to the outer cells' edges, not their middles: an inset's first and last points lie on those middles, and a moving
+    # grid's rounding (-1e-12 of a cell) put a whole side of it outside, a gap in the cloud there that came and went
+    inside = (gi >= -0.5) & (gi <= shape[-1] - 0.5) & (gj >= -0.5) & (gj <= shape[-2] - 0.5)
     if not inside.any():
         return None
     # Regular meshgrids: don't interpolate a tiny inset over the entire sky.
@@ -641,6 +643,11 @@ def _live_codes(best, name: str, ny: int, nx: int):
     return cp.stack(codes, axis=-1) if len(codes) > 1 else codes[0]
 
 
+def _points(side, r):
+    """How many points ``r`` m apart a ``side`` (m) takes: a moving grid's rounding is not one more."""
+    return max(2, int(math.ceil(side / r - 1e-3)))
+
+
 def _plan_insets(entries, box, res, crop=False, limit=INSET_SIDE, count=INSET_MAX):
     """The insets of the box: of ``entries`` [(key, x0, y0, x1, y1, dx) m], the finest (up to count) finer
     than the box's spacing ``res`` that overlap it, finest first, each its overlap with the box at its own
@@ -664,7 +671,7 @@ def _plan_insets(entries, box, res, crop=False, limit=INSET_SIDE, count=INSET_MA
         r = max(dx, max(w, h) / limit)
         if r >= 0.7 * res or min(w, h) < 3 * r:
             continue
-        out.append((key, ib, r, max(2, int(math.ceil(w / r))), max(2, int(math.ceil(h / r)))))
+        out.append((key, ib, r, _points(w, r), _points(h, r)))
         if len(out) >= count:
             break
     return out

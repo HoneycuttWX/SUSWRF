@@ -40,7 +40,7 @@ class Tape:
         self.flash_at = -1.0e9     # when the shared lightning's source was last recorded
         self.vol_times = {}
         self.last_cloud = {}
-        self.pending = None
+        self.pending = {}          # the snapshot being encoded: of the near sky (False), of the far (True)
 
     # ---- what chase mode asks for
     def ask(self, key, kind: str, args) -> None:
@@ -69,11 +69,13 @@ class Tape:
             items = [(k, w[0], w[1]) for k, w in self.watch.items()]
         out = {}
         d = sim.display_t()
-        # One bounded snapshot at a time. The least recently served box goes
-        # first so that far boxes and additional players cannot starve.
+        # One bounded snapshot at a time of the near sky and one of the far, the near first: with one slot for both, the
+        # two far boxes took the near sky's turns every 12 s, and its picture, carried on along the wind until the late
+        # volume came, drew in round the tornado and sprang out again. Within each, the least recently served box goes
+        # first so that no box and no additional player starves.
         watched = {w[0] for w in items}
         self.vol_times = {k:v for k,v in self.vol_times.items() if k in watched and v < t}
-        items.sort(key=lambda w:self.vol_times.get(w[0],-math.inf))
+        items.sort(key=lambda w:(w[1] == 'vol' and bool(w[2]['far']), self.vol_times.get(w[0],-math.inf)))
         for key, kind, args in items:
             try:
                 if kind == 'vol' and args['field']=='cloud' and (args['wind'] or args['far']):
@@ -84,10 +86,11 @@ class Tape:
                     gap *= float(sim.settings.get('speed_limit') or 1)
                     if t - self.vol_times.get(key,-math.inf) < gap:
                         continue
-                    if self.pending is not None and not self.pending.done():
+                    slot = bool(args['far'])
+                    if slot in self.pending and not self.pending[slot].done():
                         continue
                     self.vol_times[key] = t
-                    out[key] = self.pending = queue_volume(sim,args)
+                    out[key] = self.pending[slot] = queue_volume(sim,args)
                     continue
                 if kind == 'flash':                # (the shared lightning's: once a second is enough; carried forward)
                     if now - self.flash_at < 1.0 and self.entries and key in self.entries[-1][1]:
@@ -159,8 +162,8 @@ class Tape:
             self.damage.clear()
             self.last_cloud.clear()
             self.vol_times.clear()
-            if self.pending is not None:
-                self.pending.cancel()
+            for job in self.pending.values():
+                job.cancel()
 
 
 # ---------------------------------------------------------------- what the tape records
