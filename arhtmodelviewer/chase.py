@@ -632,7 +632,7 @@ _CHAT_SEQ = [1]
 CHAT_MAX = 80
 STALE = 6.0                                     # s without a sync: gone from the others' lists
 # what a joined page on another computer may read (GET) with its token while hosting is on
-READ = ("/api/state", "/api/replay", "/api/pmw/targets", "/api/cities", "/api/c/air", "/api/c/env", "/api/c/lightning", "/api/c/damage", "/api/c/decal", "/api/volume", "/api/volume/times", "/api/volume/roads",
+READ = ("/api/state", "/api/replay", "/api/pmw/targets", "/api/cities", "/api/c/air", "/api/c/wild", "/api/c/smoke", "/api/c/env", "/api/c/lightning", "/api/c/damage", "/api/c/decal", "/api/volume", "/api/volume/times", "/api/volume/roads",
         "/api/volume/landcover", "/api/volume/ground", "/api/volume/buildings", "/api/volume/fuel", "/api/frames", "/api/frame", "/api/ppi")
 # (and the detailed map's module, tile worker and landmarks, and the cars' models: the mesonet probes' .glb too)
 STATIC = re.compile(r"^/(chase|static/chase\.html|static/js/(volume|landscape|colors)\.js|static/js/chase/[a-z0-9_]+\.js"

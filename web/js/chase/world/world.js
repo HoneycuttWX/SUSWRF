@@ -4761,6 +4761,53 @@ vec4 mvPosition = vec4( transformed, 1.0 );
 mvPosition = modelViewMatrix * mvPosition;
 gl_Position = projectionMatrix * mvPosition;
 `;
+// ---- the fires (chase mode's wild.js, through ChaseWorld.burn): a texture over the ground round the camera: r when
+// the fire came (model s, -1: not), g its flames' height there (m).  A tree whose crown the flames reach burns: its
+// leaves go from the outside in and its wood stays, black; a taller one is browned.  Grass and crops go to stubble.
+const burnU = { uBurn: { value: null }, uBurnBox: { value: new THREE.Vector4(0, 0, 1, 0) }, uBurnT: { value: 0 } };
+const BURN_HEAD = `
+uniform sampler2D uBurn; uniform vec4 uBurnBox; uniform float uBurnT;
+varying vec4 vBurn; varying vec3 vBurnP;                // burnt away, black, browned, a leaf; the vertex in its own space
+// x: s since the fire came (< 0: it has not), y: flames m (wild.js burnAt does the same sums)
+vec2 burnAt(vec2 xz) {
+  if (uBurnBox.w < 0.5) return vec2(-1.0, 0.0);
+  float N = float(textureSize(uBurn, 0).x); vec2 g = (xz - uBurnBox.xy) / uBurnBox.z * N - 0.5, f = fract(g); ivec2 i = ivec2(floor(g));
+  if (i.x < 0 || i.y < 0 || i.x >= int(N) - 1 || i.y >= int(N) - 1) return vec2(-1.0, 0.0);
+  vec3 s = vec3(0.0);
+  for (int k = 0; k < 4; k++) {
+    ivec2 d = ivec2(k & 1, k >> 1); vec2 b = texelFetch(uBurn, i + d, 0).rg;
+    if (b.x >= 0.0) s += vec3(b, 1.0) * (d.x == 1 ? f.x : 1.0 - f.x) * (d.y == 1 ? f.y : 1.0 - f.y);
+  }
+  return s.z < 0.5 ? vec2(-1.0, 0.0) : vec2(uBurnT - s.x / s.z, s.y / s.z);
+}`;
+function burnt(sh, kind) {                               // kind 0 a tree, 1 a far tree (its picture), 2 grass and crops
+  Object.assign(sh.uniforms, burnU);
+  sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\n' + BURN_HEAD).replace('#include <begin_vertex>', `#include <begin_vertex>
+    vBurn = vec4(0.0); vBurnP = position;
+    #ifdef USE_INSTANCING
+    {
+      vec3 ipb = (modelMatrix * vec4(instanceMatrix[3].xyz, 1.0)).xyz;
+      float hb = max(length(instanceMatrix[1].xyz), 0.1), sb = fract(ipb.x * 0.137 + ipb.z * 0.071);
+      vec2 bb = burnAt(ipb.xz); float age = bb.x - ${kind === 2 ? '4.0' : '20.0'} * sb;
+      if (bb.x >= 0.0 && age > 0.0) {
+        ${kind === 2 ? 'float gone = smoothstep(0.0, 8.0, age); vBurn = vec4(0.0, gone, 0.0, 0.0); transformed.y *= 1.0 - 0.86 * gone;' : `
+        bool torch = bb.y > 0.35 * hb * (0.6 + 0.8 * sb);
+        float leaf = ${kind === 0 ? 'tint' : 'step(0.3, position.y)'};
+        vBurn = torch ? vec4(smoothstep(8.0, 45.0 + 30.0 * sb, age), smoothstep(0.0, 25.0, age), 0.0, leaf)
+                      : vec4(0.0, smoothstep(0.0, 30.0, age) * (1.0 - leaf) * step(position.y * hb, 2.0 * bb.y), smoothstep(5.0, 60.0, age) * clamp(6.0 * bb.y / hb - 0.6, 0.0, 1.0), leaf);
+        transformed.xz *= 1.0 - 0.3 * vBurn.x * leaf;`}
+      }
+    }
+    #endif`);
+  sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec4 vBurn; varying vec3 vBurnP;')
+    .replace('#include <color_fragment>', `#include <color_fragment>
+    ${kind === 2 ? '' : `if (vBurn.x > 0.0 && vBurn.w > 0.5) {
+      vec3 bc = floor(vBurnP * vec3(${kind === 0 ? '17.0, 34.0, 17.0' : '15.0, 30.0, 15.0'}));
+      if (fract(sin(dot(bc, vec3(12.9898, 78.233, 45.164))) * 43758.5453) < vBurn.x * 0.94) discard;
+    }`}
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.20, 0.115, 0.05) * (0.7 + 0.6 * fract(vBurnP.y * 5.3)), vBurn.z);
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.018, 0.016, 0.015), vBurn.y * 0.94);`);
+}
 for (const mat of [treeMat, farMat, plantMat]) {
   const own = mat.onBeforeCompile, key = mat.customProgramCacheKey ? mat.customProgramCacheKey() : 'plant';
   mat.onBeforeCompile = (sh, r) => {
@@ -4768,6 +4815,7 @@ for (const mat of [treeMat, farMat, plantMat]) {
     Object.assign(sh.uniforms, { uWind: windU, uWT: windTU });
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\n' + SWAY_GLSL)
       .replace('#include <project_vertex>', projectSway('position.y'));
+    burnt(sh, mat === treeMat ? 0 : mat === farMat ? 1 : 2);
     // the trees broken where the damage is (ChaseWorld.damage): snapped to stubs, their branches stripped
     if (mat !== plantMat) {
       Object.assign(sh.uniforms, dmgU);
@@ -4775,7 +4823,7 @@ for (const mat of [treeMat, farMat, plantMat]) {
         .replace('#include <begin_vertex>', '#include <begin_vertex>\n' + TREE_DMG);
     }
   };
-  mat.customProgramCacheKey = () => key + '-wind2-dmg';
+  mat.customProgramCacheKey = () => key + '-wind2-dmg-burn';
   mat.needsUpdate = true;
 }
 // ---- the damage (chase mode's damage.js, through ChaseWorld.damage): each building's fragments above what is left
@@ -5118,6 +5166,35 @@ const ChaseWorld = {
     }
     t.needsUpdate = true;
     dmgU.uDmgBox.value.set(o.x0, o.z0, o.size, 1);
+  },
+  // the fires round the camera: o { x0, z0, size (as damage), n, a: Float32Array n * n * 2 (r, g of burnU's texture), t: now }
+  // (without a: only the time), or null
+  burn(o) {
+    if (!o) { burnU.uBurnBox.value.w = 0; return; }
+    burnU.uBurnT.value = o.t;
+    if (!o.a) return;
+    let t = burnU.uBurn.value;
+    if (!t || t.image.data !== o.a) {
+      if (t) t.dispose();
+      t = new THREE.DataTexture(o.a, o.n, o.n, THREE.RGFormat, THREE.FloatType);
+      t.minFilter = t.magFilter = THREE.NearestFilter;
+      burnU.uBurn.value = t;
+    }
+    t.needsUpdate = true;
+    burnU.uBurnBox.value.set(o.x0, o.z0, o.size, 1);
+  },
+  // the trees within R m of x, z whose ground is in: [x, y (their foot), z, crown radius, height, ...]
+  trees(x, z, R, max = 30000) {
+    const out = [];
+    for (const t of tiles.values()) {
+      if (!t.trees || !t.treeY || Math.max(t.ox - x, x - t.ox - TILE_SIZE, t.oz - z, z - t.oz - TILE_SIZE) > R) continue;
+      const T = t.trees;
+      for (let o = 0; o < T.length && out.length < 5 * max; o += 8) {
+        const tx = t.ox + T[o], tz = t.oz + T[o + 1], y = t.treeY[o / 8];
+        if (y === y && (tx - x) * (tx - x) + (tz - z) * (tz - z) < R * R) out.push(tx, y, tz, T[o + 2], T[o + 3]);
+      }
+    }
+    return out;
   },
   // the landmark close by (within 400 m), its name
   landmarkNear: () => (lmNear ? lmNear.name : null),

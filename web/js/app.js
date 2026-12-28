@@ -35,6 +35,7 @@ const PRODUCT_FIELDS = [
   ['Rain', [['rain', 'Accumulated', 'Accumulated rain']]],
   ['Sea temperature', [['sst', 'Surface', 'Sea-surface temperature']]],
   ['Satellite IR', [['ir', 'Simulated', 'Satellite IR (simulated)']]],
+  ['Snow (winter mode)', [['vis', 'Visibility', 'Visibility in snow (winter mode)'], ['snow', 'On the ground', 'Snow on the ground (winter mode)']]],
 ];
 const RADAR_KEYS = PRODUCT_FIELDS.find(([name]) => name === 'Radar')[1].map(([key]) => key);
 // what a product shows, on hovering over the menu
@@ -47,7 +48,7 @@ const PRODUCT_TIP = { ow: OW_TIP, ow01: OW_TIP + ' The lowest value of any level
 const LEGEND_RANGE = {
   dbz: [-10, 80, 10], vel: [-60, 60, 20], zdr: [-2, 6, 1], cc: [0.2, 1.05, 0.1], sw: [0, 20, 4], thp: [-12, 5, 3], pprime: [-20, 10, 5],
   w: [0, 80, 10], uh: [0, 2000, 250], wspd: [0, 55, 10], vort: [-0.05, 0.25, 0.05], conv: [-0.04, 0.12, 0.02], rain: [0, 8, 1],
-  ir: [-90, 40, 10], sst: [20, 32, 2], slp: [900, 1020, 20], hwind: [0, 75, 15], ef: [25, 100, 15],
+  ir: [-90, 40, 10], sst: [20, 32, 2], vis: [0, 16, 2], snow: [0, 60, 10], slp: [900, 1020, 20], hwind: [0, 75, 15], ef: [25, 100, 15],
 };
 
 const S = {
@@ -298,6 +299,7 @@ function applySetupToForm() {
   applyAutoToForm();
   Syn.apply(s.synoptic);
   Trop.apply(s);
+  WildTab.apply(s);
   renderLists();
 }
 
@@ -344,6 +346,7 @@ function readSetupFromForm() {
   s.synoptic = Syn.read();
   if (s.synoptic.on && s.synoptic.source === 'hrrr' && s.synoptic.hrrr?.model === 'era5') s.start_time = s.synoptic.hrrr.cycle;
   s.hurricane = Trop.read();
+  s.winter = WildTab.winter(); s.fire = WildTab.fire();
   s.cyclones = s.cyclones || [];
   return s;
 }
@@ -480,6 +483,8 @@ function setupSummary() {
   const s = S.setup, parts = [];
   const add = (tab, text, warn) => parts.push(`<a data-go="${tab}"${warn ? ' class="warn"' : ''}>${text}</a>`);
   const env = $('envSource').value;
+  if ($('winOn').checked) add('wild', $('winKind').value === 'lake' ? 'Lake-effect snow' : 'Blizzard');
+  if ($('fireOn').checked) add('fire', $('fireCrown').checked ? 'Wildfire with crown fire' : 'Wildfire');
   if ($('hurOn').checked) add('tropics', 'Hurricane mode');
   else if (env === 'sounding') add('atmos', ($('sndTitle').textContent || 'Sounding').replace(/\s+/g, ' ').trim().slice(0, 30));
   else add(env === 'sim' ? 'weather' : 'atmos', { hrrr: 'HRRR soundings', era5: 'ERA5 reanalysis', sim: 'Simulated weather' }[env] || env);
@@ -490,8 +495,8 @@ function setupSummary() {
   if ($('olOn').checked) storms.push('auto outbreak');
   if (nStorms) storms.push(`${nStorms} cell${nStorms > 1 ? 's' : ''}`);
   if (nZones) storms.push(`${nZones} zone${nZones > 1 ? 's' : ''}`);
-  const fed = env !== 'sounding' || $('hurOn').checked;          // the weather / sea starts its own storms
-  add('storms', storms.length ? storms.join(' + ') : fed ? 'storms from the weather' : 'no storms yet', !storms.length && !fed);
+  const fed = env !== 'sounding' || $('hurOn').checked || WildTab.starts(s);          // the weather / sea / lake / fire starts its own storms
+  add('storms', storms.length ? storms.join(' + ') : fed ? (WildTab.starts(s) ? 'no storm needed' : 'storms from the weather') : 'no storms yet', !storms.length && !fed);
   const nb = (s.boundaries || []).length;
   if (nb) add('fronts', `${nb} front${nb > 1 ? 's' : ''}`);
   const nr = (s.radars || []).length;
@@ -867,6 +872,7 @@ async function reprojectSetup(lat0, lon0) {
   };
   for (const q of s.storms || []) [q.x, q.y] = m(q.x, q.y);
   for (const q of s.cyclones || []) [q.x, q.y] = m(q.x, q.y);
+  for (const q of (s.fire || {}).ignitions || []) [q.x, q.y] = m(q.x, q.y);
   for (const z of s.zones || []) [z.x0, z.y0, z.x1, z.y1] = box(z.x0, z.y0, z.x1, z.y1, m);
   if (s.fire_area) s.fire_area = box(...s.fire_area, m);
   for (const b of [...(s.boundaries || []), ...(s.wind_brushes || [])]) {
@@ -1064,6 +1070,7 @@ async function poll() {
   renderLog(st.events || []);
   renderLists();
   Trop.onPoll();
+  WildTab.onPoll();
   Metar.onPoll();
   renderGridNow();
   fillRadarSelect();
@@ -1591,6 +1598,7 @@ function drawOverlay(g, m) {
   drawTornadoZoom(g, m, run);
   Vol.drawBox(g, m);
   Trop.draw(g, m);
+  g.save(); WildTab.draw(g, m); g.restore();
 }
 
 // the tornado zoom (tornado.py): its finest nest's box, the vortex it follows, and the surface pressure minimum's
@@ -2004,7 +2012,7 @@ function setTool(t) {
   if (S.tool !== 'ruler') map.rulerClear();
   for (const [id, name] of [['toolRuler', 'ruler'], ['toolStorm', 'storm'], ['toolZone', 'zone'], ['toolRadar', 'radar'], ['pickCenter', 'center'],
                             ['toolFront', 'front'], ['toolFire', 'fire'], ['toolBrush', 'brush'], ['ndSend', 'nudger'],
-                            ['synSndTool', 'synsnd'], ['synDomainTool', 'fire'], ['toolLow', 'tclow'], ['toolVolume', 'volume'], ['toolTornado', 'tornado'], ['toolMove', 'move'], ['toolDow', 'dow'], ['toolPocket', 'pocket'], ['toolDomShape', 'domshape']]) {
+                            ['synSndTool', 'synsnd'], ['synDomainTool', 'fire'], ['toolLow', 'tclow'], ['toolIgnite', 'ignite'], ['toolVolume', 'volume'], ['toolTornado', 'tornado'], ['toolMove', 'move'], ['toolDow', 'dow'], ['toolPocket', 'pocket'], ['toolDomShape', 'domshape']]) {
     $(id).classList.toggle('on', S.tool === name);
   }
   $('zoomPanel').classList.toggle('hidden', S.tool !== 'tornado');
@@ -2019,6 +2027,7 @@ function setTool(t) {
     tornado: 'Drag a small box (2-10 km) around a tornado or the low-level mesocyclone: a ~100 m grid follows it',
     move: 'Drag a patch or a nest to move it (Shift when dropping a patch: lock it there) · click a storm: add a nest on it',
     synsnd: 'Click anywhere: the simulated sounding there (Weather tab)',
+    ignite: 'Click where to light a fire',
     tclow: 'Click over warm water to place a surface low (Tropics tab settings)',
     brush: 'Hold the mouse and paint: the low-level winds under the stroke change (Atmosphere tab settings)',
     pocket: 'Click the map: the sounding picked in the Atmosphere tab becomes a pocket there',
@@ -2166,6 +2175,7 @@ async function onMapClick(x, y, e) {
   if (S.tool === 'tornado') { await placeZoomAt(x, y, e); return; }
   if (S.tool === 'front') { Fronts.addPoint(x, y); return; }
   if (S.tool === 'tclow') { try { await Trop.place(x, y); } catch (e) { alert('Surface low: ' + e.message); } return; }
+  if (S.tool === 'ignite') { try { await WildTab.place(x, y); } catch (e) { alert('Wildfire: ' + e.message); } map.redraw(); return; }
   if (S.tool === 'pan') {
     const st = Metar.hit(x, y);
     if (st) { Metar.card(st.icao); return; }
@@ -2723,6 +2733,7 @@ function bindUI() {
   SndEdit.init();
   Presets.init();
   Trop.init();
+  WildTab.init();
   Metar.init();
   Vol.init();
   $('saveSetup').onclick = () => Presets.save(false);
@@ -2913,7 +2924,7 @@ function bindUI() {
     } else return;
     const s = S.setup;
     if (!(s.storms || []).length && !(s.zones || []).length && !(s.boundaries || []).length && !s.auto_storms.on &&
-        !(s.synoptic && s.synoptic.on)) {
+        !(s.synoptic && s.synoptic.on) && !WildTab.starts(s)) {
       // the viewer only computes the air around storms: an empty run shows nothing
       if (confirm('This run has no cells, initiation zones, fronts or auto outbreak yet, so the map would stay empty.\n\n' +
                   'Start one storm at the map center? (Cancel starts the run empty; you can place storms later.)')) {

@@ -202,6 +202,53 @@ const WorldLink = (() => {
     st.W.damage(full ? { x0, z0, size: P.size, n: N, deg } : { x0, z0, size: P.size, n: N, deg, box: [i0, j0, i1, j1] });
     return true;
   }
-  return { st, start, update, moved, ground, collide, solid, pushOut, drawer, wind, toW, fromW, damage, ready: () => !!(st.W && st.ready && st.zOff !== null) };
+  // the fire on the map's trees and grass: Wild.burnMap() (or null) round x, y at the time t; and the trees near by, which
+  // Wild's flames stand on: [x, y, z (their foot), crown radius, height, s since the fire came, its flames m] each
+  function burn(g, x, y, t) {
+    if (!st.W || !st.W.burn || st.zOff === null) return;
+    if (!g) { if (st.fire) { st.W.burn(null); st.fire = null; } return; }
+    const N = 256, now = performance.now(); let F = st.fire;
+    const far = !F || Math.hypot(x - F.x, y - F.y) > 1000;
+    if (far || (F.key !== g.key && now - F.at > 900)) {
+      const o = toW(x, y), ex = toW(x + 100, y), ey = toW(x, y + 100);
+      const a = (ex[0] - o[0]) / 100, b = (ey[0] - o[0]) / 100, c = (ex[1] - o[1]) / 100, d = (ey[1] - o[1]) / 100, det = a * d - b * c;
+      if (far) F = st.fire = { x, y, size: N * g.cell * Math.sqrt(Math.abs(det)), ox: o[0], oz: o[1], a: F ? F.a : new Float32Array(2 * N * N), n: N };
+      const cell = F.size / N, x0 = F.x0 = F.ox - F.size / 2, z0 = F.z0 = F.oz - F.size / 2;
+      for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+        const mx = x0 + (i + 0.5) * cell - o[0], mz = z0 + (j + 0.5) * cell - o[1];
+        g.at(x + (d * mx - b * mz) / det, y + (-c * mx + a * mz) / det, F.a, 2 * (j * N + i));
+      }
+      F.key = g.key; F.at = now;
+      st.W.burn({ x0, z0, size: F.size, n: N, a: F.a, t });
+    } else st.W.burn({ t });
+    F.t = t;
+  }
+  function burnAt(wx, wz) {                               // (world.js's shader does the same sums)
+    const F = st.fire, N = F.n, gx = (wx - F.x0) / F.size * N - 0.5, gz = (wz - F.z0) / F.size * N - 0.5, i = Math.floor(gx), j = Math.floor(gz);
+    if (i < 0 || j < 0 || i >= N - 1 || j >= N - 1) return null;
+    let t = 0, h = 0, w = 0;
+    for (let k = 0; k < 4; k++) {
+      const o = 2 * ((j + (k >> 1)) * N + i + (k & 1)), q = (k & 1 ? gx - i : 1 - gx + i) * (k >> 1 ? gz - j : 1 - gz + j);
+      if (F.a[o] >= 0) { t += q * F.a[o]; h += q * F.a[o + 1]; w += q; }
+    }
+    return w < 0.5 ? null : [F.t - t / w, h / w];
+  }
+  function burning(x, y, R) {
+    const F = st.fire, out = [];
+    if (!F || !st.W.trees) return out;
+    const [wx, wz] = toW(x, y), now = performance.now();
+    if (!st.near || Math.hypot(wx - st.near.x, wz - st.near.z) > 60 || now - st.near.at > 4000) st.near = { x: wx, z: wz, at: now, a: st.W.trees(wx, wz, R) };
+    const a = st.near.a, s = scaleAt(x, y);
+    for (let k = 0; k < a.length; k += 5) {
+      const b = burnAt(a[k], a[k + 2]);
+      if (!b || b[0] > 500) continue;
+      const sd = (v => v - Math.floor(v))(a[k] * 0.137 + a[k + 2] * 0.071), age = b[0] - 20 * sd;
+      if (age <= 0 || b[1] <= 0.35 * a[k + 4] * (0.6 + 0.8 * sd)) continue;
+      const p = fromW(a[k], a[k + 2]);
+      out.push([p[0], p[1], a[k + 1] - st.zOff, a[k + 3] * s, a[k + 4], age, sd]);
+    }
+    return out;
+  }
+  return { st, burn, burning, start, update, moved, ground, collide, solid, pushOut, drawer, wind, toW, fromW, damage, ready: () => !!(st.W && st.ready && st.zOff !== null) };
 })();
 window.WorldLink = WorldLink;

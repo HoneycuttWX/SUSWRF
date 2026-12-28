@@ -1576,6 +1576,9 @@ class Engine:
             sst = cp.full((ny, nx), oc.ref_sst_k, dtype=cp.float32)
             water = cp.ones((ny, nx), dtype=bool)
             land = 0.0
+            if getattr(oc, "ref_land", False):     # winter's lake: the environment is the air over the land
+                water = ~water
+                land = float(self.env.cd)
         else:
             sst, water = oc.maps(p, self.t)
             land = self._cd_map(p)
@@ -1612,6 +1615,9 @@ class Engine:
         if not self._ensure_covered(s):
             self.starts.remove(s)
             return None
+        if s.why in ("fire", "winter"):                        # (no push: it only asks for air to be modelled here)
+            self.note("start", f"model domain for the {s.why} at ({s.x / 1000:.0f}, {s.y / 1000:.0f}) km")
+            return s
         self.note("start", f"storm start #{s.id} ({s.kind}{', waiting for GPU memory' if s.waiting else ''}) at "
                            f"({s.x / 1000:.0f}, {s.y / 1000:.0f}) km, t0={s.t0:.0f} s")
         return s

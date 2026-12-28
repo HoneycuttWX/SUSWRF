@@ -80,6 +80,8 @@
       <div class="rail-group">Modes</div>
       <button data-tab="weather" title="Weather: simulate the whole atmosphere (troughs, fronts, drylines) instead of one sounding"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9z"/><path d="M2 7c2-2 4-2 6 0"/></svg><span>Weather</span></button>
       <button data-tab="tropics" title="Tropics: hurricane mode (the sea, its SST map, surface lows, the tropical sounding)"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z"/><path d="M14.5 9.5C14 5 10 3 6 4c3 1 4.5 3 4.5 5.5"/><path d="M9.5 14.5C10 19 14 21 18 20c-3-1-4.5-3-4.5-5.5"/></svg><span>Tropics</span></button>
+      <button data-tab="wild" title="Snow: lake-effect bands and blizzards (test)"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9M9.5 4.5 12 7l2.5-2.5M9.5 19.5 12 17l2.5 2.5"/></svg><span>Snow</span></button>
+      <button data-tab="fire" title="Fire: wildfires, crown fire and pyrocumulus (test)"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3c1 3.5 6 6 6 11a6 6 0 0 1-12 0c0-2 1-3.5 2-4.5.3 1.5 1 2.3 2 2.5C9.5 9 10.5 5.5 12 3z"/></svg><span>Fire</span></button>
       <button data-tab="chase" title="Chase mode: drive into the run's storms, alone or with friends"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 17H3v-5l2-5h10l4 5h2v5h-2"/><path d="M9 17h6"/><circle cx="7" cy="17" r="2"/><circle cx="17" cy="17" r="2"/><path d="M5 12h14"/></svg><span>Chase</span></button>
       <div class="rail-spacer"></div>
       <button data-tab="files" title="Saved setups and library folders"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg><span>Files</span></button>
@@ -467,6 +469,55 @@
       <p class="hint">Fires a small cell into a storm so the two merge. Tick <i>Same outbreak as the last run</i> to compare a run with and without one.</p>
       <div id="nudgerList" class="list"></div>
       <div id="stormList" class="list"></div>
+    </section>
+
+    <section id="tab-wild" class="tab">
+      <h3>Winter mode (test)</h3>
+      <div class="row checks"><label title="Snow on the ground and visibility on the map, and in chase mode: snow-covered roads, ice, blowing snow and whiteouts. The run is one square on the map centre, fixed to the ground"><input id="winOn" type="checkbox"> Winter run</label></div>
+      <div class="row grid2">
+        <label>Kind <select id="winKind"><option value="lake">Lake-effect snow</option><option value="blizzard">Blizzard</option></select></label>
+        <label title="Depth of the snow already lying when the run starts">Snow lying (cm) <input id="winPack" type="number" min="0" max="100" step="1" value="5"></label>
+        <label title="The run's one square domain">Domain (km) <input id="winDomain" type="number" min="48" max="800" step="10" value="240"></label>
+      </div>
+      <div id="winLakeBox">
+        <div class="row grid2">
+          <label title="Ideal: an ellipse lying along the wind. Real: the lakes of the land cover map, in the United States' data">Lake <select id="winLake"><option value="ideal">Ideal</option><option value="ontario">Lake Ontario</option><option value="erie">Lake Erie</option></select></label>
+          <label title="The warmer the water under the cold air, the stronger the bands">Water (°C) <input id="winLakeC" type="number" min="0" max="25" step="0.5" value="5"></label>
+        </div>
+        <div class="row grid2" id="winIdeal">
+          <label>Length (km) <input id="winLen" type="number" min="10" max="600" step="10" value="160"></label>
+          <label>Width (km) <input id="winWid" type="number" min="5" max="400" step="5" value="60"></label>
+        </div>
+        <p class="hint">The bands are the model's own: they need about 90 minutes of model time to form and 2 to 4 hours to pile up snow on the downwind shore.</p>
+      </div>
+      <div id="winBlizBox" class="hidden">
+        <div class="row"><label title="Water an hour as snow. 2.5 mm is roughly 4 cm of snow">Snowfall (mm/h) <input id="winFall" type="number" min="0" max="15" step="0.5" value="2.5"></label></div>
+        <p class="hint">The falling snow is put in aloft, in bands: this small domain does not hold the low that would make it. The wind, its drift and the blowing snow are the model's.</p>
+      </div>
+      <div class="row buttons"><button id="winSetup" class="accent" title="Replaces the sounding, grid, storms and fronts of the setup">Set up this winter run</button><button id="winTry" title="Chase mode with a made-up whiteout, no run needed">Try whiteout driving</button></div>
+    </section>
+
+    <section id="tab-fire" class="tab">
+      <h3>Wildfire (test)</h3>
+      <div class="row checks">
+        <label title="Fires spread by fuel, wind, slope and moisture (Rothermel's formula with Anderson's 13 fuels, as in WRF-Fire), in the model's own wind, temperature, humidity and rain"><input id="fireOn" type="checkbox"> Fires in the run</label>
+        <label title="The fire gives its heat and water vapour to the model's air: its updraft, the wind it draws in and any pyrocumulus are then the model's own"><input id="fireHeat" type="checkbox" checked> Heats the air</label>
+        <label title="Burning embers thrown ahead with the wind from the hottest parts of the front light new fires. How many and how far are tuned numbers, not a published model"><input id="fireSpot" type="checkbox" checked> Embers</label>
+        <label title="Where conifers stand, a surface fire hot enough climbs into them (Van Wagner's test), and with wind enough runs from crown to crown several times as fast (the rate of Cruz and others, from observed crown fires), with more heat, smoke and embers. Needs conifer or mixed forest in the land cover, or fuel 10 (8 and 9 burn too cool in most weather). Beyond WRF-Fire, which has none"><input id="fireCrown" type="checkbox"> Crown fire</label>
+        <label title="For the fire-weather setup: a dry front from the north-west crosses the fire, and the long flank becomes the head"><input id="fireShift" type="checkbox" checked> Wind shift</label>
+      </div>
+      <div class="row grid2">
+        <label title="Land cover: each cell's fuel from the land cover map, a rough reading of its categories. Or one of Anderson's 13 fuel models everywhere but on water and bare ground">Fuel <select id="fireFuel"><option value="0">Land cover</option><option value="1">1 Short grass</option><option value="2">2 Timber grass</option><option value="3">3 Tall grass</option><option value="4">4 Chaparral</option><option value="5">5 Brush</option><option value="6">6 Dormant brush</option><option value="7">7 Southern rough</option><option value="8">8 Closed timber litter</option><option value="9">9 Hardwood litter</option><option value="10">10 Timber understory</option><option value="11">11 Light slash</option><option value="12">12 Medium slash</option><option value="13">13 Heavy slash</option></select></label>
+        <label title="How much of the grass is dead: 100 fully cured. Only the grass fuels (1 to 3) use it">Cured (%) <input id="fireCure" type="number" min="20" max="100" step="5" value="95"></label>
+        <label title="Minutes after the start the front reaches the fire of this setup">Shift after (min) <input id="fireShiftMin" type="number" min="10" max="180" step="5" value="35"></label>
+        <label title="When a fire placed on the map before a run is lit">Light at (min) <input id="fireAt" type="number" min="0" max="600" step="5" value="5"></label>
+      </div>
+      <div class="row buttons"><button id="fireSetup" class="accent" title="Replaces the sounding, grid, storms and fronts of the setup: hot, dry and windy, one fire in the land cover's fuels">Set up a fire-weather run</button><button id="pyroSetup" class="accent" title="Replaces the sounding, grid, storms and fronts of the setup: a 500 m grid 64 km wide, a deep hot dry layer under moist middle levels, and seven fires on a 4 km line in dormant brush">Pyrocumulus</button><button id="crownSetup" class="accent" title="The pyrocumulus setup moved to the Black Hills of South Dakota (on flat ground), in the land cover's fuels, with crown fire on">Crown fire</button><button id="fireTry" title="Chase mode beside a made-up fire, no run needed">Try driving by a fire</button></div>
+      <div class="row"><button id="toolIgnite" class="tool" title="Click the map: before a run it is lit at the time above, during a run at once">Light a fire on the map</button></div>
+      <div id="fireList" class="list"></div>
+      <p id="fireInfo" class="hint"></p>
+      <p class="hint">Made after WRF-Fire, not number for number. Crown fire is an addition of ours, off unless ticked; its stands of trees are typical ones, not surveyed. The fuels read from the land cover are rough, and the embers' numbers are tuned.</p>
+      <p class="hint">A simulation for looking and learning, not a forecast: never use it to decide anything about a real fire or storm.</p>
     </section>
 
     <section id="tab-tropics" class="tab">
@@ -1013,6 +1064,7 @@
 <script src="/static/js/presets.js"></script>
 <script src="/static/js/synoptic.js"></script>
 <script src="/static/js/tropics.js"></script>
+<script src="/static/js/wild.js"></script>
 <script src="/static/js/metars.js"></script>
 <script src="/static/js/landscape.js"></script>
 <script src="/static/js/volume.js"></script>

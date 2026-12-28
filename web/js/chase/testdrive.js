@@ -21,7 +21,10 @@ const TestDrive = (() => {
   function setSpeed(s) { tBase = now(); tAt = performance.now(); st.speed = Math.max(0, Math.min(10, s)); }
 
   // Settings, "Test storm tornado" (game.js VIS0 tdTor): 'always' or 'cycle'
-  const mode = () => { const m = window.Chase && Chase.st && Chase.st.vis && Chase.st.vis.tdTor; TDStorm.setMode(m); return TDStorm.mode; };
+  // (/chase?scene=snow or fire, wild.js: no tornado and no warnings over them)
+  // (the fire's: no storm either, its smoke stands in a clear sky; &storm=1 keeps it)
+  const wild = /[?&]scene=(snow|fire)\b/.test(location.search), clear = /[?&]scene=fire\b/.test(location.search) && !/[?&]storm=1\b/.test(location.search);
+  const mode = () => { if (wild) { TDStorm.setMode('cycle'); return 'cycle'; } const m = window.Chase && Chase.st && Chase.st.vis && Chase.st.vis.tdTor; TDStorm.setMode(m); return TDStorm.mode; };
   const json = (d, status = 200) => new Response(JSON.stringify(d), { status, headers: { 'Content-Type': 'application/json' } });
   const nope = (msg = 'no run', status = 404) => json({ error: msg }, status);
 
@@ -35,6 +38,7 @@ const TestDrive = (() => {
   // ---------------------------------------------------------------- what the model would say
   function warnings(t) {
     const out = [], S = TDStorm, F = S.F, R = S.R;
+    if (wild) return out;
     const quad = (c, back, ahead, w0, w1) => [
       [c[0] - F[0] * back - R[0] * w0, c[1] - F[1] * back - R[1] * w0], [c[0] - F[0] * back + R[0] * w0, c[1] - F[1] * back + R[1] * w0],
       [c[0] + F[0] * ahead + R[0] * w1, c[1] + F[1] * ahead + R[1] * w1], [c[0] + F[0] * ahead - R[0] * w1, c[1] + F[1] * ahead - R[1] * w1]];
@@ -67,7 +71,7 @@ const TestDrive = (() => {
       run_id: st.runId, status: 'running', testdrive: true, t, model_ms: EPOCH + t * 1000, speed: st.speed,
       realtime: null, settings: { map, speed_limit: st.speed }, proj: d ? d.proj : null,
       warnings: warnings(t), radars: radars(d), drylines: [],
-      tracks: [{ id: 1, x: c[0] * 1000, y: c[1] * 1000, vx: TDStorm.V[0], vy: TDStorm.V[1], w: 45, ended: null }],
+      tracks: clear ? [] : [{ id: 1, x: c[0] * 1000, y: c[1] * 1000, vx: TDStorm.V[0], vy: TDStorm.V[1], w: 45, ended: null }],
       tornado_tracks: tor ? [torTrack(t, tor)] : [],
     };
   }
@@ -117,10 +121,17 @@ const TestDrive = (() => {
       st.worker.postMessage({ id, t, ...msg, opts: { mode: mode(), ...(msg.opts || {}) } });
     });
   }
+  function blank(b) {                                 // no cloud in the box
+    const n = 4, head = new TextEncoder().encode(JSON.stringify({ field: 'cloud', units: 'log10 g/kg', nx: n, ny: n, nz: n, box: b.map(v => v * 1000),
+      ztop: 18000, scale: 40, offset: 121, channels: 2, ground: false, insets: [], t: now(), testdrive: true })), buf = new Uint8Array(4 + head.length + 2 * n * n * n);
+    new DataView(buf.buffer).setUint32(0, head.length, true); buf.set(head, 4);
+    return new Response(buf.buffer, { status: 200, headers: { 'Content-Type': 'application/octet-stream', 'X-Model-Time': String(now()) } });
+  }
   function volume(q) {
     const box = ['x0', 'y0', 'x1', 'y1'].map(k => parseFloat(q.get(k)));
     if (box.some(v => !Number.isFinite(v))) return Promise.resolve(nope('x0, y0, x1, y1 (km) needed', 400));
     if (q.get('far')) return Promise.resolve(nope('no storm patch in that box'));     // all of it is in the box
+    if (clear) return Promise.resolve(blank(box));
     return job({ kind: 'volume', box }, now());
   }
 
@@ -138,6 +149,7 @@ const TestDrive = (() => {
     return [st.site];
   }
   function frames() {
+    if (clear) return json([]);
     const K = Math.floor(now() / FRAME_S), out = [];
     for (let k = 0; k <= K; k++) out.push({ i: k, t: k * FRAME_S, epoch_ms: EPOCH + k * FRAME_S * 1000, radars: st.site ? [SITE.icao] : [] });
     return json(out);
@@ -161,6 +173,7 @@ const TestDrive = (() => {
     return json({ t, air: pts.map(p => ({ ...TDStorm.air(p[0] / 1000, p[1] / 1000, t), inside: true })), dryline: null });
   }
   function lightning() {
+    if (clear) return json({ t: now(), cells: [], total: 0, half: true });
     const cells = TDStorm.lightning(now());
     return json({ t: now(), cells, total: cells.reduce((s, c) => s + c[2], 0), half: true });
   }

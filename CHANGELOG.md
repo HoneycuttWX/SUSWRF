@@ -1,3 +1,33 @@
+# 3.5.1 | Wildfires and pyrocumulus (private build)
+
+Not a release: a private build on 3.5.1. Everything is in the Snow and Fire tabs and off unless you turn it on. Start it with `Fire-Private.cmd` (port 8843).
+
+### Wildfires
+
+- Fires spread by fuel, wind, slope and moisture, with the formula WRF-Fire uses (Rothermel, with Anderson's 13 fuels). The fuel comes from the land cover, or is one of the 13 everywhere.
+- The fire gives its heat and water vapour to the model's air. Its updraft and any pyrocumulus are the model's own: no cloud is drawn in.
+- Embers can light new fires ahead of the front. They can be switched off.
+- Smoke is carried by the model's 3-D wind. Chase mode draws it as volumetric smoke.
+- Chase mode draws the flames as a volume. A small gas simulation on the graphics card makes them rise, tear and flicker, and the wind bends them. The front creeps unevenly through the fuel, patches go on burning behind it, and the ground is left black with glowing embers.
+- Trees catch when the flames are tall enough for them, burn, and end as black trunks. Taller ones only scorch. Grass and crops burn to stubble.
+- **Pyrocumulus** sets up a run in one click: 500 m grid, 64 km domain, seven fires on a line in dormant brush. The fire-weather setup is still there and now uses a 500 m grid instead of 1 km.
+- **Crown fire** (a switch, off by default; WRF-Fire has none): where conifers or mixed woods stand, a hot enough surface fire climbs into the treetops. With enough wind it runs from crown to crown several times as fast, with taller flames and more heat, smoke and embers. The **Crown fire** button sets up a run in the Black Hills of South Dakota.
+- The tab shows the burnt area, head speed, flame length, fuel moisture, heat release in GW and how many fires embers have lit.
+
+### Winter mode
+
+- Lake-effect snow and blizzards, with maps of visibility and snow on the ground, and snowy roads and whiteouts in chase mode.
+
+### Known limits
+
+- For looking and learning, not a forecast. Never use it to decide anything about a real fire or storm.
+- Like WRF-Fire, not number for number: the rate round the front and how the heat is spread upward differ.
+- Crown fire uses typical stands of trees, not surveyed ones. How long the crowns burn and when their embers count are tuned. Broadleaf woods do not crown. The trees chase mode draws come from its own map and may not match the forest the model burns. With crown fire off, burning trees are only drawn and do not change the spread. There is no firefighting. Roads and rivers narrower than about 30 m do not stop a fire.
+- The flames' shapes are one small simulated patch, repeated and scaled to the model's flame height. They do not push the model's air; the fire's heat does.
+- The land cover's categories are only a rough guide to the fuel. It is not a fuel map.
+- How many embers fly, how far, and how often they take are tuned numbers, not a published model.
+- The main page's map shows the burnt ground and the flames, not the smoke.
+
 # 3.5.1 | Automatic updates
 
 SUS-WRF now updates itself when it starts.

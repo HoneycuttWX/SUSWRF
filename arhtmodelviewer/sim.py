@@ -106,6 +106,14 @@ DEFAULT_SETTINGS = {
                   "core_pushes": True, "push_every_min": 10.0, "push_until_kt": 64.0, "ambient": 0.3,
                   "nest_dx": 0.0, "nest_km": 250.0},
     "cyclones": [],
+    # winter mode (winter.py): snow on the ground and visibility, and with kind "lake" a warm lake under the run --
+    # "ideal" (length_km x width_km, lying along ``angle``, the wind from) or the land cover's "real" water; the
+    # domain one square of domain_km at the map centre, fixed to the ground
+    "winter": {"on": False, "kind": "lake", "lake": "ideal", "lake_c": 5.0, "length_km": 160.0, "width_km": 60.0,
+               "angle": 270.0, "snowpack_cm": 5.0, "snowfall": 2.5, "domain_km": 240.0},
+    # wildfires (fire.py): "ignitions" [{x, y (ground m), at_min}], curing % (how dead the grass is), its heat into
+    # the model's air, embers thrown ahead, fire in the conifers' crowns (off), and "fuel": one of Anderson's 13 everywhere, or 0 for the land cover's
+    "fire": {"on": False, "curing": 95.0, "heat": True, "spotting": True, "crown": False, "fuel": 0, "ignitions": []},
     # overlap_nests: a level's nests stepped together on the GPU, each on its own CUDA stream (nest.py, experimental)
     "engine": {"steady_environment": True, "overlap_nests": False},
     # auto tornado zoom (_auto_zoom_step): off; when on, a tornado zoom of ``detail`` (a box size_km a side, or the
@@ -438,6 +446,13 @@ def load_sounding(spec: dict) -> snd.Sounding:
                               shear_ms=a.get("shear", 35.0), hodograph=a.get("hodograph", "quarter"))
     elif spec.get("text"):
         s = snd.parse_any(spec["text"], spec.get("title"))
+    elif spec.get("wild"):                         # winter mode's and the fire mode's own soundings (winter.sounding)
+        from .winter import sounding as wild_sounding
+        w = dict(spec["wild"])
+        kind = str(w.pop("kind", "lake"))
+        s = snd.parse_any(wild_sounding(kind, **{k: float(v) for k, v in w.items()
+                                                 if k in ("t_sfc", "wind_kt", "wind_dir", "rh", "lid_km") and v is not None}),
+                          spec.get("title") or {"lake": "Lake-effect: Arctic air", "blizzard": "Blizzard", "pyrocu": "Pyrocumulus"}.get(kind, "Hot, dry, windy"))
     elif spec.get("tropical"):
         from .hurricane import tropical_sounding
         tr = {k: float(v) for k, v in (spec["tropical"] or {}).items()
@@ -634,6 +649,8 @@ class Simulation:
             s["seed"] = random.SystemRandom().randrange(1, 2 ** 31)   # a new outbreak every run (kept in settings.json)
         self._rng = random.Random(int(s["seed"]))
         self.cyclones: list[dict] = []          # hurricane mode: the tracked surface lows (_cyclones_step)
+        self.winter = None                      # winter mode's snow and visibility (winter.RunWinter)
+        self.fire = None                        # the run's grass fires (fire.RunFire)
         self._cyc_nest_failed = False           # the hurricane nests asked for could not be built (said once)
         self._next_cyclone = 0.0
         self._line_last = {}
@@ -784,6 +801,11 @@ class Simulation:
             if not ph.get("coriolis", False):
                 self.notes.append("hurricane mode without Coriolis: a surface low has nothing to spin it up "
                                   "(turn Coriolis on, Physics tab)")
+        wc = self._winter_cfg(hc)
+        if wc.get("on") and wc["kind"] == "lake" and ph.get("suite"):
+            self.notes.append("winter mode's lake runs the built-in core (its own lake surface fluxes): the physics "
+                              "suite is not used")
+            ph = {**ph, "suite": ""}
         phys = PhysicsOptions(latitude=lat, coriolis=ph.get("coriolis", False),
                               surface_drag=ph.get("surface_drag", True), z0=float(ph.get("z0", 0.1)),
                               mp_physics=self._microphysics(ph), suite=self._suite(ph), les=bool(ph.get("les")),
@@ -796,6 +818,8 @@ class Simulation:
         # the model grid moves with the storms (CM1 umove/vmove); everything shown stays ground-relative
         follow = s.get("grid_motion", "rm") == "follow"
         motion = self._motion("rm" if follow else s.get("grid_motion", "rm"))
+        if wc.get("on"):                         # the snow on the ground stays where it fell
+            follow, motion = False, (0.0, 0.0)
         self.ground_fixed = False                # a physics suite holds the grid to the ground
         self._domain_motion = None
         if phys.suite:
@@ -886,9 +910,14 @@ class Simulation:
         if hc.get("on"):                          # one domain on the cyclone, the size the Tropics tab sets
             fixed_km = min(max(float(hc.get("domain_km") or 900.0), 200.0), 2400.0)
             fixed_km_y = min(max(float(hc.get("domain_km_y") or fixed_km), 200.0), 2400.0)
+        elif wc.get("on"):                        # one square on the map centre
+            fixed, shape = True, None
+            fixed_km = fixed_km_y = min(max(float(wc["domain_km"]), 48.0), 800.0)
         max_km = None if fixed else float(dom.get("max_km") or 0.0) or None
         self._checkpoint()
         self._gpu_mode(apply=False)               # the memory limits the new engine sizes its budget from
+        # a run for a fire alone: one steady domain round it (the window that fits storms kept resizing on its plume)
+        lone_fire = bool((s.get("fire") or {}).get("on")) and not s.get("storms") and dom.get("mode") == "fixed"
         self.engine = Engine(self.env, EngineOptions(
             drift_correction=eo.get("steady_environment", False),
             rim=eo.get("rim", True), manage=True, follow_storms=follow,
@@ -898,7 +927,7 @@ class Simulation:
             refine_ratio=self._refine_ratio(grid), refine_km=float((s.get("refine") or {}).get("size_km") or 40.0),
             refine_max=max(1, int((s.get("refine") or {}).get("max") or 2)),
             storm_patches=bool(dom.get("storm_patches", True)),
-            fixed_window=not hc.get("on"),             # (a hurricane's domain keeps its one patch on its cyclone)
+            fixed_window=not (hc.get("on") or wc.get("on") or lone_fire),             # (a hurricane's domain keeps its one patch on its cyclone)
             refine_inner_ratio=self._refine_inner(grid), refine_inner_km=float((s.get("refine") or {}).get("inner_km") or 16.0),
             ls_w_cms=self._large_scale_w(), ls_top_km=float((s.get("large_scale") or {}).get("top_km") or 10.0)))
         self.engine.domain_motion = self._domain_motion
@@ -923,6 +952,13 @@ class Simulation:
         self.engine.track_w = lambda x, y: 12.0 * self.storm_scale(x, y)
         if hc.get("on"):
             self._build_ocean(hc)
+        elif wc.get("on"):
+            from .winter import RunWinter
+            self.winter = RunWinter(self, wc)
+        fc = {**DEFAULT_SETTINGS["fire"], **(s.get("fire") or {})}
+        if fc.get("on"):
+            from .fire import RunFire
+            self.fire = RunFire(self, fc)
         self._syn_cape = None
         for text in self.notes:
             self.engine.note("physics", text)
@@ -973,6 +1009,10 @@ class Simulation:
         for c in s.get("cyclones", []) or []:
             if hc.get("on"):
                 self._add_cyclone(c)
+        if self.winter is not None:
+            self.winter.place()
+        if self.fire is not None:
+            self.fire.place()
         for z in s.get("zones", []):
             self._add_zone(z)
         for n in s.get("nudgers", []) or []:
@@ -1200,6 +1240,8 @@ class Simulation:
             self.settings["radars"] = [r for r in self.settings.get("radars", []) if r.get("icao", "").upper() != icao]
         elif name == "add_zone":
             self._add_zone(kw)
+        elif name == "ignite":
+            self._ignite(kw)
         elif name == "add_cyclone":
             self._add_cyclone(kw)
         elif name == "remove_patch":
@@ -3276,6 +3318,7 @@ class Simulation:
                         self._checkpoint()
                         self._synoptic_step()
                         self._cyclones_step()
+                        self._wild_step()
                         PROF.lap("sim/zones, boundaries, latching, nudgers, synoptic, cyclones")
                         if eng.patches and not (self._next_swath - SWATH_EVERY <= eng.t < self._next_swath):
                             self._update_swaths()           # (also when a rollback took the clock back)
@@ -3538,6 +3581,45 @@ class Simulation:
         else:
             self._save_thread = threading.Thread(target=write, name="autosave", daemon=True)
             self._save_thread.start()
+
+    # ------------------------------------------------------------ winter mode and grass fires (winter.py, fire.py)
+    def _winter_cfg(self, hc: dict) -> dict:
+        c = {**DEFAULT_SETTINGS["winter"], **(self.settings.get("winter") or {})}
+        if c.get("on") and (hc.get("on") or self._syn_cfg().get("on")):
+            self.notes.append("winter mode is not used in hurricane or synoptic runs")
+            c["on"] = False
+        return c
+
+    def _wild_step(self) -> None:
+        """The fires' and the snow's part between model steps: a failure stops that one, never the run."""
+        for name in ("winter", "fire"):
+            m = getattr(self, name, None)
+            if m is None:
+                continue
+            try:
+                m.step()
+            except Exception as exc:                     # noqa: BLE001
+                log.exception("%s mode stopped", name)
+                setattr(self, name, None)
+                self.engine.note("physics", f"{name} mode stopped: {exc}")
+
+    def _ignite(self, kw: dict) -> None:
+        """Light a grass fire at x, y (ground m) now."""
+        if self.fire is None:
+            from .fire import RunFire
+            self.fire = RunFire(self, {**DEFAULT_SETTINGS["fire"], **(self.settings.get("fire") or {}),
+                                       "on": True, "ignitions": []})
+        self.fire.ignite(float(kw["x"]), float(kw["y"]), self.engine.t, str(kw.get("why") or ""))
+
+    def wild(self, x: float, y: float, since: int = -1, t: float | None = None) -> dict:
+        """Chase mode's and the map's snow at a ground point and fires, at or before model time t (server /api/c/wild).
+        Caller holds the lock."""
+        out = {"t": self.engine.t if t is None else t}
+        if self.winter is not None:
+            out["winter"] = self.winter.at(x, y, t)
+        if self.fire is not None and self.fire.fire is not None:
+            out["fire"] = self.fire.to_json(since, at=t)
+        return out
 
     # ------------------------------------------------------------ hurricanes
     def _hurricane(self) -> dict:
@@ -4904,6 +4986,7 @@ class Simulation:
             d["domain_motion"] = list(dm) if dm is not None else None
             d["tornado_tracks"] = self.tornado_tracks()
             d["cyclones"] = [self._cyclone_json(c) for c in self.cyclones]
+            d["wild"] = {"winter": self.winter is not None, "fire": self.fire is not None and self.fire.fire is not None}
             d["warnings"] = self.warnings.to_json()
             d["metars_version"] = self.metars.version
         self._cached_info = d

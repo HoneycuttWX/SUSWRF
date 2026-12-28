@@ -444,6 +444,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._state()
             if path == "/api/update":
                 return self._json(_update_state())
+            if path == "/api/c/wild":
+                return self._wild(q)
+            if path == "/api/c/smoke":
+                return self._smoke(q)
             if path == "/api/c/air":
                 return self._chase_air(q)
             if path == "/api/c/env":
@@ -1245,6 +1249,52 @@ class Handler(BaseHTTPRequestHandler):
         out = chase.environment(sim, x, y)
         return self._json(out) if out is not None else self._send(204, b"")
 
+    def _smoke(self, q):
+        """The fires' smoke (smoke.Smoke.packet) at model time t (default: what is shown), 204 when the page has that
+        picture (have = its time) or there is none.  demo=1: the test scene's."""
+        try:
+            have, t = float(q.get("have", -1.0)), float(q["t"]) if "t" in q else None
+        except ValueError:
+            return self._error(400, "have, t")
+        if q.get("demo") == "1":
+            from . import fire
+            got = fire.demo_smoke()
+        else:
+            sim = APP.sim
+            if sim is None or sim.engine is None:
+                return self._error(404, "no run")
+            if t is None and sim.ra_on():
+                t = sim.display_t()
+            f = sim.fire                               # (its album is only ever added to: no need to hold the run up)
+            got = f.album.at(t) if f is not None else None
+        if got is None or got[3] is None or abs(got[0] - have) < 1e-3:
+            return self._send(204, b"")
+        return self._send(200, zlib.compress(got[3], 1), "application/octet-stream", encoding="deflate")
+
+    def _wild(self, q):
+        """Winter mode's snow and visibility at x, y (world m) and the run's grass fires (winter.py, fire.py); v = the
+        fire version the page has (its burnt map is sent only when it changed); t = model time (default: what is shown).
+        demo=1: the made-up fire of chase mode's fire test scene, lit at x, y (no run needed)."""
+        try:
+            x, y, v = float(q.get("x", 0.0)), float(q.get("y", 0.0)), int(q.get("v", -1))
+            t = float(q["t"]) if "t" in q else None
+            if not all(math.isfinite(c) for c in (x, y, t or 0.0)):
+                raise ValueError
+        except ValueError:
+            return self._error(400, "x, y (world m), v, t")
+        if q.get("demo") == "1":
+            from . import fire
+            return self._json({"fire": fire.demo(x, y, time.monotonic(), v)})
+        sim = APP.sim
+        if sim is None or sim.engine is None:
+            return self._error(404, "no run")
+        if t is None and sim.ra_on():
+            t = sim.display_t()
+        if sim.winter is None and sim.fire is None:
+            return self._json({})
+        with sim.lock:
+            return self._json(sim.wild(x, y, v, t))
+
     def _chase_air(self, q):
         """The model's wind, gust, temperature and dew point at chase mode's cars: p=x,y;x,y (world m); grid=1: and
         round the first, the model's 10 m wind on its finest grid (chase.air)."""
@@ -1396,6 +1446,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(rp.env())
         if path == "/api/c/damage":
             return self._error(404, "no run: a chase replay keeps no damage")
+        if path == "/api/c/wild":
+            return self._json({})                  # (a chase replay keeps no snow or fire)
+        if path == "/api/c/smoke":
+            return self._send(204, b"")
         if path == "/api/c/lightning":
             try:
                 box = [float(q[k]) for k in ("x0", "y0", "x1", "y1")]
@@ -1808,6 +1862,8 @@ class Handler(BaseHTTPRequestHandler):
                                    "status": "stopping" if sim.stopping else sim.status})
             elif path == "/api/run/storm":
                 sim.command("add_storm", **body)
+            elif path == "/api/run/ignite":
+                sim.command("ignite", x=float(body["x"]), y=float(body["y"]))
             elif path == "/api/run/cyclone":
                 sim.command("add_cyclone", **body)
             elif path == "/api/run/cyclone/nest":
@@ -2062,7 +2118,7 @@ def _library_post(action: str, body: dict):
 
 class _NoWind:
     """Environment stand-in for drawing air masses (their temperature and moisture only)."""
-    u_ground = v_ground = np.zeros(1)
+    u_ground = v_ground = z_h = np.zeros(1)
 
 
 def _airmass_map(body: dict) -> dict:

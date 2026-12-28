@@ -174,6 +174,14 @@ const Chase = (() => {
                    'gravel / rock': 'gravel', urban: 'town', water: 'water' };
   // (what turns to mud when it is wet: the detailed map's surfaces, the land classes' names)
   const MUD_SURF = new Set([SURF.grass, SURF.crops, SURF.bare]), MUD_LC = new Set(['grass', 'crops', 'bare', 'verge']);
+  // winter mode: the surface with its snow on (wild.js); ``road``: driven on, so packed and icy instead of soft
+  const surfKey = s => { for (const k in SURF) if (SURF[k] === s) return k; return ''; };
+  const snowed = (s, road, x, y) => (Wild.S.snow && Wild.surface(surfKey(s), road, x, y, vnoise)) || s;
+  // what the fire and its smoke stand on: the ground drawn, the model's where that has not come in
+  const wildGround = (x, y) => {
+    const g = detailed() && WorldLink.ready() ? WorldLink.ground(x, y) : null;
+    return g ? g.h : Render.terrain(x, y) + ((detailed() && st.gOff) || 0);
+  };
   const roughH = (s, x, y) => (s.rough ? s.rough * (vnoise(x / 1.6, y / 1.6) + 0.5 * vnoise(x / 0.55 + 31, y / 0.55)) - s.rough * 0.6 : 0);
   function worldSurf(x, y) {
     if (!detailed() || !WorldLink.ready()) return null;
@@ -185,6 +193,7 @@ const Chase = (() => {
     if (s === SURF.asphalt && st.wet > 0.3) s = SURF.wet;
     if (!g.road && st.wet > 0.5 && MUD_SURF.has(s)) s = SURF.mud;
     if (g.water > 0.25) s = SURF.water;
+    s = snowed(s, g.road, x, y);
     let h = g.h;
     const world = true;
     if (s.rough) h += s.rough * (vnoise(x / 1.6, y / 1.6) + 0.5 * vnoise(x / 0.55 + 31, y / 0.55)) - s.rough * 0.6;
@@ -201,7 +210,7 @@ const Chase = (() => {
   }
   function surfRaw(x, y) {
     const ap = Stations.apron(x, y);                   // a gas station's concrete (stations.js)
-    if (ap !== null) return { h: ap, s: st.wet > 0.3 ? SURF.wet : SURF.asphalt };
+    if (ap !== null) return { h: ap, s: snowed(st.wet > 0.3 ? SURF.wet : SURF.asphalt, true, x, y) };
     const w = worldSurf(x, y);
     if (w) return w;
     const r = Roads.at(x, y);
@@ -213,6 +222,7 @@ const Chase = (() => {
       s = SURF[lc || 'grass'];
       if (st.wet > 0.5 && MUD_LC.has(lc)) s = SURF.mud;
     }
+    s = snowed(s, r.seg >= 0, x, y);
     let h = Render.terrain(x, y) + r.raise + (st.gOff !== null && st.gOff !== undefined && detailed() ? st.gOff : 0);
     if (s.rough) h += s.rough * (vnoise(x / 1.6, y / 1.6) + 0.5 * vnoise(x / 0.55 + 31, y / 0.55)) - s.rough * 0.6;
     if (s === SURF.water) h -= 0.35;
@@ -229,6 +239,7 @@ const Chase = (() => {
       if (s === SURF.asphalt && st.wet > 0.3) s = SURF.wet;
       if (!g.road && st.wet > 0.5 && MUD_SURF.has(s)) s = SURF.mud;
       if (g.water > 0.25) s = SURF.water;
+      s = snowed(s, g.road, x, y);
       return g.h + roughH(s, x, y) + sh;
     }
     const r = Roads.at(x, y);
@@ -238,6 +249,7 @@ const Chase = (() => {
       const lc = LC[Land.coverAt(x / 1000, y / 1000)];
       s = st.wet > 0.5 && MUD_LC.has(lc) ? SURF.mud : SURF[lc || 'grass'];
     }
+    s = snowed(s, r.seg >= 0, x, y);
     let h = Render.terrain(x, y) + r.raise + (st.gOff !== null && st.gOff !== undefined && detailed() ? st.gOff : 0);
     h += roughH(s, x, y);
     if (s === SURF.water) h -= 0.35;
@@ -598,7 +610,8 @@ const Chase = (() => {
     wx.t = T === null ? null : wx.t === null ? T : wx.t + (T - wx.t) * k;
     wx.td = f.td !== undefined ? f.td : a ? a.td : null;
     // the model's rain at the car (g/kg a few hundred metres up) as an intensity: 0.03 g/kg nothing, 1 heavy, 3 extreme
-    const ri = f.rain !== undefined ? f.rain : st.rain > 0.03 ? Math.min(1, (Math.log10(st.rain) + 1.5) / 2) : 0;
+    const ws = typeof Wild === 'undefined' ? null : Wild.S.snow;                             // (winter mode: the snow falling at the ground)
+    const ri = f.rain !== undefined ? f.rain : ws && ws.q > 0.01 ? Math.min(1, (Math.log10(ws.q) + 2) / 2) : st.rain > 0.03 ? Math.min(1, (Math.log10(st.rain) + 1.5) / 2) : 0;
     wx.rainI += (ri - wx.rainI) * Math.min(1, dt * 0.8);
     // snow below freezing, sleet and wet flakes just above, rain from 2 deg C (the wet bulb would be better)
     const sn = wx.t === null ? 0 : Math.max(0, Math.min(1, (1.8 - wx.t) / 2.3));
@@ -697,7 +710,7 @@ const Chase = (() => {
     Sound.sirens(Sirens.step(dt, { x: e[0], y: e[1], z: e[2], yaw: Math.atan2(view.target[1] - e[1], view.target[0] - e[0]), warnings: r.warnings, t: r.t,
       speed: rp ? +rp.speed || 1 : +r.speed || 1, paused: !!(rp && rp.paused), u: wx.u, v: wx.v }));
   }
-  const NO_POLE = new Set([SURF.asphalt, SURF.wet, SURF.gravel, SURF.water]);
+  const NO_POLE = new Set([SURF.asphalt, SURF.wet, SURF.gravel, SURF.water, Wild.ROADS.snowroad, Wild.ROADS.ice]);
   function sirenFree(x, y) {                          // (where a siren's pole can stand: off the roads, the water, the buildings)
     for (const [a, b] of [[0, 0], [2.5, 0], [-2.5, 0], [0, 2.5], [0, -2.5]]) if (NO_POLE.has(surfAt(x + a, y + b).s)) return false;
     return !(detailed() && WorldLink.ready() && WorldLink.pushOut(x, y, 1.5));
@@ -1120,6 +1133,11 @@ const Chase = (() => {
   // lawns, little off woods, none off wet ground or water); and in a tornado's or a downburst's winds off anything
   const DUSTY = { bare: 1, crops: 0.85, gravel: 0.8, verge: 0.4, grass: 0.35, town: 0.45, asphalt: 0.25, wet: 0.05, wood: 0.12, marsh: 0.05, water: 0, mud: 0.05 };
   function dustView(view, night) {
+    const snow = Wild.S.snow;
+    if (snow) {                                        // blowing snow, in dust's place
+      const k = Math.min(1, snow.blow / 8), L = 0.1 + 0.85 * night.dayK, me = activeActor();
+      return k < 0.02 ? null : { k: 0.75 * k, gz: surfAt(me.p[0], me.p[1]).h, wind: [wx.u, wx.v], col: [0.86 * L, 0.89 * L, 0.93 * L] };
+    }
     const me = st.spec ? activeActor() : st.foot || st.car, sf = surfAt(me.p[0], me.p[1]);
     const name = Object.keys(SURF).find(k => SURF[k] === sf.s) || 'grass';
     const W = Math.hypot(wx.u, wx.v), dry = 1 - 0.85 * Math.min(1, st.wet * 1.2 + wx.rainI);
@@ -1418,12 +1436,13 @@ const Chase = (() => {
       }
       break;
     }
-    st.car.control(acc, brk, steer, hand);
+    st.car.control(acc * Wild.power(), brk, steer, hand);
   }
   function cycleCam() { if (probeOn()) { probeLeave(); return; } st.cam.mode = CAMS[(CAMS.indexOf(st.cam.mode) + 1) % CAMS.length]; st.cam.look = 0; st.cam.pitch = 0; st.cam.eye = null; camCut('view switch'); }
   function resetCar() {
     const c = st.car;
     if (!c || st.spec) return;
+    Wild.reset();
     if (place(c.p[0], c.p[1], c.yaw)) { st.offroadStart = null; say('Back on the road', 1500); }
     else say(Roads.state.pending ? 'No road loaded near here yet: set upright, the roads are still coming in'
                                  : 'No road or track within 15 km: set upright where you are', 3500);
@@ -1582,6 +1601,14 @@ const Chase = (() => {
     const pr = Render.sample ? Render.sample(here.p[0], here.p[1]) : 0;
     st.rain += (pr - st.rain) * Math.min(1, dt * 0.5);
     st.wet = Math.max(st.wet - dt / 600, Math.min(1, st.rain / 0.6));
+    // winter mode and grass fires (wild.js): what is falling is snow and wets nothing; the fire near the car
+    Wild.poll(api, here.p[0], here.p[1], st.run && st.run.run_id, st.run && st.run.status === 'running' ? +st.run.speed || 1 : 0);
+    if (Wild.demo) st.fake = Wild.fake();
+    if (Wild.S.snow) st.wet = 0;
+    {
+      const said = Wild.step(dt, here.p[0], here.p[1], 1.5, wx.u, wx.v, !sp && !st.foot && !st.riding);
+      if (said) say(...said);
+    }
     const act = activeActor();
     groundTrack(act, now);                             // (a tile that came in since: eased before the car steps on it)
     if (st.riding) c.control(0, 0, 0, true);
@@ -1630,7 +1657,7 @@ const Chase = (() => {
     const q = budget ? { ...st.vis, scale: Math.min(+st.vis.scale, budget.scale),
       tricubic: lite ? 0 : st.vis.tricubic } : st.vis;
     weather(dt, view);
-    if (st.fake && st.fake.rain !== undefined) st.wet = Math.max(st.wet, Math.min(1, st.fake.rain * 1.5));
+    if (st.fake && st.fake.rain !== undefined && !Wild.S.snow) st.wet = Math.max(st.wet, Math.min(1, st.fake.rain * 1.5));
     sound(dt);
     const extra = sp ? extraS : st.extraCars ? st.extraCars() : [];
     if (!sp) probeGround();
@@ -1676,11 +1703,13 @@ const Chase = (() => {
     st.night = night;
     const tw = treeWind();
     if (detailed() && WorldLink.ready() && WorldLink.wind) WorldLink.wind(tw);
+    if (detailed() && WorldLink.ready() && WorldLink.burn) { const b = Wild.burnMap(); WorldLink.burn(b, view.eye[0], view.eye[1], b ? b.t : 0); }
     // Settings, Experimental graphics (the 3.3.2-test build): 'next' turns on the new effects (gfx below, and the map's)
     const gfx = st.vis.gfx !== 'off';
     const world = detailed() && WorldLink.ready() ? WorldLink.drawer({ ...view, wet: st.wet, gfx }, sun) : null;
     const fr = Render.frame({ ...view, res: q.res, dynRes: q.dynRes !== 'off', loadLevel: budget?.level || 0, frameBudget: 1000 / (cap || 60), vortices: sources, gfx, sun, world, treeWind: tw, scale: q.scale, trees: q.trees !== 'off', density: 2 * q.density, rain: q.rain, detail: q.detail, relief: q.relief, haze: q.haze * (1 - 0.78 * wx.dust) * (1 - 0.3 * wx.humid), dustHaze: wx.dust, base: q.base, wet: st.wet, contrast: q.contrast, stormTint: Number.isFinite(+q.stormTint) ? +q.stormTint : 1, bounce: q.bounce, far: q.far !== 'off', nestStep: Number.isFinite(+q.nestStep) ? +q.nestStep : 2, tdust: Number.isFinite(+q.tdust) ? +q.tdust : 1, quality: q.tricubic, blend: q.blend, seed: (now / 16.7) % 64, precip: q.precip === 'off' ? null : precipView(view),
                               night, flash: flashAt(now, view.eye), heads: headlights(night), bolts: lightningOn() ? Lightning.bolts(now, view.eye, wx.rainI, ltgInt()) : [],
+                              wild: Wild.view(view.eye, wx.u, wx.v, night), wildGz: surfAt(view.eye[0], view.eye[1]).h, wildGround,
                               dust: st.vis.gdust === 'off' ? null : dustView(view, night),   // (Settings, Ground dust)
                               debrisDt, still: !!(rp && rp.paused), ...temporalView(budget) }, cars);
     if (fr && fr.temporal && fr.temporal.active) st.tcWarm = true;
@@ -2175,7 +2204,8 @@ const Chase = (() => {
       const hlTxt = wx.hail >= 0.05 ? ` · hail ${wx.hail < 0.35 ? 'small' : wx.hail < 0.7 ? 'moderate' : 'large'}` : '';
       const pr = (wx.rainI < 0.05 ? '' : ` · ${wx.snow > 0.7 ? 'snow' : wx.snow > 0.3 ? 'sleet' : 'rain'} ${wx.rainI < 0.35 ? 'light' : wx.rainI < 0.7 ? 'moderate' : 'heavy'}`) + hlTxt;
       if (air.now || st.fake) lines.push(`Wind ${from}${ws(W)}${wx.gust > W + 2 ? ` gusting ${ws(wx.gust)}` : ''} ${mph ? 'mph' : 'km/h'}${T}${pr}${st.fake ? ' (test values)' : ''}`);
-      else if (air.err && !/no run/.test(air.err)) lines.push(`Wind at the car: ${/^404$|^unknown/.test(air.err) ? 'restart the viewer (new in this version)' : air.err}`);
+      if (Wild.S.snow || Wild.S.fire) lines.push(...Wild.lines(mph, bearing, c.p[0], c.p[1]));
+      if (!air.now && !st.fake && air.err && !/no run/.test(air.err)) lines.push(`Wind at the car: ${/^404$|^unknown/.test(air.err) ? 'restart the viewer (new in this version)' : air.err}`);
       // the nearest dynamic dryline (sim.dryline_near): which side of it you are, what it is doing, the cloud bases
       const dl = air.dl;
       if (dl && Math.abs(dl.ahead_km) < 300) {
@@ -3123,6 +3153,7 @@ const Chase = (() => {
     // (3.4.11) the native still's program not made yet (the first seconds after a first start): the picture on the screen
     if (!Render.mainReady || Render.mainReady()) Render.frame({ ...view, res: q.res, dynRes: false, gfx: st.vis.gfx !== 'off', sun: sunDir(), scale: 1, trees: q.trees !== 'off', density: 2 * q.density, rain: q.rain, detail: q.detail, relief: q.relief,
                    haze: q.haze, base: q.base, wet: st.wet, contrast: q.contrast, stormTint: Number.isFinite(+q.stormTint) ? +q.stormTint : 1, bounce: q.bounce, quality: 1, blend: 0, seed: 0,
+                   wild: Wild.view(view.eye, wx.u, wx.v, st.night), wildGz: surfAt(view.eye[0], view.eye[1]).h, wildGround,
                    night: st.night,   // (the night as on the screen: a photo at night was drawn by day)
                    // 3.4.8: the photo is a native still (temporal off: no history, no reallocation); the next screen
                    // frame resumes the temporal clouds afresh (the cut below)

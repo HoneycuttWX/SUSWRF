@@ -104,6 +104,15 @@ DEFAULT_PALETTES.sst = { units: '°C', stops: [
   { v: 28, c: [245, 160, 40, 255] }, { v: 29, c: [235, 80, 30, 255] }, { v: 30, c: [200, 20, 40, 255] },
   { v: 31, c: [190, 30, 160, 255] }, { v: 32, c: [255, 210, 255, 255] },
 ] };
+DEFAULT_PALETTES.vis = { units: 'km', stops: [
+  { v: 0, c: [255, 0, 200, 255] }, { v: 0.2, c: [215, 25, 40, 255] }, { v: 0.4, c: [245, 90, 30, 255] }, { v: 0.8, c: [250, 170, 40, 255] },
+  { v: 1.6, c: [245, 225, 70, 255] }, { v: 3.2, c: [120, 200, 110, 235] }, { v: 6, c: [70, 140, 190, 190] },
+  { v: 10, c: [50, 80, 130, 110] }, { v: 16, c: [40, 50, 80, 0] },
+] };
+DEFAULT_PALETTES.snow = { units: 'cm', stops: [
+  { v: 0, c: [120, 140, 160, 0] }, { v: 1, c: [170, 195, 215, 160] }, { v: 5, c: [140, 185, 230, 235] }, { v: 10, c: [70, 130, 215, 255] },
+  { v: 20, c: [40, 60, 180, 255] }, { v: 30, c: [110, 40, 170, 255] }, { v: 45, c: [200, 50, 160, 255] }, { v: 60, c: [255, 210, 240, 255] },
+] };
 DEFAULT_PALETTES.slp = { units: 'hPa', stops: [
   { v: 880, c: [255, 255, 255, 255] }, { v: 900, c: [200, 60, 220, 255] }, { v: 930, c: [200, 30, 40, 255] },
   { v: 960, c: [245, 140, 30, 255] }, { v: 985, c: [240, 225, 60, 255] }, { v: 1000, c: [80, 190, 120, 255] },
@@ -164,7 +173,7 @@ function setOwCustom(hi) {
 const PRODUCT_PALETTE = {
   cref: 'dbz', ref1km: 'dbz', reflow: 'dbz', REF: 'dbz', VEL: 'vel', SRV: 'vel', SW: 'sw', ZDR: 'zdr', RHO: 'cc',
   thp: 'thp', pprime: 'pprime', wmax: 'w', uh25: 'uh', wspd: 'wspd', vort: 'vort', conv: 'conv', rain: 'rain', uhtrack: 'uh', windtrack: 'wspd',
-  ir: 'ir', sst: 'sst', slp: 'slp', wind10: 'hwind', efswath: 'ef',
+  ir: 'ir', sst: 'sst', slp: 'slp', vis: 'vis', snow: 'snow', wind10: 'hwind', efswath: 'ef',
   ow: 'ow', ow01: 'ow', ow03: 'ow', ow1km: 'ow', ow3km: 'ow', ow5km: 'ow', owtrack: 'owmin',
 };
 // GR palette "Product:" keys that fit each family

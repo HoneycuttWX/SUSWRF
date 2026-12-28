@@ -46,6 +46,8 @@ CODECS = {
     "ir": (1.5, 166.0, "C", "Simulated IR satellite (10.3 um)"),
     "sst": (7.0, 1.0, "C", "Sea-surface temperature"),
     "slp": (1.6, -1407.0, "hPa", "Sea-level pressure"),
+    "vis": (15.0, 1.0, "km", "Visibility in snow (winter mode)"),
+    "snow": (2.0, 1.0, "cm", "Snow on the ground (winter mode)"),
     "wind10": (2.0, 1.0, "m/s", "10 m wind (1-min sustained)"),
 }
 
@@ -306,6 +308,12 @@ def patch_products(patch, fields=None) -> dict:
         out["ir"] = _encode(hurricane.ir_brightness(patch), "ir")
     except Exception:                                    # a state without what it needs: no IR, never no frame
         log.debug("no IR for patch %s", patch.id, exc_info=True)
+    cfg = getattr(env, "winter", None)
+    if cfg is not None:
+        from . import winter
+        w = winter.fields(patch, cfg)
+        out["vis"] = _encode(w["vis"], "vis")
+        out["snow"] = _encode(w["snow"], "snow", w["snow"] > 0.25)
     ocean = getattr(env, "ocean", None)
     if ocean is not None:
         sst, water = ocean.maps(patch, env.clock)

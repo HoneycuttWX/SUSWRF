@@ -25,7 +25,7 @@ MAX_BYTES = 8 * 1024 * 1024
 # what a setup may hold (a run's settings): anything else in an imported file is left out
 KEYS = ("sounding", "grid", "physics", "map", "start_time", "speed_limit", "frame_interval", "radars",
         "radar_refine", "grid_motion", "grid_follow_min", "refine", "large_scale", "domain", "storms", "nudgers", "zones", "boundaries", "low", "auto_storms",
-        "persistence", "engine", "seed", "fire_area", "wind_brushes", "synoptic")
+        "persistence", "engine", "seed", "fire_area", "wind_brushes", "synoptic", "winter", "fire")
 SOUNDING_MODS = ("mix", "moist", "mid_moist", "cap", "wind_scale", "ice_cap", "llj", "aloft")
 
 

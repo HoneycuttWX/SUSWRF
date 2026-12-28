@@ -1747,6 +1747,12 @@ const Render = (() => {
     ];
     if (geoHooks.every(([a]) => src.includes(a))) for (const [a, b] of geoHooks) src = src.replace(a, b);
     else console.warn('chase: geometry hooks not found; the detailed map is drawn as plain geometry');
+    // winter mode's snow on the basic map's ground (what is drawn as geometry gets it from wildfx.js)
+    const snowHook = '      if (tree) { alb = pow(ga.rgb';
+    if (src.split(snowHook).length === 2) {
+      src = src.replace(snowHook, '      if (snowG > 0.0) alb = mix(alb, vec3(0.78, 0.82, 0.90), 0.93 * smoothstep(1.0 - snowG - 0.25, 1.0 - snowG + 0.35, v + 0.25 * snowG));\n' + snowHook)
+               .replace('  vec3 sky(vec3 rd) {', '  uniform float snowG;\n  vec3 sky(vec3 rd) {');
+    } else console.warn('chase: snow hook not found; the basic map stays bare in winter mode');
     // night: the sun's light and the sky's faded out under a night sky, the eye adapted (expo); lightning lighting
     // the cloud from inside and everything round; headlights, lamps and lit windows on what is drawn
     const nightHooks = [
@@ -5615,6 +5621,11 @@ ${pass === 'near' ? `    float th = float[7](0.02, 0.05, 0.02, 0.012, 0.17, 0.4,
     gl.depthFunc(gl.LESS);
   }
 
+  let wildNow = null;                              // (the view, when it has view.wild: wild.js)
+  const wildCtx = (view, G, VP, eye, W, H) => ({ gl, vao, gb, s: G.k / 1000, VP, eye, W, H, view, noise: noiseTex, clouds: wildClouds });
+  // the clouds as shown, for the smoke's order with them: the box (first) and its nests, their places in world m
+  const wildClouds = () => (!head || !box ? [] : [{ tex: volTex, light: lightTex, box: box.map(v => v * 1000), top: head.ztop },
+    ...(head.insets || []).slice(0, 4).map((s, i) => ({ tex: insTex[i], box: drawnBox(s, i), top: s.ztop }))]);
   function drawGeometry(G, VP, eye, sun, cars, wet, showTrees, wimg, fov, tw, lampK, gfx) {
     bldPump();
     // The tile renderer shares this context. Restore write masks before clearing geometry.
@@ -5667,6 +5678,9 @@ ${pass === 'near' ? `    float th = float[7](0.02, 0.05, 0.02, 0.012, 0.17, 0.4,
       gl.uniform3f(u.org, ...toBox(G, [blds.origin[0], blds.origin[1], 0]));
       for (const g of blds.live.values()) if (g.n) { gl.bindVertexArray(g.vao); gl.drawArrays(gl.TRIANGLES, 0, g.n); }
     }
+    // winter mode's snow and a grass fire's burnt ground, on all of it but the cars (wildfx.js)
+    if (wildNow && window.WildFx) { WildFx.ground(wildCtx(wildNow, G, VP, eye, gb.w, gb.h)); gl.useProgram(meshProg); }
+    else if (window.WildFx) WildFx.letGo(gl);
     gl.enable(gl.CULL_FACE);
     for (const c of cars) {
       if (c.hidden) continue;
@@ -5916,6 +5930,7 @@ ${pass === 'near' ? `    float th = float[7](0.02, 0.05, 0.02, 0.012, 0.17, 0.4,
     gl.uniform1i(u.useLight, 1);
     gl.uniform1f(u.hazeKm, view.haze);
     if (u.dustHaze) gl.uniform1f(u.dustHaze, view.dustHaze || 0);
+    if (u.snowG) gl.uniform1f(u.snowG, view.wild ? view.wild.snow || 0 : 0);
     gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D, gb.col); gl.uniform1i(u.geoA, 6);
     gl.activeTexture(gl.TEXTURE7); gl.bindTexture(gl.TEXTURE_2D, gb.dist); gl.uniform1i(u.geoT, 7);
     gl.uniform1i(u.hasGeo, 1);
@@ -6505,6 +6520,7 @@ ${pass === 'near' ? `    float th = float[7](0.02, 0.05, 0.02, 0.012, 0.17, 0.4,
       if (c.simple && c.probe) c.probe = {...c.probe,lod:1};
     }
     if (!wimg && view.trees !== false) visibleTrees(view,W/H);
+    wildNow = view.wild ? view : null;
     drawGeometry(G, VPr, eye, view.sun, cars, view.wet, view.trees !== false, wimg, view.fov, view.treeWind, nt.lampK, !!view.gfx);
     airOn = view.dnRho === undefined ? 1 : +view.dnRho; skyOn = view.litSky === undefined ? 1 : +view.litSky;
     lightDir(view);
@@ -6536,6 +6552,7 @@ ${pass === 'near' ? `    float th = float[7](0.02, 0.05, 0.02, 0.012, 0.17, 0.4,
     if (!dbgV) {
     drawStars(VPc, eye, nt);                       // (first: it reads the cloud pass's alpha and puts it back to 1)
     drawDust(view, G, VPr, eye, W, H);
+    if (wildNow && window.WildFx) WildFx.over(wildCtx(view, G, VPr, eye, W, H));
     drawPrecip(view, G, VPr, eye, W, H);
     drawBolts(view, G, VPr, eye, W, H);
     drawPower(VPr, W, H, nt.dayK);

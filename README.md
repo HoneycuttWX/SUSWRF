@@ -42,6 +42,10 @@ Double-click **`Chase-Test.cmd`**. It opens straight into chase mode with a buil
 
 The first start compiles shaders, so **Drive** stays grey for about 20 seconds on an RTX 4070 Ti, and longer on slower PCs. Press **H** for the menu and settings.
 
+### Snow and wildfires (private build)
+
+Double-click **`Fire-Private.cmd`**. It opens on port 8843, never updates itself, and does not change the runtime other versions share. In the **Fire** tab, press **Pyrocumulus**, **Crown fire** or **Set up a fire-weather run**, then **Launch run**. The [changelog](CHANGELOG.md) lists the limits.
+
 ## Update
 
 `Atmos-WRF.cmd` and `Chase-Test.cmd` check GitHub for a newer release each time they start, and install it before the app opens. The download is about 60 MB. If you are offline or the update fails, the version you have starts as usual.
