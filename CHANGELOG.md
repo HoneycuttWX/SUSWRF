@@ -1,3 +1,26 @@
+# 3.5.1 | Automatic updates
+
+SUS-WRF now updates itself when it starts.
+
+### Automatic updates
+
+- `Atmos-WRF.cmd` and `Chase-Test.cmd` check GitHub for a newer release and install it before the app opens. The download is about 60 MB.
+- Saved runs, setups, config, imported soundings and ERA5 files are kept. Changes made to the app's own files are not: the replaced version stays in `.update\previous` until the next update.
+- Offline, or if the update fails, the version you have starts as usual. An interrupted update is undone at the next start.
+- To switch updates off, set the environment variable `ARHTMODELVIEWER_NO_UPDATE` to `1`.
+- Version 3.5 and older can't update themselves: download this version once and extract it to a new folder.
+
+### Main page
+
+- The map toolbar moved into the header: a menu of 13 fields with each field's heights beside it, the basemap and Layers. The color scale runs along the top of the map and opens the color tables. The tools are icons down the right side.
+- The lowest-level wind map can show storm-relative wind (the menu beside the color table). Ground-relative is still the default.
+- Dragging no longer selects text on the main page, in chase mode or in Skew-T Lab.
+- The app's name in the pages is now SUS-WRF. The launcher is still `Atmos-WRF.cmd`.
+
+### Known issues
+
+- Automatic updates have not been tested with other antivirus programs or on other PCs.
+
 # 3.5 | One look for the main page, chase mode and Skew-T Lab
 
 The three pages were redesigned to look like one program. Every setting, page and key is still there. The chase graphics and shaders are unchanged; one change to the model's WENO option is listed below.
