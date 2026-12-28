@@ -1,4 +1,4 @@
-# SUSWRF (atmos-wrf)
+# SUS-WRF (atmos-wrf)
 
 Maintained and further developed by contributors
 
