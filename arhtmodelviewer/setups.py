@@ -186,7 +186,7 @@ def import_text(name: str, text: str) -> dict:
     elif isinstance(d, dict) and ("sounding" in d or "grid" in d):
         settings, note = d, ""                     # a run's settings.json
     else:
-        raise ValueError("not an Atmos-WRF setup (or a run's settings.json)")
+        raise ValueError("not a SUS-WRF setup (or a run's settings.json)")
     if not name or name.lower() in ("settings", "setup", "imported setup"):
         s = summary(settings)                      # a run's settings.json: named after what it is
         name = f"{s['sounding']} {s['grid'] or ''}".strip()

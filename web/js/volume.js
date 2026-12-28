@@ -1472,7 +1472,7 @@ const Vol = (() => {
     g.font = `600 ${s}px Inter, Segoe UI, sans-serif`; g.fillStyle = '#f2f6fa'; g.textAlign = 'left';
     g.fillText(line, pad, H - pad);
     g.font = `500 ${Math.round(s * 0.75)}px Inter, Segoe UI, sans-serif`; g.fillStyle = 'rgba(230,238,245,.8)'; g.textAlign = 'right';
-    g.fillText(`Atmos-WRF${S.run && S.run.run_id ? '  ·  ' + S.run.run_id : ''}`, W - pad, pad + s * 0.75);
+    g.fillText(`SUS-WRF${S.run && S.run.run_id ? '  ·  ' + S.run.run_id : ''}`, W - pad, pad + s * 0.75);
     g.restore();
   }
   const toBlob = (c, type, q) => new Promise((res, rej) => c.toBlob(b => (b ? res(b) : rej(new Error('could not encode a frame'))), type, q));

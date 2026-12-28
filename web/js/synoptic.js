@@ -591,7 +591,7 @@ const Syn = (() => {
     const h = d.kind === 'hrrr' && (current() === st.runData ? (S.run.settings.synoptic || {}).hrrr : (S.setup.synoptic || {}).hrrr);
     const fh = d.source === 'run' ? 'the run now' : `F${String((d.hour ?? 0) + (h ? h.start_fh : 0)).padStart(3, '0')}`;
     const lab = (L.label || '') + ($('synZ500Over').checked && !L.z500 ? ' + 500 hPa' : '');
-    const title = h ? `${h.model === 'era5' ? 'ERA5' : 'HRRR'} ${h.cycle.slice(0, 10)} ${h.cycle.slice(11, 13)}Z → Atmos-WRF · ${lab}` : `Atmos-WRF synoptic · ${lab}`;
+    const title = h ? `${h.model === 'era5' ? 'ERA5' : 'HRRR'} ${h.cycle.slice(0, 10)} ${h.cycle.slice(11, 13)}Z → SUS-WRF · ${lab}` : `SUS-WRF synoptic · ${lab}`;
     const sub = `Valid ${day} ${d.valid.slice(0, 10)} ${d.valid.slice(11, 16)}Z · ${fh}`;
     g.font = 'bold 13px Segoe UI';
     const w = Math.max(g.measureText(title).width, 200) + 20;

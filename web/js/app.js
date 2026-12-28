@@ -139,7 +139,7 @@ async function checkUpdate(onLoad) {
   d.id = 'updateNote';
   d.style.cssText = 'position:fixed;top:8px;left:50%;transform:translateX(-50%);z-index:9999;padding:8px 12px;' +
     'border-radius:8px;background:#1e3a5f;color:#e6f0ff;font:13px Segoe UI,sans-serif;box-shadow:0 2px 10px rgba(0,0,0,.4)';
-  d.innerHTML = 'Atmos-WRF was updated. <button id="updateNow">Restart on it now</button> <span style="opacity:.75">' +
+  d.innerHTML = 'SUS-WRF was updated. <button id="updateNow">Restart on it now</button> <span style="opacity:.75">' +
     (u.busy ? '(ends the run)' : '') + '</span> <button id="updateLater">Later</button>';
   document.body.appendChild(d);
   $('updateNow').onclick = () => restartForUpdate(u.busy);
@@ -147,7 +147,7 @@ async function checkUpdate(onLoad) {
 }
 
 async function restartForUpdate(force) {
-  setStatus('idle', 'Updating Atmos-WRF…');
+  setStatus('idle', 'Updating SUS-WRF…');
   try { await api('/api/update/restart', { force: !!force }); }
   catch (e) { alert('Update: ' + e.message); return; }
   await new Promise(r => setTimeout(r, 1500));

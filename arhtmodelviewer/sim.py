@@ -407,7 +407,7 @@ def restart_after_gpu_fault(sim, exc: BaseException) -> None:
                      f"start the run again. Level II files written so far are kept.\n" + (sim.error or ""))
         threading.Timer(3.0, os._exit, args=(RESTART_CODE,)).start()
     else:
-        sim.error = (f"GPU error: {text}. Restart Atmos-WRF to use the GPU again "
+        sim.error = (f"GPU error: {text}. Restart SUS-WRF to use the GPU again "
                      f"(close the window and start Atmos-WRF.cmd).\n" + (sim.error or ""))
 
 

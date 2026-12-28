@@ -781,10 +781,10 @@ class Handler(BaseHTTPRequestHandler):
         """The page found the code changed (_update_state): this server process exits with UPDATE_CODE and the
         supervisor starts it again on the new code.  This PC's page only; a run going on needs ``force``."""
         if not self._is_local():
-            return self._error(403, "only this PC's page can restart Atmos-WRF")
+            return self._error(403, "only this PC's page can restart SUS-WRF")
         u = _update_state()
         if not u["supervised"]:
-            return self._error(409, "Atmos-WRF was not started from its launcher: close it and start it again")
+            return self._error(409, "SUS-WRF was not started from its launcher: close it and start it again")
         if u["busy"] and not body.get("force"):
             return self._error(409, "a run is going: restarting ends it")
         from .sim import UPDATE_CODE
