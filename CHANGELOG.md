@@ -20,7 +20,7 @@ Snow and fire each have their own tab. Both are still being tested, and they sta
 
 ### Main page
 
-- The setup panel folds down to a slim strip of icons, so the map gets bigger. Click the open tab, the button at the top or press Ctrl+B to fold it, and click any icon to open it again. It also folds when you launch a run, and your browser remembers how you left it.
+- The setup panel folds down to a slim strip of icons, so the map gets bigger. To fold it, click the open tab or the button at the top, or press Ctrl+B. Click any icon to open it again. It also folds when you launch a run, and your browser remembers how you left it.
 - While the panel is folded and nothing is running, a small card on the map shows your next run and the **Launch run** button.
 - Guide and About no longer drop off the bottom of a low window.
 
@@ -34,7 +34,7 @@ Snow and fire each have their own tab. Both are still being tested, and they sta
 - How many embers fly, how far they go and how often they catch are tuned numbers, not a published model.
 - Crown fire uses typical stands of trees, not surveyed ones. How long crowns burn and when their embers count are tuned too. Broadleaf woods don't crown.
 - The trees in chase mode come from its own map, so they may not match the forest the model burns. With crown fire off, burning trees are only drawn and don't change the spread.
-- The flames are one small simulated patch, repeated and scaled to the model's flame height, so near and distant flames can differ a little in height. They don't push the model's air, but the fire's heat does.
+- The flames are one small simulated patch, repeated and scaled to the model's flame height. They don't push the model's air, but the fire's heat does. Where fuels are mixed, near and distant flames can differ in height.
 - The main page's map shows the burnt ground and the flames, but not the smoke.
 
 # 3.5.1.1 | 3.5.1a: internet link fix
