@@ -130,17 +130,30 @@ class PhysicsOptions:
 
 # Every microphysics scheme ArWen (gpuwm 2.9.2) runs, by WRF number.
 MICROPHYSICS = {
-    1: "Kessler (warm rain)", 2: "Purdue Lin", 3: "WSM3", 4: "WSM5", 5: "Ferrier-Aligo",
-    6: "WSM6", 8: "Thompson", 9: "Milbrandt-Yau 2-moment (best without tables)", 10: "Morrison 2-moment (recommended)",
-    16: "WDM6", 18: "NSSL 2-moment (very slow: ~15x; may set off stray cells)", 24: "WSM7 (hail)", 28: "Thompson aerosol-aware",
-    50: "P3 (predicted particle properties)", 106: "WSM6R (revised WSM6)",
+    1: "Kessler (warm rain)",
+    2: "Purdue Lin",
+    3: "WSM3",
+    4: "WSM5",
+    5: "Ferrier-Aligo",
+    6: "WSM6",
+    8: "Thompson",
+    9: "Milbrandt-Yau 2-moment (best without tables)",
+    10: "Morrison 2-moment (recommended)",
+    16: "WDM6",
+    18: "NSSL 2-moment (very slow: ~15x; may set off stray cells)",
+    24: "WSM7 (hail)",
+    28: "Thompson aerosol-aware",
+    50: "P3 1-ice category, 1-moment cloud water",
+    51: "P3 1-ice category + double-moment cloud water",
+    52: "P3 2-ice categories + double-moment cloud water",
+    106: "WSM6R (revised WSM6)",
     900: "TEMPO (double precision: very slow on this GPU)",
 }
 # What the page offers: the current research-grade two-moment schemes, best first.  The single-moment and
 # older schemes (Kessler, Lin, WSM3/5/6/6R/7, WDM6, Ferrier-Aligo) are left out as obsolete for storm-scale
 # work.  NSSL is offered last, labelled slow: in this model it set off spurious cells across the domain and
 # ran 15x slower (docs/PROGRESS.md, 2026-10-24).  A saved setup with one of the others still runs it.
-MICROPHYSICS_MENU = (28, 8, 900, 9, 10, 50, 18)
+MICROPHYSICS_MENU = (8, 9, 10, 18, 28, 50, 18, 51, 52, 900)
 # The default physics: the classic WRF CONUS suite (Thompson + YSU + MM5 surface layer + Noah + RRTMG).  In
 # side-by-side 100-min runs of a classic supercell (2026-10-24) it kept the most realistic cold pools (RFD
 # -3.6 to -4.3 K, FFD ~-3 K, as observed in tornadic supercells; the idealized core's RFD reached -8 K), a
