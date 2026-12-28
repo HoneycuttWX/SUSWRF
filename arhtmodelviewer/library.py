@@ -400,7 +400,7 @@ class Library:
     def _scan_run(self):
         t0 = time.time()
         self.status.update(state="scanning", dirs=0, found=0, current="", message="Scanning this computer…")
-        skip_paths = {os.path.normcase(str(PROJECT / x)) for x in ("runtime", "output")}
+        skip_paths = {os.path.normcase(str(PROJECT / x)) for x in ("runtime", "output", ".update")}
         found_dirs: set[str] = set()
         hits = 0
         for drive in _fixed_drives():

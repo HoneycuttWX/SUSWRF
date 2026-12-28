@@ -7,6 +7,9 @@ rem allow it on private networks.  The first run on a PC runs Setup.cmd by itsel
 cd /d "%~dp0"
 set PYTHONUTF8=1
 if not exist "arhtmodelviewer\__init__.py" goto :notunpacked
+rem a newer release on GitHub is installed first (update.ps1).  Kept on one line: the update replaces this very file,
+rem and cmd would go on reading the new one from the middle
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0update.ps1" & if errorlevel 20 (pause & exit /b 1) else if errorlevel 10 ("%~f0" %* & exit /b)
 rem one runtime for every version on this PC (runtime-link.ps1): a new version links to it instead of
 rem downloading it again, and runs setup only for packages it changed
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0runtime-link.ps1" -Project "%~dp0." >nul

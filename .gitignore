@@ -2,6 +2,7 @@
 /runtime/
 /output/
 /dist/
+/.update/
 data/imported/
 
 # Python and editor leftovers

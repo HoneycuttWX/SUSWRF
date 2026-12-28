@@ -21,7 +21,7 @@ You don't need to install Python. Setup gets its own copy if the PC doesn't have
 
 ## Download
 
-1. At the top of this page, click the green **Code** button, then **Download ZIP**.
+1. Open the [latest release](https://github.com/HoneycuttWX/SUSWRF/releases/latest) and download **Source code (zip)**.
 2. Right-click the zip and choose **Extract All...**. Don't run it from inside the zip.
 3. Use a short folder such as `C:\SUSWRF`. Setup stops if the folder's path is too long.
 
@@ -44,7 +44,13 @@ The first start compiles shaders, so **Drive** stays grey for about 20 seconds o
 
 ## Update
 
-Download the new version and extract it to a new folder, then run `Atmos-WRF.cmd` there. Versions share one install, so only what changed is downloaded. Your saved runs stay in the old version's `output` folder.
+`Atmos-WRF.cmd` and `Chase-Test.cmd` check GitHub for a newer release each time they start, and install it before the app opens. The download is about 60 MB. If you are offline or the update fails, the version you have starts as usual.
+
+Your saved runs, setups, imported soundings and ERA5 files are kept. Changes you made to the app's own files are not: the replaced version stays in `.update\previous` until the next update.
+
+To switch updates off, set the environment variable `ARHTMODELVIEWER_NO_UPDATE` to `1`. A folder made with `git clone` never updates itself.
+
+Version 3.5 and older can't update themselves. Download the new version once and extract it to a new folder. Versions share one install, so only what changed is downloaded. Your saved runs stay in the old version's `output` folder.
 
 ## If something goes wrong
 
