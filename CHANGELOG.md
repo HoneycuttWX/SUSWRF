@@ -1,6 +1,12 @@
-# 3.5.1 | Wildfires and pyrocumulus (private build)
+# 3.5.1.1 | 3.5.1a: internet link fix
 
-Not a release: a private build on 3.5.1. Everything is in the Snow and Fire tabs and off unless you turn it on. Start it with `Fire-Private.cmd` (port 8843).
+A small fix on 3.5.1. The updater reads only numbers, so 3.5.1a is numbered 3.5.1.1.
+
+- Chase mode's internet link no longer fails with "certificate verify failed: certificate has expired" on PCs where Windows still has an expired copy of a root certificate. The app's other downloads (maps, roads, buildings, weather data) get the same fix. Certificates are still checked.
+
+# Not in a release yet | Wildfires, snow and a folding setup panel
+
+On the main branch, but not in a release, so the updater does not install it. Snow and fire have their own tabs, are for testing, and are off unless you turn them on.
 
 ### Wildfires
 
@@ -13,10 +19,6 @@ Not a release: a private build on 3.5.1. Everything is in the Snow and Fire tabs
 - **Pyrocumulus** sets up a run in one click: 500 m grid, 64 km domain, seven fires on a line in dormant brush. The fire-weather setup is still there and now uses a 500 m grid instead of 1 km.
 - **Crown fire** (a switch, off by default; WRF-Fire has none): where conifers or mixed woods stand, a hot enough surface fire climbs into the treetops. With enough wind it runs from crown to crown several times as fast, with taller flames and more heat, smoke and embers. The **Crown fire** button sets up a run in the Black Hills of South Dakota.
 - The tab shows the burnt area, head speed, flame length, fuel moisture, heat release in GW and how many fires embers have lit.
-
-### Downloads
-
-- Downloads trust certifi's current root certificates as well as Windows' own. An expired copy in Windows made Python refuse good sites.
 
 ### Main page
 

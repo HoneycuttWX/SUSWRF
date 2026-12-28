@@ -1,12 +1,8 @@
-# SUSWRF (atmos-wrf)
-
-Originally created by WAZAP
+# SUS-WRF (atmos-wrf)
 
 Maintained and further developed by contributors
 
 A simple GPU-based app that runs a modified version of WRF, with a 3-D storm chasing mode. It can run ERA5, HRRR and single-sounding storms.
-
-Discord: https://discord.gg/bGDPG9xkkg
 
 ## What you need
 
@@ -42,9 +38,9 @@ Double-click **`Chase-Test.cmd`**. It opens straight into chase mode with a buil
 
 The first start compiles shaders, so **Drive** stays grey for about 20 seconds on an RTX 4070 Ti, and longer on slower PCs. Press **H** for the menu and settings.
 
-### Snow and wildfires (private build)
+### Snow and wildfires (test)
 
-Double-click **`Fire-Private.cmd`**. It opens on port 8843, never updates itself, and does not change the runtime other versions share. In the **Fire** tab, press **Pyrocumulus**, **Crown fire** or **Set up a fire-weather run**, then **Launch run**. The [changelog](CHANGELOG.md) lists the limits.
+In the **Fire** tab, press **Pyrocumulus**, **Crown fire** or **Set up a fire-weather run**, then **Launch run**. The **Snow** tab does the same for lake-effect snow and blizzards. Both are off unless you turn them on. For looking and learning only: never use them to decide anything about a real fire or storm. The [changelog](CHANGELOG.md) lists the limits.
 
 ## Update
 
