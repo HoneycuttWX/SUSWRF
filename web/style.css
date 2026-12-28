@@ -261,6 +261,8 @@ canvas#map.crosshair { cursor: crosshair; }
 .readout:empty { display: none; }
 .legend { position: absolute; bottom: 58px; left: var(--s3); padding: var(--s2) 10px 5px; }
 .legend:has(#legendTicks:empty) { display: none; }
+#legendTitle { width: 300px; margin-bottom: 4px; font-size: 12px; }
+#legendTitle:empty { display: none; }
 #legendBar { width: 300px; height: 12px; display: block; border-radius: 3px; }
 #legendTicks { position: relative; height: 18px; width: 300px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 #legendTicks span { position: absolute; transform: translateX(-50%); top: 1px; }

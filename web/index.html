@@ -786,6 +786,7 @@
           <select id="product"></select>
           <select id="radarSel" title="Radar for radar products"></select>
           <select id="palette" title="Color table"></select>
+          <select id="windFrame" class="hidden" title="Wind speed over the ground, or relative to the storm: the storm motion (the one the radar's storm-relative velocity uses) is taken off the wind, east and north parts each, before the speed. The METAR wind barbs follow; a station's text and its card stay as observed"><option value="ground">Ground-relative</option><option value="storm">Storm-relative</option></select>
           <label id="owRange" class="hidden" style="flex-direction:row;align-items:center;gap:4px;white-space:nowrap" title="Where the Okubo-Weiss colors end, 1/s2 (they begin four powers of ten lower). Colors only: the values stay the same">± <input id="owMax" type="number" step="any" min="1e-6" max="10" value="0.1" style="width:76px"> s⁻²</label>
           <label class="filebtn" title="Import GR2Analyst / GRLevelX color tables (.pal)"><svg class="ico" aria-hidden="true"><use href="#i-plus"/></svg><input id="palOpen" type="file" accept=".pal" multiple hidden></label>
           <select id="basemap" title="The map under the radar and the 3-D view's ground: plain, OpenStreetMap (light or dark) or satellite imagery (Esri World Imagery, optionally with roads and place names). Tiles come from the internet once and are kept in output/cache/tiles"><option value="plain">Plain map</option><option value="osm">OpenStreetMap</option><option value="osmdark">OpenStreetMap dark</option><option value="sat">Satellite</option><option value="satlabels">Satellite + labels</option></select>
@@ -845,7 +846,7 @@
       </div>
     </div>
     <div id="readout" class="readout"></div>
-    <div id="legend" class="legend"><canvas id="legendBar" width="300" height="12"></canvas><div id="legendTicks"></div></div>
+    <div id="legend" class="legend"><div id="legendTitle"></div><canvas id="legendBar" width="300" height="12"></canvas><div id="legendTicks"></div></div>
     <div id="toolhint" class="toolhint hidden"></div>
     <div id="placenote" class="toolhint hidden" role="status"></div>
     <div id="cycCard" class="cyc-card hidden"></div>

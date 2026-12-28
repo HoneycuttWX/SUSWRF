@@ -1129,7 +1129,16 @@ function fillPaletteSelect() {
   sel.value = [...sel.options].some(o => o.value === want) ? want : 'default';
   sel.disabled = !keys.length && !built.length;
   $('product').title = PRODUCT_TIP[S.product] || '';
+  $('windFrame').classList.toggle('hidden', S.product !== 'wspd');
   showOwRange();
+}
+
+// the lowest-level wind's legend title: over the ground, or relative to the storm motion in the map's header
+function windTitle(header) {
+  if (header.product === 'wspd') return 'Ground-relative wind, m/s';
+  if (header.product !== 'wspdsr') return '';
+  const m = header.storm_motion, from = String(Math.round(m.from) % 360).padStart(3, '0');
+  return `Storm-relative wind, m/s. Storm motion from ${from}° at ${m.speed.toFixed(1)} m/s (${m.mover})`;
 }
 
 // the Okubo-Weiss tables' custom range: its box shows only while that table is picked
@@ -1162,6 +1171,7 @@ async function showFrame() {
 async function drawFrame() {
   const i = S.frameIdx < 0 ? S.frames.length - 1 : Math.min(S.frameIdx, S.frames.length - 1);
   const fr = S.frames[i], product = S.product, radar = isRadarProduct(product);
+  const stormRel = product === 'wspd' && $('windFrame').value === 'storm';
   $('rpTime').textContent = `${new Date(fr.ms).toISOString().slice(11, 19)}Z  (+${fmtDur(fr.t)})  ${i + 1}/${S.frames.length}`;
   if (window.Vol) Vol.followTime(S.live ? null : fr.t);      // the 3-D view's replay goes with the map's
   try {
@@ -1178,18 +1188,19 @@ async function drawFrame() {
       drawLegend(pal, Colors.PRODUCT_PALETTE[product]);
     } else {
       map.setPPI(null); S.ppiInfo = null;
-      const buf = await (await api(`/api/frame?i=${i}&product=${product}`)).arrayBuffer();
+      const buf = await (await api(`/api/frame?i=${i}&product=${stormRel ? 'wspdsr' : product}`)).arrayBuffer();
       S.rasterInfo = packedToRaster(buf, pal);
       map.setRaster({ patches: S.rasterInfo.patches, smooth: $('smooth').checked,
                       bg: product === 'ir' ? clearSky(S.rasterInfo, pal) : null });
-      drawLegend(pal, Colors.PRODUCT_PALETTE[product]);
+      drawLegend(pal, Colors.PRODUCT_PALETTE[product], windTitle(S.rasterInfo.header));
     }
   } catch (e) {
     if (radar) { map.setPPI(null); S.ppiInfo = null; }
     else if (/no product/.test(e.message || '')) {
       // a product this frame has not got (the EF swath before any tornado): an empty map, not the last product's
       map.setRaster(null); S.rasterInfo = null;
-      try { drawLegend(await paletteFor(product), Colors.PRODUCT_PALETTE[product]); } catch (e2) { /* no legend */ }
+      const why = !stormRel ? '' : 'Storm-relative wind not drawn: ' + (fr.patches.length ? 'this run has no storm motion' : 'no storm grid in this frame');
+      try { drawLegend(await paletteFor(product), Colors.PRODUCT_PALETTE[product], why); } catch (e2) { /* no legend */ }
     }
   }
 }
@@ -1330,7 +1341,8 @@ function unpack(buf) {
   return { header, data: new Uint8Array(buf, 4 + hl) };
 }
 
-function drawLegend(pal, fam) {
+function drawLegend(pal, fam, title = '') {
+  $('legendTitle').textContent = title;
   const [lo, hi, step] = LEGEND_RANGE[fam] || (pal.axis ? [...pal.axis, 0] : [0, 1, 0.25]);
   const cv = $('legendBar'), g = cv.getContext('2d');
   const cols = Colors.legendGradient(pal, lo, hi, cv.width);
@@ -2889,6 +2901,7 @@ function bindUI() {
     catch (e) { alert('Could not change the grid motion: ' + e.message); }
   };
   $('product').onchange = () => { S.product = $('product').value; fillPaletteSelect(); showFrame(); };
+  $('windFrame').onchange = showFrame;
   $('radarSel').onchange = () => { S.radar = $('radarSel').value; showFrame(); };
   $('palette').onchange = () => {
     const fam = Colors.PRODUCT_PALETTE[S.product];

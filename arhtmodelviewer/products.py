@@ -27,6 +27,7 @@ CODECS = {
     "wmax": (2.0, 1.0, "m/s", "Max updraft"),
     "uh25": (0.1, 1.0, "m2/s2", "2-5 km updraft helicity"),
     "wspd": (2.0, 1.0, "m/s", "Lowest-level wind speed"),
+    "wspdsr": (2.0, 1.0, "m/s", "Lowest-level storm-relative wind speed"),
     "vort": (500.0, 128.0, "1/s", "Lowest-level vertical vorticity"),    # +-0.254: tornado-like vortices fit
     "conv": (1000.0, 128.0, "1/s", "Surface convergence"),               # +-0.127 1/s in 0.001 1/s steps
     "rain": (8.0, 1.0, "mm", "Accumulated rain (log2 scale)"),
@@ -166,6 +167,15 @@ def low_wind(patch):
     return cp.sqrt((u0 + mx) ** 2 + (v0 + my) ** 2), u0, v0
 
 
+def storm_relative_speed(patch, u0, v0, storm_motion):
+    """Speed (m/s) of low_wind's cell-centre winds less the storm motion.  ``storm_motion`` is ground-relative and along
+    the model's grid (Environment.storm_motion), so the grid's own motion goes back onto the winds first."""
+    import cupy as cp
+    mx, my = patch.env.motion
+    cx, cy = (float(c) for c in storm_motion)
+    return cp.sqrt((u0 + mx - cx) ** 2 + (v0 + my - cy) ** 2)
+
+
 def surface_convergence(patch):
     """Lowest-level horizontal convergence -div(V_h) (1/s) on the Arakawa C-grid."""
     st, dx = patch.state, float(patch.env.grid.dx)
@@ -280,6 +290,9 @@ def patch_products(patch, fields=None) -> dict:
     dx = env.grid.dx
     wspd, u0, v0 = low_wind(patch)
     out["wspd"] = _encode(wspd, "wspd")
+    sm = getattr(env, "storm_motion", None)
+    if sm is not None and np.isfinite(sm).all():         # (without one there is no such map, and the page says so)
+        out["wspdsr"] = _encode(storm_relative_speed(patch, u0, v0, sm), "wspdsr")
     z0 = cp.gradient(v0, dx, axis=1) - cp.gradient(u0, dx, axis=0)
     out["vort"] = _encode(z0, "vort")
     out["conv"] = _encode(surface_convergence(patch), "conv")
@@ -302,13 +315,15 @@ def patch_products(patch, fields=None) -> dict:
     return out
 
 
-def pack_frame_product(t: float, name: str, patches: list) -> bytes:
+def pack_frame_product(t: float, name: str, patches: list, storm_motion: dict | None = None) -> bytes:
     """Binary payload: u32 header length, JSON header, then each patch's codes.
-    ``patches``: list of (rect_json, uint8 array)."""
+    ``patches``: list of (rect_json, uint8 array).  ``storm_motion``: what a storm-relative map took off its winds."""
     import json
     header = {"t": t, "product": name, "codec": CODECS[name][:3], "patches": []}
     if name in ASINH:
         header["asinh"] = ASINH[name]
+    if storm_motion is not None:
+        header["storm_motion"] = storm_motion
     blobs = []
     off = 0
     for meta, arr in patches:

@@ -67,6 +67,19 @@ const Metar = (() => {
     }
   }
 
+  // a station's wind for its barb: as observed, or less the storm motion while the wind map is storm-relative (none
+  // while that map has no storm motion)
+  function barbWind(s) {
+    if (S.product !== 'wspd' || $('windFrame').value !== 'storm') return s;
+    const sm = S.rasterInfo && S.rasterInfo.header.storm_motion;
+    if (!sm) return null;
+    // the station's direction is from true north, the storm motion along the map's grid: turned by the angle between them
+    const p = map.proj, turn = p.n * (map.inv(s.x / 1000, s.y / 1000)[1] - p.lon0) * Math.PI / 180;
+    const a = s.dir * Math.PI / 180, b = Math.atan2(-sm.u, -sm.v) + turn, c = Math.hypot(sm.u, sm.v) / KT;
+    const x = s.kt * Math.sin(a) - c * Math.sin(b), y = s.kt * Math.cos(a) - c * Math.cos(b);     // toward where it comes from
+    return { dir: Math.atan2(x, y) * 180 / Math.PI, kt: Math.hypot(x, y) };
+  }
+
   function draw(g, m) {
     if (!on()) return;
     load();
@@ -85,10 +98,11 @@ const Metar = (() => {
       if (taken.has(cell)) continue;
       taken.add(cell);
       s._sx = x; s._sy = y;
+      const w = barbWind(s);
       g.strokeStyle = 'rgba(0,0,0,.75)'; g.fillStyle = 'rgba(0,0,0,.75)'; g.lineWidth = 3.6;
-      barb(g, x, y, s.dir, s.kt);
+      if (w) barb(g, x, y, w.dir, w.kt);
       g.strokeStyle = '#fff'; g.fillStyle = '#fff'; g.lineWidth = 1.5;
-      barb(g, x, y, s.dir, s.kt);
+      if (w) barb(g, x, y, w.dir, w.kt);
       g.beginPath(); g.arc(x, y, 2.6, 0, 7); g.fill();
       const txt = (str, tx, ty, col, align) => {
         g.textAlign = align;
@@ -172,6 +186,6 @@ const Metar = (() => {
     $('metarCard').addEventListener('click', e => { if (e.target.closest('.cyc-x')) card(null); });
   }
 
-  return { init, draw, hit, card, onPoll };
+  return { init, draw, hit, card, onPoll, barbWind };
 })();
 window.Metar = Metar;

@@ -4528,9 +4528,19 @@ class Simulation:
         while self._frame_jobs:
             self._frame_jobs.popleft().result()
 
+    def _storm_motion_json(self) -> dict:
+        """The storm motion the storm-relative maps use, for the page: u, v along the map's grid (m/s), the direction it
+        comes from (deg from true north, as winds are given), the speed (m/s) and whose motion it is."""
+        u, v = (float(c) for c in self.env.storm_motion)
+        lon = self._turn_lon if self._turn_lon is not None else self.proj.lon0
+        ue, ve = self.proj.to_earth(u, v, lon)
+        return {"u": u, "v": v, "from": math.degrees(math.atan2(-ue, -ve)) % 360.0, "speed": math.hypot(u, v),
+                "mover": "Bunkers left mover" if self.south else "Bunkers right mover"}
+
     def _add_frame(self, fr, per, blobs, ef, radars) -> None:
         for name, lst in per.items():
-            fr.products[name] = products.compress(products.pack_frame_product(fr.t, name, lst))
+            sm = self._storm_motion_json() if name == "wspdsr" else None
+            fr.products[name] = products.compress(products.pack_frame_product(fr.t, name, lst, sm))
         for dst, blob in blobs.items():
             if dst == "owtrack":
                 from . import okubo
