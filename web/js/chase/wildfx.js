@@ -388,8 +388,9 @@ const WildFx = (() => {
     return t;
   }
   const drop = (gl, k) => { if (k) for (const t of [k.q, k.occ, k.lit, k.glow, k.gnd]) gl.deleteTexture(t); return null; };
-  function letGo(gl) {
-    if (typeof Flames !== 'undefined') Flames.letGo(gl);
+  function letGo(gl) { if (typeof Flames !== 'undefined') Flames.letGo(gl); noSmoke(gl); }
+  // (alone while a fire burns without a picture of its smoke yet: its flames keep their textures)
+  function noSmoke(gl) {
     if (!K.cur && !K.next) return;
     K.old = drop(gl, K.old); K.cur = drop(gl, K.cur); K.next = drop(gl, K.next); K.f = 1;
     if (K.half) { gl.deleteTexture(K.half.tex); K.half = null; }
@@ -436,7 +437,8 @@ const WildFx = (() => {
   // a few frames' work for each new picture, a piece a frame
   function pump(c) {
     const w = c.view.wild, gl = c.gl, pics = w.smoke, now = performance.now();
-    if (!pics) { letGo(gl); return; }
+    if (!pics) { noSmoke(gl); return; }
+    if (failed) return;
     if (!P.march) try { const more = make(c, 'smoke', { occ: [V, OCC], lit: [V, LIT], shade: [V, SHADE], march: [V, MARCH], up: [V, UP] }); if (!more) return; P = { ...P, ...more }; }
       catch (e) { failed = true; console.warn('smoke picture:', e.message); return; }
     const dt = Math.min(0.1, (now - K.at) / 1000), newest = pics[pics.length - 1]; K.at = now;
@@ -452,7 +454,7 @@ const WildFx = (() => {
       } else if (n.step === 1) {
         layers(c, P.occ, n.occ, n.ox, n.oy, 0, n.oz, u => bind(gl, u.q, 0, gl.TEXTURE_3D, n.q)); n.step = 2;
       } else if (n.step === 2) {
-        const b = Math.min(n.p.nz, n.k + 8); lit(c, n, n.k, b); n.k = b; if (b === n.p.nz) { n.step = 3; n.ready = now; }
+        const b = Math.min(n.p.nz, n.k + 8); lit(c, n, n.k, b); n.k = b; if (b === n.p.nz) { n.step = 3; }
       } else if (K.f >= 1 || !K.cur) {                         // shown, once the fade before it is over
         const was = K.cur;
         K.old = drop(gl, K.old); K.old = was; K.cur = n; K.next = null;
@@ -539,22 +541,22 @@ const WildFx = (() => {
     gl.viewport(0, 0, c.gb.w, c.gb.h);
     gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.enable(gl.BLEND);
     if (w.snow || w.scar) {
-    common(c, p, b); ringU(c, u);
-    gl.uniform1f(u.snow, w.snow || 0); gl.uniform2f(u.eyeN, E[0] % 8192, E[1] % 8192);
-    gl.uniform1i(u.hasScar, w.scar ? 1 : 0);
-    gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D, scarTex); gl.uniform1i(u.scarT, 6);
-    if (w.scar) {
-      const g = w.scar;
-      if (scarKey !== g.key) {
-        scarKey = g.key;
-        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, g.nx, g.ny, 0, gl.RED, gl.FLOAT, g.a);
-        for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+      common(c, p, b); ringU(c, u);
+      gl.uniform1f(u.snow, w.snow || 0); gl.uniform2f(u.eyeN, E[0] % 8192, E[1] % 8192);
+      gl.uniform1i(u.hasScar, w.scar ? 1 : 0);
+      gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D, scarTex); gl.uniform1i(u.scarT, 6);
+      if (w.scar) {
+        const g = w.scar;
+        if (scarKey !== g.key) {
+          scarKey = g.key;
+          gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, g.nx, g.ny, 0, gl.RED, gl.FLOAT, g.a);
+          for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+        }
+        gl.uniform2f(u.scarO, g.x0 - E[0], g.y0 - E[1]); gl.uniform2f(u.scarN, g.nx, g.ny); gl.uniform1f(u.scarC, g.cell); gl.uniform1f(u.now, w.t);
       }
-      gl.uniform2f(u.scarO, g.x0 - E[0], g.y0 - E[1]); gl.uniform2f(u.scarN, g.nx, g.ny); gl.uniform1f(u.scarC, g.cell); gl.uniform1f(u.now, w.t);
-    }
-    gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);       // (its alpha holds the light)
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);       // (its alpha holds the light)
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
     }
     if (K.cur) {                                                                       // the smoke's shadow
       common(c, P.shade, b); smokeU(c, P.shade);

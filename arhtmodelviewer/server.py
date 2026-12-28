@@ -1272,7 +1272,7 @@ class Handler(BaseHTTPRequestHandler):
         return self._send(200, zlib.compress(got[3], 1), "application/octet-stream", encoding="deflate")
 
     def _wild(self, q):
-        """Winter mode's snow and visibility at x, y (world m) and the run's grass fires (winter.py, fire.py); v = the
+        """Winter mode's snow and visibility at x, y (world m) and the run's fires (winter.py, fire.py); v = the
         fire version the page has (its burnt map is sent only when it changed); t = model time (default: what is shown).
         demo=1: the made-up fire of chase mode's fire test scene, lit at x, y (no run needed)."""
         try:
@@ -1293,7 +1293,8 @@ class Handler(BaseHTTPRequestHandler):
         if sim.winter is None and sim.fire is None:
             return self._json({})
         with sim.lock:
-            return self._json(sim.wild(x, y, v, t))
+            got = sim.wild(x, y, v, t)
+        return self._json(got)
 
     def _chase_air(self, q):
         """The model's wind, gust, temperature and dew point at chase mode's cars: p=x,y;x,y (world m); grid=1: and
@@ -1863,7 +1864,10 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/run/storm":
                 sim.command("add_storm", **body)
             elif path == "/api/run/ignite":
-                sim.command("ignite", x=float(body["x"]), y=float(body["y"]))
+                x, y = float(body["x"]), float(body["y"])
+                if not math.isfinite(x + y):
+                    raise ValueError("x, y (world m)")
+                sim.command("ignite", x=x, y=y)
             elif path == "/api/run/cyclone":
                 sim.command("add_cyclone", **body)
             elif path == "/api/run/cyclone/nest":

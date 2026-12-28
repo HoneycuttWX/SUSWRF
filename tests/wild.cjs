@@ -45,7 +45,7 @@ W.S.snow = null;
 // ---- a fire: a disc burning outward at 1 m/s from (0, 0)
 const n = 81, cell = 50, a = new Uint16Array(n * n), T = 1000;
 for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const r = Math.hypot(i - 40, j - 40) * cell; if (r <= T) a[j * n + i] = 1 + Math.round(r); }
-const wire = { ver: 1, t: T, cell, ros: 1, flame_m: 3, wind: 10, wdir: 270, shift: null,
+const wire = { ver: 1, t: T, cell, ros: 1, flame_m: 3, fk: 3, fc: 0, wind: 10, wdir: 270, shift: null,
   grid: { x0: -40.5 * cell, y0: -40.5 * cell, nx: n, ny: n, t0: 0, tick: 1, arr: Buffer.from(a.buffer).toString('base64') } };
 reply = { winter: null, fire: wire }; clock = 5000;
 (async () => {
@@ -64,6 +64,34 @@ ok(W.burntAt(0, 0) && !W.burntAt(1500, 0), 'burnt inside, not outside');
   ok(Math.abs(h(500, 0) - 25) < 2 && Math.abs(h(-500, 0) - 3) < 0.3, `flames ${h(500, 0).toFixed(0)} m in the crowns, ${h(-500, 0).toFixed(1)} m on the ground`);
   w.step(0.02, 1200, 0, 0, 5, 0, true); const e = w.lines(false, () => 'W', 1200, 0)[0]; w.S.segT = -1e9; w.step(0.02, -1200, 0, 0, 5, 0, true); const g = w.lines(false, () => 'E', -1200, 0)[0];
   ok(/^Crown fire/.test(e) && /^Fire/.test(g), `${e} | ${g}`);
+}
+{ // the pictures' textures: made once, kept while the fire burns with or without a smoke picture, given back after it
+  const run = badShader => {
+    let made = 0, freed = 0, programs = 0, now = 1000, bad;
+    const gl = new Proxy({}, { get: (_, k) => (typeof k !== 'string' ? undefined : /^[A-Z0-9_]+$/.test(k) ? (k === 'TEXTURE0' || k === 'COLOR_ATTACHMENT0' ? 1000 : k) : (...q) => {
+      if (k === 'createTexture') { made++; return {}; } if (k === 'deleteTexture') { freed += q[0] ? 1 : 0; return null; }
+      if (k === 'createProgram') { programs++; return {}; } if (k === 'shaderSource' && badShader && q[1].includes(badShader)) bad = q[0];
+      if (k === 'attachShader' && q[1] === bad) q[0].bad = true;
+      if (k === 'getProgramParameter') return q[1] === 'ACTIVE_UNIFORMS' ? 0 : !q[0].bad;
+      return k === 'getAttachedShaders' ? [] : k === 'getProgramInfoLog' ? 'bad' : /^create/.test(k) ? {} : null; }) });
+    const g = vm.createContext({ window: {}, console: { warn() {} }, performance: { now: () => now }, URLSearchParams, location: { search: '' }, atob, TextDecoder });
+    for (const f of ['wild', 'flames', 'wildfx']) vm.runInContext(fs.readFileSync(path.join(__dirname, `../web/js/chase/${f}.js`), 'utf8').replace(/^const (Wild|Flames|WildFx) =/m, 'var $1 ='), g);
+    const S = g.Wild.S; Object.assign(S, { fire: wire, grid: W.S.grid, t: T, got: now, texKey: 1 });
+    const c = { gl, vao: {}, gb: { fbo: {}, col: {}, dist: {}, w: 1280, h: 720 }, s: 1, VP: [], eye: [0, 0, 0], W: 1280, H: 720,
+      view: { eye: [1200, 0, 2], target: [0, 0, 2], fov: 1, sun: [0, 0, 1], wildGz: 0, quality: 1 } };
+    const frames = q => { const was = made; let lit = 0; for (let i = 0; i < q; i++) { now += 16; c.view.wild = g.Wild.view(c.view.eye, 5, 0, null); g.WildFx.ground(c); g.WildFx.over(c); if (g.Flames.S.boxes.length) lit++; } return [made - was, lit]; };
+    return { frames, S, letGo: () => g.WildFx.letGo(gl), left: () => made - freed, programs: () => programs };
+  };
+  const r = run(); r.frames(30);
+  const [again, lit] = r.frames(200);
+  ok(again === 0 && lit === 200, `a fire with no smoke picture yet: ${again} textures more in 200 frames, flames in ${lit}`);
+  const kept = r.left(), n3 = 32 * 32 * 16;
+  r.S.pics = [{ id: 1, t: T, got: 1, x0: -1600, y0: -1600, dx: 100, nx: 32, ny: 32, nz: 16, dz0: 30, r: 1.06, lo: 0.01, k: 16, ext: 0.0045, q: new Uint8Array(n3), glow: new Uint8Array(1024) }];
+  r.frames(60); const smoky = r.left(); const [more] = r.frames(200);
+  ok(smoky > kept && more === 0, `with its smoke: ${smoky} textures, ${more} more in 200 frames`);
+  r.letGo(); ok(r.left() === 1, `after the fire ${r.left()} is left (the burnt map's own)`);
+  const b = run('hop'); b.S.pics = r.S.pics; b.frames(100); const p = b.programs(); b.frames(100);
+  ok(b.programs() === p, `a smoke shader that does not build is tried once (${p} programs)`);
 }
 { // what the flames are drawn from (flames.js): the model's arrival times, and a guess for the ground just ahead
   const F = require('../web/js/chase/flames.js'), m = W.burnMap(), w = F.arrivals(m, [1000, 0]), N = Math.sqrt(w.a.length / 2);

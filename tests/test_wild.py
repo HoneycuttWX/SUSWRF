@@ -314,6 +314,14 @@ class Crowns(unittest.TestCase):
         self.assertGreater(burnt_kg, 1e4)
         self.assertAlmostEqual(seen[1] / burnt_kg, 1.0, delta=0.01)
 
+    def test_a_second_fire_far_to_the_south_west_keeps_the_first_on_the_page(self):
+        f = run(5, steady(3.0))
+        first = cells(f)
+        self.assertGreater(f.ignite(-10000.0, -10000.0, 300.0), 0)            # (before the next step: a paused run)
+        g = json.loads(json.dumps(f.to_json(), allow_nan=False))["grid"]
+        a = np.frombuffer(base64.b64decode(g["arr"]), "<u2").reshape(g["ny"], g["nx"])
+        self.assertEqual(np.count_nonzero(a), len(first))
+
     def test_growing_and_the_page(self):
         f, _ = self.pair(12.0, 15, middle=(-5500.0, 0.0))
         self.assertGreater(f.n[1], fire.SIDE0)                                # (it grew, its crowns with it)
@@ -531,6 +539,15 @@ class OnARun(unittest.TestCase):
         t = [q[0] for q in b.album.all]
         self.assertEqual(t, sorted(t))
 
+    def test_a_click_just_after_the_checkpoint_survives_a_rollback(self):
+        on = list(range(0, 303, 3))
+        r = self.go(on, checkpoint=300)
+        r.ignite(-3000.0, -3000.0, 300.0)
+        for t in list(range(303, 453, 3)) + list(range(300, 453, 3)):         # back to 300 without its fire
+            r.sim.engine.t = float(t)
+            r.step()
+        self.assertTrue(any(i < -90 for i, _ in cells(r.fire)))
+
     def test_crowns_come_back_with_a_rollback(self):
         on, cfg = list(range(0, 603, 3)), {"fuel": 10, "crown": True}
         a, b = self.go(on, cfg=cfg), self.go(on[:151] + list(range(300, 603, 3)), checkpoint=300, cfg=cfg)
@@ -660,6 +677,18 @@ class Winter(unittest.TestCase):
             self.assertTrue(lo < s.T[0] - 273.15 < hi, kind)
             self.assertTrue(np.all(np.diff(s.p) < 0), kind)
             self.assertGreater(np.min(np.diff(s.theta) / np.diff(s.z)), -5e-4, kind)      # nothing superadiabatic
+
+    def test_the_pictures_kept_stay_within_their_memory(self):
+        w = winter.RunWinter.__new__(winter.RunWinter)
+        w.past = []
+        for k in range(300):
+            w.keep(20.0 * k, [(0.0, 0.0, 1000.0, np.empty((6, 800, 800), np.float32))])
+        self.assertLessEqual(sum(q[3].nbytes for _, s in w.past for q in s), w.KEEP_BYTES)
+        self.assertEqual((w.past[-1][0], len(w.past)), (5980.0, 16))
+        w.past = []
+        for k in range(300):
+            w.keep(20.0 * k, [(0.0, 0.0, 1000.0, np.empty((6, 40, 40), np.float32))])
+        self.assertEqual(len(w.past), w.KEEP)
 
     def test_visibility(self):
         z = np.zeros(1)

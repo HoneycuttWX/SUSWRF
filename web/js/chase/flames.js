@@ -309,7 +309,8 @@ const Flames = (() => {
     bind(gl, P.put.u.src, 0, S.half.tex); bind(gl, P.put.u.geoT, 7, c.gb.dist); gl.uniform1f(P.put.u.div, div); gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
   // the half-size fire put back, brightest parts rolled off; up: wildfx.js's own way round the edges
-  const put = up => up.replace('if (o.a < 0.0015) discard;', 'if (max(o.a, o.r) < 0.0015) discard; o.rgb = 1.0 - exp(-1.15 * o.rgb);');
+  const TONE = 'if (o.a < 0.0015) discard;';
+  const put = up => { if (!up.includes(TONE)) throw new Error('the flames\' tone hook is gone'); return up.replace(TONE, 'if (max(o.a, o.r) < 0.0015) discard; o.rgb = 1.0 - exp(-1.15 * o.rgb);'); };
   return { S, V, list: (COMMON, up) => ({ burn: [V, BURN], step: [V, STEP], div: [V, DIV], pres: [V, PRES], proj: [V, PROJ], fill: [V, FILL], box: [BOXV(COMMON), MARCH], put: [V, put(up)] }), prepare, draw, letGo, arrivals };
 })();
 if (typeof window !== 'undefined') window.Flames = Flames;

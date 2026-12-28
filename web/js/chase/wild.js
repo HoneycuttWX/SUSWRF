@@ -134,8 +134,7 @@ const Wild = (() => {
   function burnMap() {
     const g = S.grid, f = S.fire;
     if (!g || !f) return null;
-    if (f.fk) S.fk = Math.max(S.fk || 0, f.fk);
-    else if (f.ros > 0.05) S.fk = Math.max(S.fk || 0, f.flame_m / Math.pow(f.ros, 0.46));
+    S.fk = Math.max(S.fk || 0, f.fk || 0);
     S.fc = Math.max(S.fc || 0, f.fc || 0);
     const A = g.a, X = g.nx, Y = g.ny, c = g.cell, fk = S.fk || 0, C = g.crown, fc = S.fc;
     return { key: `${S.runId}|${S.texKey}`, cell: c, x0: g.x0, y0: g.y0, fk, t: clock(speed), at(x, y, out, o) {
@@ -248,7 +247,7 @@ const Wild = (() => {
     }
     if (S.fire) {
       if (S.grid) out.scar = { ...S.grid, key: S.texKey };
-      out.seg = front(eye[0], eye[1]); out.burnt = burntAt;
+      out.seg = front(eye[0], eye[1]);
       if (S.pics.length) { out.smoke = S.pics; out.rate = Math.min(12, speed); }
     }
     if (k > 5e-5) out.fog = { k, top: out.top, col: [0.80 * L, 0.83 * L, 0.87 * L] };

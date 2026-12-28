@@ -1748,10 +1748,10 @@ const Render = (() => {
     if (geoHooks.every(([a]) => src.includes(a))) for (const [a, b] of geoHooks) src = src.replace(a, b);
     else console.warn('chase: geometry hooks not found; the detailed map is drawn as plain geometry');
     // winter mode's snow on the basic map's ground (what is drawn as geometry gets it from wildfx.js)
-    const snowHook = '      if (tree) { alb = pow(ga.rgb';
-    if (src.split(snowHook).length === 2) {
+    const snowHook = '      if (tree) { alb = pow(ga.rgb', skyFn = '  vec3 sky(vec3 rd) {';
+    if (src.split(snowHook).length === 2 && src.includes(skyFn)) {
       src = src.replace(snowHook, '      if (snowG > 0.0) alb = mix(alb, vec3(0.78, 0.82, 0.90), 0.93 * smoothstep(1.0 - snowG - 0.25, 1.0 - snowG + 0.35, v + 0.25 * snowG));\n' + snowHook)
-               .replace('  vec3 sky(vec3 rd) {', '  uniform float snowG;\n  vec3 sky(vec3 rd) {');
+               .replace(skyFn, '  uniform float snowG;\n' + skyFn);
     } else console.warn('chase: snow hook not found; the basic map stays bare in winter mode');
     // night: the sun's light and the sky's faded out under a night sky, the eye adapted (expo); lightning lighting
     // the cloud from inside and everything round; headlights, lamps and lit windows on what is drawn
@@ -5678,7 +5678,7 @@ ${pass === 'near' ? `    float th = float[7](0.02, 0.05, 0.02, 0.012, 0.17, 0.4,
       gl.uniform3f(u.org, ...toBox(G, [blds.origin[0], blds.origin[1], 0]));
       for (const g of blds.live.values()) if (g.n) { gl.bindVertexArray(g.vao); gl.drawArrays(gl.TRIANGLES, 0, g.n); }
     }
-    // winter mode's snow and a grass fire's burnt ground, on all of it but the cars (wildfx.js)
+    // winter mode's snow and a fire's burnt ground, on all of it but the cars (wildfx.js)
     if (wildNow && window.WildFx) { WildFx.ground(wildCtx(wildNow, G, VP, eye, gb.w, gb.h)); gl.useProgram(meshProg); }
     else if (window.WildFx) WildFx.letGo(gl);
     gl.enable(gl.CULL_FACE);

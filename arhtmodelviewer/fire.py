@@ -271,6 +271,8 @@ class Fire:
         self.x0 -= w * CELL
         self.y0 -= s * CELL
         self.n = [ny + s + n, nx + w + e]
+        if self.box:
+            self.box = (self.box[0] + s, self.box[1] + s, self.box[2] + w, self.box[3] + w)
         self._cover(((s, n), (w, e)))
         return True
 
@@ -400,8 +402,6 @@ class Fire:
                     self.got[s:s + ny, w:w + nx] = keep
                     if keep_c is not None:
                         self.gotc[s:s + ny, w:w + nx] = keep_c
-                    if self.box:
-                        self.box = (self.box[0] + s, self.box[1] + s, self.box[2] + w, self.box[3] + w)
         elif got <= 0.0:
             self.lit = False
 
@@ -656,7 +656,8 @@ class RunFire:
         if h is None or h["t"] > t + 60.0:
             return
         self.next = self._embers = t
-        self.todo = sorted(h["todo"] + [g for g in self.hand if g["at"] > h["t"]], key=lambda g: g["at"])
+        # (one lit by hand at the hold's own time came after it)
+        self.todo = sorted(h["todo"] + [g for g in self.hand if g["at"] >= h["t"]], key=lambda g: g["at"])
         self.album.cut(h["t"])
         ver = self.fire.version if self.fire is not None else 0
         f = self.fire = h["f"]
@@ -813,6 +814,7 @@ class Demo:
                 S.W[2] = (up * cp.exp(-r2) * cp.minimum(zh / 300.0, 1.0) * cp.clip((4500.0 - zh) / 1500.0, 0, 1)).astype(cp.float32)
             S.step(dt)
             self.album.add(f, S)
+            del self.album.all[:-1]                      # (only the last is shown)
 
     def poll(self, now: float, since: int) -> dict:
         self.at(self.LEAD + min(now - self.t0, 5400.0))

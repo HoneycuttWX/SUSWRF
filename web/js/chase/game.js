@@ -1601,7 +1601,7 @@ const Chase = (() => {
     const pr = Render.sample ? Render.sample(here.p[0], here.p[1]) : 0;
     st.rain += (pr - st.rain) * Math.min(1, dt * 0.5);
     st.wet = Math.max(st.wet - dt / 600, Math.min(1, st.rain / 0.6));
-    // winter mode and grass fires (wild.js): what is falling is snow and wets nothing; the fire near the car
+    // winter mode and fires (wild.js): what is falling is snow and wets nothing; the fire near the car
     Wild.poll(api, here.p[0], here.p[1], st.run && st.run.run_id, st.run && st.run.status === 'running' ? +st.run.speed || 1 : 0);
     if (Wild.demo) st.fake = Wild.fake();
     if (Wild.S.snow) st.wet = 0;

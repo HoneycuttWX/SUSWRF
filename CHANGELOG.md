@@ -14,6 +14,10 @@ Not a release: a private build on 3.5.1. Everything is in the Snow and Fire tabs
 - **Crown fire** (a switch, off by default; WRF-Fire has none): where conifers or mixed woods stand, a hot enough surface fire climbs into the treetops. With enough wind it runs from crown to crown several times as fast, with taller flames and more heat, smoke and embers. The **Crown fire** button sets up a run in the Black Hills of South Dakota.
 - The tab shows the burnt area, head speed, flame length, fuel moisture, heat release in GW and how many fires embers have lit.
 
+### Downloads
+
+- Downloads trust certifi's current root certificates as well as Windows' own. An expired copy in Windows made Python refuse good sites.
+
 ### Winter mode
 
 - Lake-effect snow and blizzards, with maps of visibility and snow on the ground, and snowy roads and whiteouts in chase mode.

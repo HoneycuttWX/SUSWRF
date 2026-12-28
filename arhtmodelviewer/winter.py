@@ -246,7 +246,7 @@ class Snowfall:
 class RunWinter:
     """Winter mode on a run (sim._wild_step): the lake, the domain, the small unevenness convection grows from, and
     the snow and visibility kept for chase mode, whose clock may run behind the model's."""
-    EVERY, KEEP = 20.0, 180                       # s between the pictures kept, and how many
+    EVERY, KEEP, KEEP_BYTES = 20.0, 180, 256e6    # s between the pictures kept, how many, and how much of the PC's memory
     STIR_EVERY, STIR = 60.0, 0.1                  # s, K: random warmth in the lowest levels
 
     def __init__(self, sim, cfg: dict):
@@ -301,7 +301,11 @@ class RunWinter:
             f = fields(p, self.cfg)
             a = cp.asnumpy(cp.stack([f["vis"], f["blow"], f["snow"], f["q"] * 1e3, f["u10"], f["t"]]).astype(cp.float32))
             shot.append((p.world_x0(), p.world_y0(), p.env.grid.dx, a))
-        self.past = [q for q in self.past if q[0] < t][-self.KEEP + 1:] + [(t, shot)]
+        self.keep(t, shot)
+
+    def keep(self, t: float, shot: list) -> None:
+        room = max(1, int(self.KEEP_BYTES // max(sum(q[3].nbytes for q in shot), 1)))
+        self.past = ([q for q in self.past if q[0] < t] + [(t, shot)])[-min(self.KEEP, room):]
 
     def at(self, x: float, y: float, t: float | None = None) -> dict | None:
         """{"vis" km, "blow" 1/km, "snow" cm, "q" g/kg of falling snow, "wind" m/s, "t" C} at a ground point, or None."""

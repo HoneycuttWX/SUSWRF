@@ -112,7 +112,8 @@ DEFAULT_SETTINGS = {
     "winter": {"on": False, "kind": "lake", "lake": "ideal", "lake_c": 5.0, "length_km": 160.0, "width_km": 60.0,
                "angle": 270.0, "snowpack_cm": 5.0, "snowfall": 2.5, "domain_km": 240.0},
     # wildfires (fire.py): "ignitions" [{x, y (ground m), at_min}], curing % (how dead the grass is), its heat into
-    # the model's air, embers thrown ahead, fire in the conifers' crowns (off), and "fuel": one of Anderson's 13 everywhere, or 0 for the land cover's
+    # the model's air, embers thrown ahead, fire in the conifers' crowns (off), and "fuel": one of Anderson's 13
+    # everywhere, or 0 for the land cover's
     "fire": {"on": False, "curing": 95.0, "heat": True, "spotting": True, "crown": False, "fuel": 0, "ignitions": []},
     # overlap_nests: a level's nests stepped together on the GPU, each on its own CUDA stream (nest.py, experimental)
     "engine": {"steady_environment": True, "overlap_nests": False},
@@ -650,7 +651,7 @@ class Simulation:
         self._rng = random.Random(int(s["seed"]))
         self.cyclones: list[dict] = []          # hurricane mode: the tracked surface lows (_cyclones_step)
         self.winter = None                      # winter mode's snow and visibility (winter.RunWinter)
-        self.fire = None                        # the run's grass fires (fire.RunFire)
+        self.fire = None                        # the run's fires (fire.RunFire)
         self._cyc_nest_failed = False           # the hurricane nests asked for could not be built (said once)
         self._next_cyclone = 0.0
         self._line_last = {}
@@ -927,7 +928,8 @@ class Simulation:
             refine_ratio=self._refine_ratio(grid), refine_km=float((s.get("refine") or {}).get("size_km") or 40.0),
             refine_max=max(1, int((s.get("refine") or {}).get("max") or 2)),
             storm_patches=bool(dom.get("storm_patches", True)),
-            fixed_window=not (hc.get("on") or wc.get("on") or lone_fire),             # (a hurricane's domain keeps its one patch on its cyclone)
+            # (a hurricane's domain keeps its one patch on its cyclone)
+            fixed_window=not (hc.get("on") or wc.get("on") or lone_fire),
             refine_inner_ratio=self._refine_inner(grid), refine_inner_km=float((s.get("refine") or {}).get("inner_km") or 16.0),
             ls_w_cms=self._large_scale_w(), ls_top_km=float((s.get("large_scale") or {}).get("top_km") or 10.0)))
         self.engine.domain_motion = self._domain_motion
@@ -3582,7 +3584,7 @@ class Simulation:
             self._save_thread = threading.Thread(target=write, name="autosave", daemon=True)
             self._save_thread.start()
 
-    # ------------------------------------------------------------ winter mode and grass fires (winter.py, fire.py)
+    # ------------------------------------------------------------ winter mode and fires (winter.py, fire.py)
     def _winter_cfg(self, hc: dict) -> dict:
         c = {**DEFAULT_SETTINGS["winter"], **(self.settings.get("winter") or {})}
         if c.get("on") and (hc.get("on") or self._syn_cfg().get("on")):
@@ -3593,7 +3595,7 @@ class Simulation:
     def _wild_step(self) -> None:
         """The fires' and the snow's part between model steps: a failure stops that one, never the run."""
         for name in ("winter", "fire"):
-            m = getattr(self, name, None)
+            m = getattr(self, name)
             if m is None:
                 continue
             try:
@@ -3604,7 +3606,7 @@ class Simulation:
                 self.engine.note("physics", f"{name} mode stopped: {exc}")
 
     def _ignite(self, kw: dict) -> None:
-        """Light a grass fire at x, y (ground m) now."""
+        """Light a fire at x, y (ground m) now."""
         if self.fire is None:
             from .fire import RunFire
             self.fire = RunFire(self, {**DEFAULT_SETTINGS["fire"], **(self.settings.get("fire") or {}),
