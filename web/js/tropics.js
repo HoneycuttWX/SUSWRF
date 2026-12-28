@@ -119,7 +119,7 @@ const Trop = (() => {
     showDomain(); renderGridNow();
     if ((S.setup.cyclones || []).length) await sstUnderFirstLow(true);   // the air in balance with the sea under the low
     await useSounding();
-    $('product').value = 'ir'; S.product = 'ir'; fillPaletteSelect(); showFrame();
+    setProduct('ir');
     render();
   }
 

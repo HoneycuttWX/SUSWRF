@@ -20,6 +20,8 @@
     --sans: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif; --mono: "Cascadia Mono", Consolas, ui-monospace, monospace;
   }
   html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 14px/1.45 var(--sans); overflow: hidden; -webkit-font-smoothing: antialiased; }
+  body { -webkit-user-select: none; user-select: none; }   /* dragging selects no text, except in fields */
+  input, textarea { -webkit-user-select: text; user-select: text; }
   canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
   #view { image-rendering: auto; }
   #hud { cursor: grab; }

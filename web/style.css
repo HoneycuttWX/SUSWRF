@@ -43,6 +43,9 @@
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); overflow: hidden; -webkit-font-smoothing: antialiased; }
 ::selection { background: var(--accent-soft); }
+/* dragging selects no text, except in fields and what is there to be copied */
+body { -webkit-user-select: none; user-select: none; }
+:is(input, textarea, .log, .metar-raw) { -webkit-user-select: text; user-select: text; }
 
 /* scrollbars */
 * { scrollbar-width: thin; scrollbar-color: var(--line2) transparent; }
@@ -208,46 +211,74 @@ code {
 .log .ev-patch { color: var(--accent2); }
 
 /* ---------------------------------------------------------------- map and its overlays (map.js) */
-#mapwrap { position: relative; flex: 1; overflow: hidden; background: #0b0e13; }
+#mapwrap { grid-area: map; position: relative; min-width: 0; overflow: hidden; background: #0b0e13; }
 canvas#map { position: absolute; inset: 0; width: 100%; height: 100%; cursor: grab; background: #0b0e13; }
 canvas#map.crosshair { cursor: crosshair; }
-#mapbar, .readout, .legend {
-  background: var(--glass); border: 1px solid var(--line2); border-radius: var(--r-card); box-shadow: var(--shadow);
+.readout { background: var(--glass); border: 1px solid var(--line2); border-radius: var(--r-card); box-shadow: var(--shadow); }
+/* around the map: the color scale on top, the tools on the right, the run's figures and the replay underneath */
+#mapcol {
+  flex: 1; min-width: 0; container-type: inline-size; display: grid;
+  grid-template: "scale scale" auto "zooms rail" auto "map rail" minmax(0, 1fr) "perf perf" auto "replay replay" auto / minmax(0, 1fr) 44px;
 }
-/* the map bar: groups that flow into as many lines as they need (what the map shows, its layers, the tools, the tornado
-   zooms), then the running zooms on lines of their own */
-#mapbar {
-  position: absolute; top: var(--s3); left: var(--s3); display: flex; flex-wrap: wrap; gap: 6px var(--s3); align-items: center;
-  width: max-content; max-width: calc(100% - 208px); padding: var(--s2); z-index: 5;
-}
-#mapbar .mb-row { display: contents; }
-#mapbar .mb-group { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; max-width: 100%; }
-#mapbar .mb-group:first-child:not(.mb-box) { flex: 1 1 auto; }
-#mapbar .pop { position: relative; }
-#mapbar .pop > .pop-btn { min-width: 28px; }
-#mapbar :is(#zoomPop, #autoPop) > .pop-btn { padding: 0; }
-#mapbar .pop.open > .pop-btn { background: var(--accent-soft); border-color: var(--accent-line); }
-#mapbar .pop-panel {
-  display: none; position: absolute; top: calc(100% + 6px); left: 0; z-index: 30; min-width: 230px; padding: var(--s3);
-  flex-direction: column; align-items: stretch; gap: var(--s2);
+.hd-left { display: flex; align-items: center; gap: var(--s3); flex: 0 0 402px; min-width: 0; }
+.hd-left .clock { font-size: 12px; font-weight: 400; color: var(--text2); }
+/* no radars listed yet: say what the menu is for */
+#radarSel:empty { background-image: var(--radar-ph), url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%238b8b91' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-position: left 8px center, right 10px center; }
+#mapbar { flex: 1 1 0; display: flex; align-items: center; gap: var(--s1); min-width: 0; height: 100%; padding-left: var(--s2); border-left: 1px solid var(--line); }
+#mapbar > * { flex-shrink: 0; }
+#mapbar > .grow { flex: 1 1 0; }
+#mapbar :is(.tool, select), #levels button { height: 32px; font-weight: 400; border-color: transparent; background-color: transparent; }
+#mapbar :is(.tool, select):hover, #levels button:hover, #fieldMenu button:hover { background-color: var(--hover); }
+#mapbar #basemap { width: 116px; }
+#mapbar :is(.tool, #basemap) { color: var(--text2); }
+#mapbar #fieldBtn { padding: 0 var(--s2); font-size: 14px; font-weight: 600; color: var(--text); }
+#mapbar > #levels { display: flex; gap: 2px; flex: 0 1 auto; min-width: 64px; overflow-x: auto; scrollbar-width: none; }
+#levels:empty { display: none; }
+#levels button { flex-shrink: 0; padding: 0 10px; font-size: 12px; color: var(--text2); }
+#levels button:focus-visible { outline-offset: -2px; }
+#levels button[aria-pressed=true] { background-color: var(--panel3); color: var(--text); font-weight: 500; }
+#mapbar #radarSel { width: 92px; padding-left: var(--s2); }
+#fieldMenu button { justify-content: flex-start; gap: var(--s3); height: 32px; flex-shrink: 0; padding: 0 var(--s2); border-color: transparent; background: none; font-weight: 400; }
+#fieldMenu button[aria-pressed=true] { background: var(--panel3); font-weight: 500; }
+#fieldMenu canvas { width: 40px; height: 8px; border-radius: 2px; flex-shrink: 0; }
+/* the drop-down panels */
+.pop { position: relative; }
+#mapbar .pop.open > .pop-btn { background: var(--panel3); }
+.pop-panel {
+  display: none; position: absolute; top: calc(100% + 6px); left: 0; z-index: 30; min-width: 230px; max-height: var(--popHeight, 55vh); overflow: auto;
+  padding: var(--s3); flex-direction: column; align-items: stretch; gap: var(--s2);
   background: var(--panel); border: 1px solid var(--line2); border-radius: var(--r-card); box-shadow: var(--shadow);
 }
-#mapbar .pop.open > .pop-panel { display: flex; }
-#mapbar .pop-panel label.chk, #mapbar .pop-panel .pop-row { display: flex; align-items: center; gap: 6px; padding: 0; white-space: nowrap; }
-#mapbar .pop-panel label.chk .mb-in { margin-left: auto; }
-#mapbar .pop-panel hr { border: 0; border-top: 1px solid var(--line); margin: 2px 0; width: 100%; }
-#mapbar select, #mapbar .filebtn { height: 28px; font-size: 12px; }
-#mapbar .filebtn { width: 28px; padding: 0; color: var(--text); }
-#mapbar #product { flex: 1 1 176px; width: 176px; }
-#mapbar #palette { flex: 1 1 144px; width: 144px; }
-#mapbar #basemap { width: 128px; }
-#mapbar #tornadoDetail { width: 136px; }
-#mapbar #radarSel { width: 72px; padding-left: var(--s2); padding-right: 22px; background-position: right 8px center; }
-/* no radars listed yet: say what the menu is for */
-#mapbar #radarSel:empty { background-image: var(--radar-ph), url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%238b8b91' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-  background-position: left 8px center, right 8px center; }
-#mapbar label.chk { padding: 0 4px; font-size: 12px; }
-#mapbar label.chk.active { color: var(--warn); font-weight: 500; }   /* the auto tornado zoom is on a storm */
+.pop.open { z-index: 10; }
+.pop.open > .pop-panel { display: flex; }
+.pop-panel#fieldMenu { padding: var(--s2); gap: 0; }
+:is(.pop-panel, #zoomPanel) label.chk, #zoomPanel .pop-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 0; }
+#zoomPanel label.chk .mb-in { margin-left: auto; }
+:is(.pop-panel, #zoomPanel) hr { border: 0; border-top: 1px solid var(--line); margin: 2px 0; width: 100%; }
+:is(.pop-panel, #zoomPanel) select:not([size]) { height: 28px; font-size: 12px; }
+/* the map's tools */
+#rail { grid-area: rail; display: flex; flex-direction: column; align-items: center; gap: var(--s1); padding: var(--s2) 0; background: var(--side); border-left: 1px solid var(--line); overflow-y: auto; scrollbar-width: none; }
+#rail .tool { flex-shrink: 0; width: 36px; height: 36px; padding: 0; color: var(--text2); border-color: transparent; background: none; }
+#rail .tool:hover { background: var(--hover); color: var(--text); }
+#rail .tool.on, #mapcol:has(#tornadoAuto:checked) #toolAuto { background: var(--accent-soft); color: var(--accent2); }
+#rail #toolAuto.active, #mapcol:has(#tornadoAuto:checked) #toolAuto.active { color: var(--warn); }
+#rail hr { width: 20px; margin: var(--s1) 0; border: 0; border-top: 1px solid var(--line2); flex-shrink: 0; }
+#zoomRun { grid-area: zooms; display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1); min-width: 0; padding: 4px var(--s2); background: var(--panel); border-bottom: 1px solid var(--line); }
+#zoomRun > .tool { height: 28px; font-size: 12px; padding: 0 var(--s2); }
+#tornadoAutoLabel.active { color: var(--warn); font-weight: 500; }   /* the auto tornado zoom is on a storm */
+/* the tornado zoom's settings, down the map's right side while its tool is on */
+#zoomPanel {
+  position: absolute; z-index: 5; top: 0; right: 0; bottom: 0; width: 248px; max-width: 100%; overflow-y: auto; padding: var(--s3);
+  display: flex; flex-direction: column; gap: var(--s3); font-size: 12px; background: var(--panel); border-left: 1px solid var(--line);
+}
+.zp-head { display: flex; align-items: center; justify-content: space-between; font-size: 13px; }
+.zp-head button { border-color: transparent; background: none; }
+#tornadoDetail { flex-shrink: 0; padding: 0; border: 0; background: none; overflow: hidden; }
+#tornadoDetail option { padding: 5px var(--s2); background-color: transparent; }
+#zoomPanel > label.chk:not(:has(select)) { flex-wrap: nowrap; }
+#mapwrap:has(#zoomPanel:not(.hidden)) #readout { right: 260px; }
+#mapwrap:has(#zoomPanel:not(.hidden)) .toolhint { left: calc(50% - 124px); max-width: calc(100% - 272px); }
 #tornadoList .zoomItem b { color: var(--text); font-size: 12px; font-weight: 500; white-space: nowrap; }
 #tornadoList .zoomItem.shrunk { border: 1px dashed var(--warn); }   /* its box made smaller by the speed target */
 #tornadoList .zoomItem.pinned { border-color: var(--accent); }    /* held as set by hand */
@@ -255,23 +286,31 @@ canvas#map.crosshair { cursor: crosshair; }
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M5.5 2h5M6.5 2v4L4 9h8L9.5 6V2M8 9v5' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain; }
 #tornadoList .zoomItem .zoomKmUnit { font-size: 12px; color: var(--muted); margin-right: 2px; }
 .readout {
-  position: absolute; top: var(--s3); right: var(--s3); padding: var(--s2) 10px; font-family: var(--mono);
+  position: absolute; bottom: var(--s3); right: var(--s3); padding: var(--s2) 10px; font-family: var(--mono);
   font-variant-numeric: tabular-nums; font-size: 12px; line-height: 1.5; min-width: 170px; white-space: pre;
 }
 .readout:empty { display: none; }
-.legend { position: absolute; bottom: 58px; left: var(--s3); padding: var(--s2) 10px 5px; }
-.legend:has(#legendTicks:empty) { display: none; }
-#legendTitle { width: 300px; margin-bottom: 4px; font-size: 12px; }
+.legend { grid-area: scale; min-width: 0; background: var(--panel); border-bottom: 1px solid var(--line); }
+.legend > .pop-btn { display: block; width: 100%; height: auto; padding: 0; border: 0; border-radius: 0; background: none; font-weight: 400; text-align: left; }
+.legend > .pop-btn:hover { background: var(--hover); }
+.legend > .pop-btn:focus-visible { outline-offset: -2px; }
+.legend > .pop-panel { left: var(--s2); }
+.legend .filebtn { flex-direction: row; gap: 6px; height: 28px; font-size: 12px; }
+#legendBar { width: 100%; height: 6px; display: block; }
+#legendTicks { display: block; position: relative; height: 20px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+#legendTicks span { position: absolute; transform: translateX(-50%); top: 2px; white-space: nowrap; }
+#legendTicks span[style*="left:0.0%"] { transform: translateX(8px); }
+#legendTicks span[style*="left:100.0%"] { transform: translateX(calc(-100% - 8px)); }
+#legendTitle { display: block; padding: 0 var(--s2) 4px; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #legendTitle:empty { display: none; }
-#legendBar { width: 300px; height: 12px; display: block; border-radius: 3px; }
-#legendTicks { position: relative; height: 18px; width: 300px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
-#legendTicks span { position: absolute; transform: translateX(-50%); top: 1px; }
+#perf { grid-area: perf; margin: 0; padding: 4px var(--s3); min-width: 0; background: var(--panel); border-top: 1px solid var(--line); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#perf:empty { display: none; }
 .toolhint {
   position: absolute; top: 60px; left: 50%; transform: translateX(-50%); background: #19191b; color: #ededed;
   padding: var(--s2) var(--s3); border-radius: var(--r); font-size: 12px; font-weight: 500; border: 1px solid rgba(237, 237, 237, .14); box-shadow: var(--shadow);
 }
 #replay {
-  position: absolute; left: 0; right: 0; bottom: 0; height: 46px; display: flex; align-items: center; gap: 6px;
+  grid-area: replay; min-width: 0; height: 46px; display: flex; align-items: center; gap: 6px;
   padding: 0 var(--s3); background: var(--panel); border-top: 1px solid var(--line);
 }
 #replay input[type=range] { flex: 1; }
@@ -437,9 +476,8 @@ aside#panel { width: 434px; min-width: 434px; flex-direction: row; }
 .metar-card .metar-hist td { padding: 1px 4px; border-bottom: 1px solid var(--line); white-space: nowrap; }
 .occl-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 /* the 3-D view (volume.js) */
-#mapbar .tool { height: 28px; font-size: 12px; padding: 0 var(--s2); }
 .vol-win {
-  position: absolute; z-index: 6; right: var(--s3); bottom: 64px; width: min(760px, calc(100% - 24px)); height: min(600px, calc(100% - 140px));
+  position: absolute; z-index: 6; right: var(--s3); bottom: var(--s3); width: min(760px, calc(100% - 24px)); height: min(600px, calc(100% - 24px));
   display: flex; flex-direction: column; gap: var(--s2); padding: var(--s3); resize: both; overflow: hidden; min-width: 360px; min-height: 300px;
   background: var(--glass); border: 1px solid var(--line2); border-radius: var(--r-lg); box-shadow: var(--shadow); font-size: 12px;
 }
@@ -524,17 +562,14 @@ aside#panel { width: 434px; min-width: 434px; flex-direction: row; }
 #top .status.stopping::before, #top .status.building::before { background:none; border:2px solid currentColor; border-top-color:transparent; animation:runSpin .85s linear infinite; }
 @keyframes runSpin { to { transform:rotate(360deg) } }
 @media (prefers-reduced-motion:reduce) { *, *::before, *::after { animation:none!important; transition:none!important } }
-#top .perf { min-width:0; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
 #top .clock { white-space:nowrap; }
 #replay input[type=range] { min-width:40px; }
-@media (max-width:1120px) { #top .brand .sub { display:none } header#top { gap:8px; padding:0 10px } }
-@media (max-width:760px) { #top .clock, #top .brand .mark { display:none } #runControls button { min-width:0; padding:0 7px } }
-@media (max-width:490px) { #top .brand,#top .theme-toggle { display:none } #top .status {max-width:40vw} }
+/* a narrow window: the header's left part gives way first, then the heights scroll sideways */
+@media (max-width:1400px) { .hd-left { flex-basis:auto } #top .brand .sub, #top .clock { display:none } header#top { gap:8px; padding:0 10px } #runControls button { min-width:0; padding:0 8px } }
+@media (max-width:900px) { #top .brand .name { display:none } #mapbar #basemap { width:96px } }
+@media (max-width:490px) { #top .brand, #top .theme-toggle { display:none } #top .status { max-width:40vw } }
 
 /* The active zoom list grows independently of the main map controls. */
-#mapwrap { min-width:0; container-type:inline-size; }
-#mapbar select { max-width:100%; }
-#mapbar #zoomRun { flex:1 0 100%; }
 #tornadoList { display:flex; gap:4px; min-width:0; max-width:100%; flex-wrap:wrap; max-height:clamp(78px,20vh,172px); overflow:auto; }
 #tornadoList .zoomItem { display:inline-flex; align-items:center; max-width:100%; flex-wrap:wrap; gap:6px; padding:2px 2px 2px 8px; background:var(--panel2); border:1px solid var(--line); border-radius:var(--r); }
 #tornadoList .zoomField { display:inline-flex; align-items:center; gap:4px; white-space:nowrap; }
@@ -542,30 +577,14 @@ aside#panel { width: 434px; min-width: 434px; flex-direction: row; }
 #tornadoList .zoomItem input.zoomKm { height:26px; width:48px; padding:0 4px; font-size:12px; text-align:center; font-variant-numeric:tabular-nums; }
 #tornadoList .zoomItem .tool { height:26px; min-width:26px; padding:0; border-color:transparent; background:none; color:var(--bad); }
 #tornadoList .zoomItem .tool:hover { background:var(--hover); }
-#mapbar .pop-panel { max-height:var(--popHeight,55vh); overflow:auto; max-width:calc(100cqw - 20px); min-width:min(230px,90cqw); }
-#mapbar .pop-panel label.chk, #mapbar .pop-panel .pop-row { flex-wrap:wrap; white-space:normal; }
-#mapbar .pop-panel input[type=number] { height:28px; min-width:60px; }
-#mapbar .pop.open { z-index:10; }
-#mapbar .mb-box:has(.pop.open) { z-index:12; }
-#placenote { top:calc(var(--hintTop,108px) + 44px); max-width:min(520px, calc(100% - 24px)); width:max-content; pointer-events:none; }
-#toolhint { top:var(--hintTop,108px); max-width:calc(100% - 24px); width:max-content; pointer-events:none; }
+:is(.pop-panel, #zoomPanel) input[type=number] { height:28px; min-width:60px; }
+#placenote { top:56px; max-width:min(520px, calc(100% - 24px)); width:max-content; pointer-events:none; }
+#toolhint { top:12px; max-width:calc(100% - 24px); width:max-content; pointer-events:none; }
 #readout { max-width:184px; white-space:pre-wrap; overflow-wrap:anywhere; }
 .panel-main, .panel-main .tab { min-height:0; }
 .panel-main .dock { padding:8px 12px 12px; gap:6px; }
 .panel-main .setup-summary { max-height:3.4em; overflow:auto; }
-@container (max-width: 1000px) {
-  #mapbar { max-width:calc(100% - 24px); }
-  #readout { top:auto; bottom:58px; right:12px; }
-  #mapbar .tool { padding-inline:7px; }
-}
 @container (max-width: 610px) {
-  #mapbar { gap:4px; }
-  #mapbar .tool { padding-inline:6px; }
-  #mapbar .mb-row:first-child .mb-group:first-child { display:contents; }
-  #mapbar #product, #mapbar #palette, #mapbar #basemap { max-width:46%; }
-  #mapbar #radarSel { max-width:26%; }
-  #mapbar #tornadoDetail { max-width:155px; }
-  #readout { bottom:110px; }
   #replay { gap:3px; padding:0 5px; }
   #replay button { min-width:26px; padding:0 5px; }
   #rpTime { min-width:0; white-space:normal; }
@@ -580,8 +599,6 @@ aside#panel { width: 434px; min-width: 434px; flex-direction: row; }
   #rpTime { grid-column:1/4; }
   #replay label.chk { grid-column:4/6; }
   #tornadoList { max-height:78px; }
-  .legend { bottom:78px; }
-  #mapwrap:has(#legendTicks:empty) #readout { bottom:78px; }
   #mapwrap:has(#toolhint:not(.hidden)) #readout { visibility:hidden; }
 }
 @media(max-height:820px) {
@@ -598,4 +615,4 @@ aside#panel { width: 434px; min-width: 434px; flex-direction: row; }
   .tabs.rail { flex-basis:76px; width:76px; padding-inline:2px; }
 }
 
-#mapbar .pop-panel label.chk:has(> input[type=checkbox]:only-child) { flex-wrap:nowrap; }
+.pop-panel label.chk:has(> input[type=checkbox]:only-child) { flex-wrap:nowrap; }

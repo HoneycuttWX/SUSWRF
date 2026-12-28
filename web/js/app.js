@@ -15,18 +15,28 @@ const api = async (path, body) => {
 };
 const getJSON = async (path, body) => (await api(path, body)).json();
 
-const GRID_PRODUCTS = [
-  ['cref', 'Composite reflectivity'], ['ref1km', '1 km AGL reflectivity'], ['reflow', 'Lowest-level reflectivity'],
-  ['thp', 'Surface θ′ (cold pools)'], ['pprime', 'Surface pressure perturbation'], ['wmax', 'Max updraft'], ['uh25', '2–5 km updraft helicity'],
-  ['wspd', 'Lowest-level wind'], ['vort', 'Lowest-level vorticity'],
-  ['ow', 'Lowest-level Okubo-Weiss'], ['ow01', '0–1 km minimum Okubo-Weiss'], ['ow03', '0–3 km minimum Okubo-Weiss'],
-  ['ow1km', '1 km AGL Okubo-Weiss'], ['ow3km', '3 km AGL Okubo-Weiss'], ['ow5km', '5 km AGL Okubo-Weiss'],
-  ['conv', 'Surface convergence'], ['rain', 'Accumulated rain'],
-  ['uhtrack', 'Storm tracks (run-max UH)'], ['windtrack', 'Wind swaths (run-max)'], ['efswath', 'EF swath (tornado winds, ≤200 m grids)'],
-  ['owtrack', 'Minimum Okubo-Weiss swath'],
-  ['ir', 'Satellite IR (simulated)'], ['wind10', '10 m wind (1-min sustained)'], ['slp', 'Sea-level pressure'],
-  ['sst', 'Sea-surface temperature'],
+// the products: a field (the header's menu), then its heights or kinds (beside it) [key, short name, full name]
+const PRODUCT_FIELDS = [
+  ['Reflectivity', [['cref', 'Composite', 'Composite reflectivity'], ['ref1km', '1 km', '1 km AGL reflectivity'], ['reflow', 'Lowest', 'Lowest-level reflectivity']]],
+  ['Radar', [['REF', 'Reflectivity', 'Radar: base reflectivity 0.5°'], ['VEL', 'Velocity', 'Radar: base velocity'],
+    ['SRV', 'Storm-relative', 'Radar: storm-relative velocity'], ['ZDR', 'Diff. reflectivity', 'Radar: differential reflectivity'],
+    ['RHO', 'Correlation', 'Radar: correlation coefficient'], ['SW', 'Spectrum width', 'Radar: spectrum width']]],
+  ['Updraft helicity', [['uh25', '2–5 km', '2–5 km updraft helicity'], ['uhtrack', 'Storm tracks', 'Storm tracks (run-max UH)']]],
+  ['Vorticity', [['vort', 'Lowest', 'Lowest-level vorticity']]],
+  ['Okubo-Weiss', [['ow', 'Lowest', 'Lowest-level Okubo-Weiss'], ['ow01', '0–1 km', '0–1 km minimum Okubo-Weiss'],
+    ['ow03', '0–3 km', '0–3 km minimum Okubo-Weiss'], ['ow1km', '1 km', '1 km AGL Okubo-Weiss'], ['ow3km', '3 km', '3 km AGL Okubo-Weiss'],
+    ['ow5km', '5 km', '5 km AGL Okubo-Weiss'], ['owtrack', 'Run min', 'Minimum Okubo-Weiss swath']]],
+  ['Wind', [['wspd', 'Lowest', 'Lowest-level wind'], ['wind10', '10 m', '10 m wind (1-min sustained)'], ['windtrack', 'Swaths', 'Wind swaths (run-max)'],
+    ['efswath', 'EF swath', 'EF swath (tornado winds, ≤200 m grids)']]],
+  ['Max updraft', [['wmax', 'Column', 'Max updraft']]],
+  ['Convergence', [['conv', 'Surface', 'Surface convergence']]],
+  ['Cold pools', [['thp', 'Surface', 'Surface θ′ (cold pools)']]],
+  ['Pressure', [['pprime', 'Perturbation', 'Surface pressure perturbation'], ['slp', 'Sea level', 'Sea-level pressure']]],
+  ['Rain', [['rain', 'Accumulated', 'Accumulated rain']]],
+  ['Sea temperature', [['sst', 'Surface', 'Sea-surface temperature']]],
+  ['Satellite IR', [['ir', 'Simulated', 'Satellite IR (simulated)']]],
 ];
+const RADAR_KEYS = PRODUCT_FIELDS.find(([name]) => name === 'Radar')[1].map(([key]) => key);
 // what a product shows, on hovering over the menu
 const OW_TIP = 'Compares horizontal deformation with vertical relative vorticity. Negative values indicate rotation-dominated flow. ' +
   'Positive values indicate deformation-dominated flow. Values depend on the grid spacing.';
@@ -34,10 +44,6 @@ const PRODUCT_TIP = { ow: OW_TIP, ow01: OW_TIP + ' The lowest value of any level
   ow1km: OW_TIP, ow3km: OW_TIP, ow5km: OW_TIP,
   owtrack: 'The lowest (most rotation-dominated) lowest-level Okubo-Weiss each place has had since the run began. Each grid at its own spacing: ' +
     'a finer grid gives stronger values, and the pointer shows whose value it is. Not a tornado or damage track.' };
-const RADAR_PRODUCTS = [
-  ['REF', 'Radar: base reflectivity 0.5°'], ['VEL', 'Radar: base velocity'], ['SRV', 'Radar: storm-relative velocity'],
-  ['ZDR', 'Radar: differential reflectivity'], ['RHO', 'Radar: correlation coefficient'], ['SW', 'Radar: spectrum width'],
-];
 const LEGEND_RANGE = {
   dbz: [-10, 80, 10], vel: [-60, 60, 20], zdr: [-2, 6, 1], cc: [0.2, 1.05, 0.1], sw: [0, 20, 4], thp: [-12, 5, 3], pprime: [-20, 10, 5],
   w: [0, 80, 10], uh: [0, 2000, 250], wspd: [0, 55, 10], vort: [-0.05, 0.25, 0.05], conv: [-0.04, 0.12, 0.02], rain: [0, 8, 1],
@@ -97,7 +103,7 @@ async function boot() {
   // the speed target's grid (speedgov.plan_base): the finest predicted to keep up, picked at launch
   $('grid').add(new Option('Auto (for the speed target: picked at launch)', 'auto'));
   fillPhysics(d);
-  for (const [k, l] of GRID_PRODUCTS.concat(RADAR_PRODUCTS)) $('product').add(new Option(l, k));
+  buildFieldMenu();
   S.soundingFiles = soundings;
   fillSoundingList('');
   fillPocketList('');
@@ -108,6 +114,7 @@ async function boot() {
   if (st.status && st.status !== 'none') setStatus(st.status, st.status[0].toUpperCase()+st.status.slice(1));
   await Promise.all([loadSounding(S.setup.sounding), reloadMap()]);
   S.loaded = true;
+  showFrame();
   runControls(S.run);
   setInterval(poll, 1000);
   setInterval(pollChasers, 1000);
@@ -1093,7 +1100,58 @@ function setStatus(cls, text) {
 const fmtDur = s => { s = Math.max(0, Math.round(s)); return `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`; };
 
 // ------------------------------------------------------------------ products
-function isRadarProduct(p) { return RADAR_PRODUCTS.some(r => r[0] === p); }
+function isRadarProduct(p) { return RADAR_KEYS.includes(p); }
+
+function setProduct(key) {
+  S.product = key;
+  fillPaletteSelect();
+  showFrame();
+}
+
+// the header's menu of fields: one goes back to the height or kind last picked there
+const lastKind = {};
+const fieldOf = key => PRODUCT_FIELDS.find(([, kinds]) => kinds.some(k => k[0] === key));
+function productButton(text, on, pick) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.setAttribute('aria-pressed', on);
+  b.onclick = pick;
+  b.append(text);
+  return b;
+}
+function buildFieldMenu() {
+  for (const [name, kinds] of PRODUCT_FIELDS) {
+    const first = kinds[0][0], fam = Colors.PRODUCT_PALETTE[first], pal = Colors.DEFAULT_PALETTES[fam];
+    const b = productButton(name, false, () => {
+      setPop($('fieldPop'), false);
+      $('fieldBtn').focus();
+      setProduct(lastKind[name] || first);
+    });
+    const ramp = document.createElement('canvas');
+    ramp.width = 40; ramp.height = 1;
+    paintRamp(ramp, pal, ...legendRange(pal, fam));
+    b.prepend(ramp);
+    b.dataset.field = name;
+    $('fieldMenu').append(b);
+  }
+}
+function showProduct() {
+  const [name, kinds] = fieldOf(S.product);
+  lastKind[name] = S.product;
+  $('fieldName').textContent = name;
+  for (const b of $('fieldMenu').children) b.setAttribute('aria-pressed', b.dataset.field === name);
+  $('levels').replaceChildren(...(kinds.length < 2 ? [] : kinds).map(([key, short, full]) => {
+    const b = productButton(short, key === S.product, () => {
+      setProduct(key);
+      $('levels').querySelector('[aria-pressed=true]').focus();
+    });
+    b.title = PRODUCT_TIP[key] ? full + '. ' + PRODUCT_TIP[key] : full;
+    return b;
+  }));
+  const on = $('levels').querySelector('[aria-pressed=true]');
+  if (on) on.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  $('radarSel').classList.toggle('hidden', name !== 'Radar');
+}
 
 async function paletteFor(product) {
   const fam = Colors.PRODUCT_PALETTE[product];
@@ -1128,7 +1186,7 @@ function fillPaletteSelect() {
   if (built.length) { try { want = localStorage.getItem('pal.' + fam) || 'default'; } catch (e) { want = 'default'; } }
   sel.value = [...sel.options].some(o => o.value === want) ? want : 'default';
   sel.disabled = !keys.length && !built.length;
-  $('product').title = PRODUCT_TIP[S.product] || '';
+  showProduct();
   $('windFrame').classList.toggle('hidden', S.product !== 'wspd');
   showOwRange();
 }
@@ -1157,7 +1215,11 @@ function setOwRange(v, keep = true) {
 // could come out with the new product's legend or the old one's colors.
 async function showFrame() {
   if (Trop.showingPreview()) return;            // the Tropics tab's SST map owns the map until switched off
-  if (!S.frames.length) return;
+  if (!S.frames.length) {                       // no run yet: the color scale alone
+    const product = S.product, pal = await paletteFor(product);
+    if (product === S.product && !S.frames.length) drawLegend(pal, Colors.PRODUCT_PALETTE[product]);
+    return;
+  }
   if (S.fetching) { S.frameAgain = true; return; }
   S.fetching = true;
   try {
@@ -1341,10 +1403,9 @@ function unpack(buf) {
   return { header, data: new Uint8Array(buf, 4 + hl) };
 }
 
-function drawLegend(pal, fam, title = '') {
-  $('legendTitle').textContent = title;
-  const [lo, hi, step] = LEGEND_RANGE[fam] || (pal.axis ? [...pal.axis, 0] : [0, 1, 0.25]);
-  const cv = $('legendBar'), g = cv.getContext('2d');
+const legendRange = (pal, fam) => LEGEND_RANGE[fam] || (pal.axis ? [...pal.axis, 0] : [0, 1, 0.25]);
+function paintRamp(cv, pal, lo, hi) {
+  const g = cv.getContext('2d');
   const cols = Colors.legendGradient(pal, lo, hi, cv.width);
   g.clearRect(0, 0, cv.width, cv.height);          // (see-through colors: not the last product's under them)
   for (let i = 0; i < cv.width; i++) {
@@ -1352,6 +1413,12 @@ function drawLegend(pal, fam, title = '') {
     g.fillStyle = `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${(c[3] === undefined ? 255 : c[3]) / 255})`;
     g.fillRect(i, 0, 1, cv.height);
   }
+}
+
+function drawLegend(pal, fam, title = '') {
+  $('legendTitle').textContent = title;
+  const [lo, hi, step] = legendRange(pal, fam);
+  paintRamp($('legendBar'), pal, lo, hi);
   const ticks = [];
   if (pal.efTicks) {                 // the EF swath: each band's name and lowest gust (mph) at its start
     for (const [n, v, mph] of pal.efTicks) ticks.push(`<span style="left:${((v - lo) / (hi - lo) * 100).toFixed(1)}%">${n} ${mph}</span>`);
@@ -1757,6 +1824,9 @@ function drawOneZoom(g, m, run, tz, count) {
   const azn = az && az.zooms ? Object.keys(az.zooms).length : 0;
   $('tornadoAutoLabel').lastChild.textContent = az && az.on && az.mine
     ? (azn > 1 ? ` Auto zoom (${azn} storms)` : ` Auto zoom (storm #${az.storm})`) : ' Auto zoom';
+  $('toolAuto').classList.toggle('active', lab.classList.contains('active'));
+  $('toolAuto').setAttribute('aria-pressed', $('tornadoAuto').checked);
+  $('toolAuto').title = lab.title;
   $('tornadoView').classList.toggle('hidden', !tz);
   $('tornadoRemove').classList.toggle('hidden', !tz);
   $('zoomRun').classList.toggle('hidden', !tz);       // (the running zooms' group: only while there are some)
@@ -1921,6 +1991,11 @@ async function addNestAt(x, y) {
 const siteOfKind = (s, want) => want === 4 ? (s.type === 4 || s.type === 5) : s.type === want;
 
 // ------------------------------------------------------------------ map tools
+function setPop(pop, open) {
+  pop.classList.toggle('open', open);
+  pop.querySelector('.pop-btn').setAttribute('aria-expanded', open);
+}
+
 function setTool(t) {
   S.tool = S.tool === t ? 'pan' : t;
   map.tool = S.tool;
@@ -1932,6 +2007,7 @@ function setTool(t) {
                             ['synSndTool', 'synsnd'], ['synDomainTool', 'fire'], ['toolLow', 'tclow'], ['toolVolume', 'volume'], ['toolTornado', 'tornado'], ['toolMove', 'move'], ['toolDow', 'dow'], ['toolPocket', 'pocket'], ['toolDomShape', 'domshape']]) {
     $(id).classList.toggle('on', S.tool === name);
   }
+  $('zoomPanel').classList.toggle('hidden', S.tool !== 'tornado');
   $('map').classList.toggle('crosshair', S.tool !== 'pan');
   const hints = { storm: 'Click to start a storm', zone: 'Drag a rectangle for random storm starts',
     nudger: 'Click a storm (its updraft is circled) to send a nudger at it',
@@ -2687,16 +2763,17 @@ function bindUI() {
   $('toolFire').onclick = () => setTool('fire');
   $('toolVolume').onclick = () => setTool('volume');
   $('toolTornado').onclick = () => setTool('tornado');
+  $('toolAuto').onclick = () => $('tornadoAuto').click();
+  $('zoomPanelX').onclick = () => $('zoomPanel').classList.add('hidden');
   $('toolMove').onclick = () => setTool('move');
   $('toolRuler').onclick = () => { $('toolRuler').blur(); setTool('ruler'); };
   $('tornadoView').onclick = () => Vol.openTornado();
-  // the map bar's drop-down panels (Layers, the zoom settings, the auto zoom's): one open at a time, closed by a
+  // the drop-down panels (the fields, Layers, the colors): one open at a time, closed by a
   // click elsewhere or Escape
   // Keep settings within the map, including after a DPI change or a new zoom row.
   function fitMapTools() {
-    const wrap=$('mapwrap'), bounds=wrap.getBoundingClientRect(), bar=$('mapbar');
-    wrap.style.setProperty('--hintTop', (bar.offsetTop+bar.offsetHeight+8)+'px');
-    for (const panel of bar.querySelectorAll('.pop.open > .pop-panel')) {
+    const wrap=$('mapwrap'), bounds=wrap.getBoundingClientRect();
+    for (const panel of document.querySelectorAll('.pop.open > .pop-panel')) {
       const anchor=panel.parentElement.getBoundingClientRect();
       panel.style.left='0px';
       const space=$('replay').getBoundingClientRect().top-anchor.bottom-14;
@@ -2707,18 +2784,17 @@ function bindUI() {
     }
   }
   const toolObserver = new ResizeObserver(fitMapTools);
-  toolObserver.observe($('mapbar'));
   toolObserver.observe($('mapwrap'));
-  const closePops = except => document.querySelectorAll('#mapbar .pop.open').forEach(p => { if (p !== except) p.classList.remove('open'); });
-  for (const pop of document.querySelectorAll('#mapbar .pop')) {
+  const closePops = except => document.querySelectorAll('.pop.open').forEach(p => { if (p !== except) setPop(p, false); });
+  for (const pop of document.querySelectorAll('.pop')) {
     pop.querySelector('.pop-btn').addEventListener('click', e => {
       e.stopPropagation();
       closePops(pop);
-      pop.classList.toggle('open');
+      setPop(pop, !pop.classList.contains('open'));
       fitMapTools();
     });
   }
-  document.addEventListener('click', e => { if (!e.target.closest('#mapbar .pop')) closePops(null); });
+  document.addEventListener('click', e => { if (!e.target.closest('.pop')) closePops(null); });
   document.addEventListener('keydown', e => { if (e.key === 'Escape') closePops(null); });
   $('tornadoRemove').onclick = async () => {
     Vol.closeTornado();
@@ -2900,7 +2976,6 @@ function bindUI() {
     try { await api('/api/run/grid', { motion: gridMotionFromForm(), follow_min: +$('gridFollowMin').value }); }
     catch (e) { alert('Could not change the grid motion: ' + e.message); }
   };
-  $('product').onchange = () => { S.product = $('product').value; fillPaletteSelect(); showFrame(); };
   $('windFrame').onchange = showFrame;
   $('radarSel').onchange = () => { S.radar = $('radarSel').value; showFrame(); };
   $('palette').onchange = () => {

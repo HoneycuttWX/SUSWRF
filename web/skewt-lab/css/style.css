@@ -27,6 +27,8 @@ body {
   overflow: hidden; display: flex; flex-direction: column;
   scrollbar-color: rgba(237, 237, 237, .2) transparent;
 }
+body { -webkit-user-select: none; user-select: none; }
+input, textarea { -webkit-user-select: text; user-select: text; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
 /* ---------- controls ---------- */
