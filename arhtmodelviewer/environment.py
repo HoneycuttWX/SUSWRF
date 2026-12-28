@@ -36,8 +36,8 @@ class GridSpec:
     dz_bot: float              # lowest layer depth (m)
     dz_top: float              # deepest layer (m)
     dt: float                  # longest time step (s); adaptive dt stays at or below it
-    sound: int = 4             # acoustic substeps per step (even)
-    diff6: float = 0.08        # WRF diff_6th_factor
+    sound: int = 6             # acoustic substeps per step (even)
+    diff6: float = 0.04        # WRF diff_6th_factor
     ztop: float = 20000.0
 
     @property
@@ -107,7 +107,7 @@ class PhysicsOptions:
     z0: float = 0.1                 # roughness length (m) for the drag coefficient
     coriolis: bool = True
     latitude: float = 35.0
-    epssm: float = 0.5
+    epssm: float = 0.2
     w_damping: int = 1
     zdamp: float = 5000.0
     dampcoef: float = 0.2
@@ -268,7 +268,7 @@ class Environment:
         cfg = RunConfig(
             nx=int(nx), ny=int(ny), nz=g.nz, dx=g.dx, dy=g.dx, ztop=g.ztop,
             dt=float(dt or g.dt), run_seconds=1.0e9, p_surf=float(self.sounding.psfc),
-            time_step_sound=g.sound, epssm=0.2, smdiv=0.1,
+            time_step_sound=g.sound, epssm=ph.epssm, smdiv=0.1,
             emdiv=0.01 if bc == "open" else 0.0,
             damp_opt=3, zdamp=ph.zdamp, dampcoef=ph.dampcoef, w_damping=ph.w_damping,
             moist=True, mp_physics=ph.mp_physics, morr_rimed_ice=ph.morr_rimed_ice,
