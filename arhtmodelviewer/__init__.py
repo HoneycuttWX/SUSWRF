@@ -41,6 +41,23 @@ os.environ["USERPROFILE"] = os.environ["HOME"] = str(_HOME)
 warnings.filterwarnings("ignore", message="CUDA path could not be detected")
 
 
+def _https_certificates():
+    """Downloads (urllib) trust certifi's current root certificates as well as Windows' own.  Windows can keep an
+    expired copy of a root (ISRG Root X2, 2025), and Python then calls a good site's certificate expired."""
+    import ssl
+    import urllib.request
+    try:
+        import certifi
+        context = ssl.create_default_context()
+        context.load_verify_locations(cafile=certifi.where())
+    except (ImportError, OSError):
+        return                                   # Windows' certificates only, as before
+    urllib.request.install_opener(urllib.request.build_opener(urllib.request.HTTPSHandler(context=context)))
+
+
+_https_certificates()
+
+
 def _backend_argument():
     """``--backend cpu`` / ``--backend=cpu`` on the command line (python -m arhtmodelviewer ...)."""
     import sys

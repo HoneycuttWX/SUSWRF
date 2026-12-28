@@ -1,3 +1,9 @@
+# 3.5.1.1 | 3.5.1a: internet link fix
+
+A small fix on 3.5.1. The updater reads only numbers, so 3.5.1a is numbered 3.5.1.1.
+
+- Chase mode's internet link no longer fails with "certificate verify failed: certificate has expired" on PCs where Windows still has an expired copy of a root certificate. The app's other downloads (maps, roads, buildings, weather data) get the same fix. Certificates are still checked.
+
 # 3.5.1 | Automatic updates
 
 SUS-WRF now updates itself when it starts.
