@@ -16,7 +16,7 @@ import sys
 import arhtmodelviewer  # noqa: F401  -- names the table roots: runtime\tables\...
 
 
-def main() -> int:
+def download_thompson_tables() -> int:
     from gpuwm.cli import main as gpuwm
 
     print("Thompson microphysics tables -> " + os.environ["GPUWM_THOMPSON_TABLE_ROOT"], flush=True)
@@ -32,6 +32,25 @@ def main() -> int:
             code = code or 2
     return int(code or 0)
 
+def download_jensen_ishmael_tables() -> int:
+    from gpuwm.cli import main as gpuwm
+
+    print("Jensen-ISHMAEL microphysics tables -> " + os.environ["GPUWM_ISHMAEL_TABLE_ROOT"], flush=True)
+    code = gpuwm(["fetch-tables", "--ishmael", os.environ["GPUWM_ISHMAEL_TABLE_ROOT"]])
+
+    return int(code or 0)
+
+def main() -> int:
+    codes = []
+
+    # Thompson tables
+    codes.append(download_thompson_tables())
+
+    # Jensen-ISHMAEL tables
+    codes.append(download_jensen_ishmael_tables())
+
+    # Return the first nonzero exit code, or 0 if both succeeded
+    return next((code for code in codes if code != 0), 0)
 
 if __name__ == "__main__":
     raise SystemExit(main())
