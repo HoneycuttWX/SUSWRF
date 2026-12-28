@@ -4,11 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SUS-WRF</title>
-<script>try { if (localStorage.getItem("arht-theme") === "dark") document.documentElement.setAttribute("data-theme", "dark"); } catch (e) {}</script>
+<script>try { if (localStorage.getItem("arht-theme") === "dark") document.documentElement.setAttribute("data-theme", "dark"); if (localStorage.getItem("arht.panel") === "folded") document.documentElement.setAttribute("data-panel", "folded"); } catch (e) {}</script>
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-panel" viewBox="0 0 16 16"><rect x="2" y="2.8" width="12" height="10.4" rx="1.8"/><path d="M6.4 2.8v10.4"/></symbol>
   <symbol id="i-chev" viewBox="0 0 16 16"><path d="M4.5 6.5 8 10l3.5-3.5"/></symbol>
   <symbol id="i-x" viewBox="0 0 16 16"><path d="m4 4 8 8M12 4l-8 8"/></symbol>
   <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></symbol>
@@ -35,6 +36,7 @@
   <div class="brand"><svg class="mark" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 3.2C10.6 1.6 6 1.9 3.8 4.6c-2.3 2.9-1.4 7 1.7 8.6 2.5 1.3 5.5.2 6.1-2.2.5-2-1-3.8-2.9-3.6-1.4.1-2.3 1.3-1.9 2.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg><span class="name">SUS-<b>WRF</b></span> <span class="sub">ArWen WRF core</span></div>
   <div id="status" role="status" class="status building">Loading</div>
   <div id="clock" class="clock"></div>
+  <button id="panelToggle" class="tool" type="button" aria-controls="panelMain" aria-label="Setup panel"><svg class="ico" aria-hidden="true"><use href="#i-panel"/></svg></button>
   </div>
   <div id="mapbar">
     <div class="pop" id="fieldPop">
@@ -89,7 +91,7 @@
       <button data-tab="help" title="Guide: how to use SUS-WRF"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg><span>Guide</span></button>
       <button data-tab="credits" title="About"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg><span>About</span></button>
     </nav>
-    <div class="panel-main">
+    <div class="panel-main" id="panelMain">
 
     <section id="tab-atmos" class="tab on">
       <div class="subtabs" role="tablist">
@@ -149,7 +151,7 @@
         <label title="Mix the lowest layer to constant θ and mixing ratio, like afternoon heating. Removes shallow caps and saturated surface layers that keep storms elevated.">
           <input id="mixOn" type="checkbox"> Mix boundary layer</label>
         <label class="chk">depth <input id="mixDepth" type="number" value="100" step="10" style="width:58px"> hPa</label>
-        <label class="chk">+<input id="mixHeat" type="number" value="0" step="0.5" style="width:48px"> K</label>
+        <label class="chk">and warm it by <input id="mixHeat" type="number" value="0" step="0.5" style="width:48px"> K</label>
       </div>
       <div class="row checks">
         <label title="Hours of sunny-afternoon surface heating put into the sounding before the run: the boundary layer grows, warms and gains the evaporated moisture (Bowen ratio 1), wearing a morning or evening cap down from below. The run itself has no surface heating, so a capped sounding otherwise stays capped and its storms barely lift their inflow, which starves their low-level rotation (May 3 1999's 00Z sounding: 2 h took MLCIN from -55 to -9 and low-level Vrot from 8 to 14 m/s). 0 = off.">
@@ -802,7 +804,7 @@
           </ul></li>
         <li><b>Fronts</b> (optional): draw a cold front, dryline or outflow; storms fire along it. Leave Speed empty and it moves on its own. Want a squall line? Set its <b>Storm mode</b> to Squall line (Auto picks a line when the shear runs along the front).</li>
         <li><b>Radar</b>: pick WSR-88D, TDWR or International, click <b>Add a radar</b>, then click near a radar on the map. Add as many as you want.</li>
-        <li>Press <b>Launch run</b> at the bottom.</li>
+        <li>Press <b>Launch run</b> at the bottom. The setup panel then folds down to its icons to give the map more room. Click any icon to bring it back, or click the open tab to fold it (<b>Ctrl+B</b> does both). While it is folded and nothing is running, <b>Launch run</b> stays on a card over the map.</li>
       </ol>
 
       <h4>Watch it</h4>

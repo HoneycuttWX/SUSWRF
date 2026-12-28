@@ -502,7 +502,7 @@ function setupSummary() {
   const nr = (s.radars || []).length;
   add('radars', nr ? `${nr} radar${nr > 1 ? 's' : ''}` : 'no radar', !nr);
   add('physics', ($('physMp').selectedOptions[0]?.text || '').split(/[(,]/)[0].trim());
-  const html = parts.join('<span class="sep">·</span>');
+  const html = `<div>${parts.join('')}</div>`;
   if (el.innerHTML !== html) el.innerHTML = html;
 }
 
@@ -953,6 +953,7 @@ function runControls(st) {
   $('btnPause').disabled = !!busy || !['running','waiting','paused'].includes(state);
   $('btnPause').textContent = state === 'paused' ? 'Resume' : 'Pause';
   $('newRun').disabled = !!busy || !S.loaded;
+  document.documentElement.toggleAttribute('data-running', !!busy || !$('btnStop').disabled);   // no launch card over the map
   if (stopping) {
     setStatus('stopping','Stopping');
     $('perf').textContent = 'Finishing active work and saving the run';
@@ -2687,6 +2688,18 @@ function applyTheme(dark) {
   if (typeof map !== 'undefined' && map && map.redraw) map.redraw();
 }
 
+// The setup panel folds down to its rail of tabs, which leaves the map the room; remembered in this browser
+// (index.html sets it before the page draws).
+const panelFolded = () => document.documentElement.getAttribute('data-panel') === 'folded';
+function foldPanel(on) {
+  if (on) document.documentElement.setAttribute('data-panel', 'folded');
+  else document.documentElement.removeAttribute('data-panel');
+  const b = $('panelToggle');
+  b.setAttribute('aria-expanded', String(!on));
+  b.title = (on ? 'Show' : 'Fold') + ' the setup panel (Ctrl+B)';
+  try { localStorage.setItem('arht.panel', on ? 'folded' : 'open'); } catch (e) { /* private window */ }
+}
+
 function bindUI() {
   applyTheme(document.documentElement.getAttribute('data-theme') === 'dark');
   $('themeToggle').onclick = () => applyTheme(document.documentElement.getAttribute('data-theme') !== 'dark');
@@ -2720,9 +2733,14 @@ function bindUI() {
     if (fit) { $('palette').value = fit.path; showFrame(); }
   };
   for (const id of ['olOn', 'olTowers', 'olMergers', 'olRate', 'olArea', 'olStart', 'olEnd', 'olPush', 'olRadius', 'olTexture']) $(id).onchange = onAutoChange;
-  document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
+  foldPanel(panelFolded());
+  $('panelToggle').onclick = () => foldPanel(!panelFolded());
+  document.querySelectorAll('.tabs button').forEach(b => b.onclick = e => {
+    // a click by hand on the open tab folds the panel; the page's own links to a tab always open it
+    if (e.isTrusted && b.classList.contains('on')) { foldPanel(!panelFolded()); return; }
     document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('on', x === b));
     document.querySelectorAll('.tab').forEach(t => t.classList.toggle('on', t.id === 'tab-' + b.dataset.tab));
+    foldPanel(false);
   });
   $('sndSource').onchange = () => {
     const v = $('sndSource').value;
@@ -2784,6 +2802,7 @@ function bindUI() {
   // Keep settings within the map, including after a DPI change or a new zoom row.
   function fitMapTools() {
     const wrap=$('mapwrap'), bounds=wrap.getBoundingClientRect();
+    $('panel').style.setProperty('--mapBottom', wrap.closest('main').getBoundingClientRect().bottom-bounds.bottom+'px');   // the launch card's
     for (const panel of document.querySelectorAll('.pop.open > .pop-panel')) {
       const anchor=panel.parentElement.getBoundingClientRect();
       panel.style.left='0px';
@@ -2945,6 +2964,7 @@ function bindUI() {
     setStatus('building','Launching');
     try {
       await getJSON('/api/run/new', { settings: S.setup, start: true });
+      foldPanel(true);
       S.run = null; S.frames = []; S.lastFrameCount = -1; S.live = true; S.detached = false;
       map.setRaster(null); map.setPPI(null);
       setStatus('building','Building');
@@ -3039,6 +3059,7 @@ function bindUI() {
   $('rpLive').onclick = () => { S.live = true; $('rpLive').classList.add('on'); S.frameIdx = S.frames.length - 1; $('rpSlider').value = S.frameIdx; showFrame(); };
   $('rpPlay').onclick = togglePlay;
   document.addEventListener('keydown', e => {
+    if (e.code === 'KeyB' && e.ctrlKey && !e.shiftKey && !e.altKey) { e.preventDefault(); foldPanel(!panelFolded()); return; }
     if (['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return;
     if (e.code === 'Space') { e.preventDefault(); togglePlay(); }
     if (e.code === 'ArrowLeft') step(-1);

@@ -86,7 +86,7 @@ header#top {
 .perf { color: var(--text2); font-variant-numeric: tabular-nums; font-size: 12px; margin-left: auto; }
 
 /* ---------------------------------------------------------------- layout */
-main { display: flex; height: calc(100% - 48px); }
+main { position: relative; display: flex; height: calc(100% - 48px); }
 aside#panel {
   width: 356px; min-width: 356px; background: var(--panel); border-right: 1px solid var(--line);
   display: flex; flex-direction: column; overflow: hidden;
@@ -220,7 +220,7 @@ canvas#map.crosshair { cursor: crosshair; }
   flex: 1; min-width: 0; container-type: inline-size; display: grid;
   grid-template: "scale scale" auto "zooms rail" auto "map rail" minmax(0, 1fr) "perf perf" auto "replay replay" auto / minmax(0, 1fr) 44px;
 }
-.hd-left { display: flex; align-items: center; gap: var(--s3); flex: 0 0 402px; min-width: 0; }
+.hd-left { display: flex; align-items: center; gap: var(--s3); flex: 0 0 408px; min-width: 0; }
 .hd-left .clock { font-size: 12px; font-weight: 400; color: var(--text2); }
 /* no radars listed yet: say what the menu is for */
 #radarSel:empty { background-image: var(--radar-ph), url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%238b8b91' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
@@ -436,12 +436,30 @@ canvas#map.crosshair { cursor: crosshair; }
 .sub.on { display: block; }
 
 /* ---------------------------------------------------------------- side panel: icon rail, tab pages, run dock */
-aside#panel { width: 434px; min-width: 434px; flex-direction: row; }
+aside#panel { width: 440px; min-width: 440px; flex-direction: row; }
 .tabs.rail {
-  display: flex; flex-direction: column; flex: 0 0 82px; width: 82px; padding: var(--s2) 4px; gap: var(--s1);
+  display: flex; flex-direction: column; flex: 0 0 88px; width: 88px; padding: var(--s2) 4px; gap: var(--s1);
   background: var(--side); border-right: 1px solid var(--line); overflow-y: auto; scrollbar-width: none;
 }
-.tabs.rail button { flex: 0 0 auto; width: 100%; height: 52px; }
+.tabs.rail button { flex: 0 1 52px; width: 100%; min-height: 40px; gap: 2px; }   /* a low window: shorter, so the last tabs stay in view */
+/* folded: a slim rail of icons, no tab open, and the dock as a card over the map while nothing runs */
+[data-panel=folded] aside#panel { width: auto; min-width: 0; }
+[data-panel=folded] .panel-main { display: contents; }
+[data-panel=folded] .panel-main > .tab, [data-panel=folded] .dock-row, [data-panel=folded][data-running] .dock { display: none; }
+[data-panel=folded] .panel-main .dock {
+  position: absolute; z-index: 5; left: calc(48px + var(--s3)); bottom: calc(var(--mapBottom, 48px) + var(--s3)); width: 304px; padding: var(--s3);
+  background: var(--glass); border: 1px solid var(--line2); border-radius: var(--r-lg); box-shadow: var(--shadow);
+}
+[data-panel=folded] .tabs.rail { flex-basis: 48px; width: 48px; padding: var(--s2) 6px; gap: var(--s1); border-right: 0; }
+[data-panel=folded] .tabs.rail button { flex-basis: 36px; min-height: 28px; padding: 0; }
+[data-panel=folded] .tabs.rail button span { display: none; }
+[data-panel=folded] .rail-group { height: 1px; margin: var(--s1) 6px; background: var(--line); font-size: 0; }
+[data-panel=folded] .rail-group:first-child { display: none; }
+[data-panel=folded] .tabs.rail button.on:not(:hover) { color: var(--text2); background: none; border-color: transparent; }
+[data-panel=folded] .tabs.rail button.on svg { color: inherit; }
+[data-panel=folded] .hd-left { flex-basis: auto; }
+#panelToggle { flex: 0 0 32px; width: 32px; height: 32px; padding: 0; margin-left: auto; border-color: transparent; background: none; color: var(--text2); }
+#panelToggle:hover { background: var(--hover); color: var(--text); }
 .panel-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
 .panel-main .tab { padding-top: var(--s2); }
 .panel-main .tab h3:first-child { margin-top: var(--s3); }
@@ -451,8 +469,8 @@ aside#panel { width: 434px; min-width: 434px; flex-direction: row; }
 }
 .dock button:not(.primary) { background: var(--raised); }
 .dock button:not(.primary):hover { background: var(--hover); }
-.dock-row { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; }
-.dock-row > button { min-width:0; padding:0 5px; height:29px; font-size:12px; }
+.dock-row { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:var(--s2); }
+.dock-row > button { min-width:0; padding:0 var(--s1); height:var(--ctl-h); font-size:12px; }
 
 /* hurricane mode: the cyclone card (click the L) */
 .cyc-card {
@@ -514,16 +532,18 @@ aside#panel { width: 434px; min-width: 434px; flex-direction: row; }
 /* foldable sections: click a heading */
 .panel-main h3.fold { cursor: pointer; user-select: none; display: flex; align-items: center; gap: 6px; }
 .panel-main h3.fold::after { content: ""; margin-left: auto; width: 7px; height: 7px; border-right: 1.5px solid var(--dim);
-  border-bottom: 1.5px solid var(--dim); transform: rotate(45deg); transition: transform .15s var(--ease); margin-right: 4px; }
+  border-bottom: 1.5px solid var(--dim); transform: rotate(45deg); transition: transform .15s var(--ease); margin-right: 12px; }
 .panel-main h3.fold.folded::after { transform: rotate(-45deg); }
 .panel-main h3.fold:hover { color: var(--accent2); }
 .panel-main h3.fold:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--r-sm); }
 /* the next run in one line over Launch run */
-.setup-summary { font-size: 12px; line-height: 1.6; color: var(--muted); display: flex; flex-wrap: wrap; align-items: center; column-gap: 2px; }
-.setup-summary a { color: var(--text); cursor: pointer; padding: 0 3px; border-radius: 4px; white-space: nowrap; }
-.setup-summary a:hover { background: var(--accent-soft); color: var(--accent2); }
+.setup-summary { font-size: 12px; line-height: 1.6; color: var(--muted); }
+/* a dot leads each part; the one that starts a line falls outside the box */
+.setup-summary > div { display: flex; flex-wrap: wrap; margin-left: -13px; }
+.setup-summary a::before { content: "·"; display: inline-block; width: 13px; margin-left: -3px; color: var(--dim); text-align: center; font-weight: 400; }
+.setup-summary a { color: var(--text); cursor: pointer; padding: 0 0 0 3px; white-space: nowrap; }
+.setup-summary a:hover { color: var(--accent2); }
 .setup-summary a.warn { color: var(--warn); font-weight: 500; }
-.setup-summary .sep { width: auto; height: auto; margin: 0; background: none; color: var(--dim); }
 
 /* tornado list (survey.js) */
 .sv-box { width: min(1180px, 96vw); height: min(760px, 92vh); }
@@ -582,7 +602,7 @@ aside#panel { width: 434px; min-width: 434px; flex-direction: row; }
 #toolhint { top:12px; max-width:calc(100% - 24px); width:max-content; pointer-events:none; }
 #readout { max-width:184px; white-space:pre-wrap; overflow-wrap:anywhere; }
 .panel-main, .panel-main .tab { min-height:0; }
-.panel-main .dock { padding:8px 12px 12px; gap:6px; }
+.panel-main .dock { padding:var(--s3) var(--s4); gap:var(--s2); }
 .panel-main .setup-summary { max-height:3.4em; overflow:auto; }
 @container (max-width: 610px) {
   #replay { gap:3px; padding:0 5px; }
@@ -601,9 +621,8 @@ aside#panel { width: 434px; min-width: 434px; flex-direction: row; }
   #tornadoList { max-height:78px; }
   #mapwrap:has(#toolhint:not(.hidden)) #readout { visibility:hidden; }
 }
-@media(max-height:820px) {
-  .tabs.rail { gap:2px; }
-  .tabs.rail button { height:46px; gap:2px; }
+@media(max-height:900px) {
+  .tabs.rail { gap:0; }
 }
 @media(max-height:680px) {
   .panel-main .dock { padding:6px 10px; gap:4px; }
@@ -611,8 +630,7 @@ aside#panel { width: 434px; min-width: 434px; flex-direction: row; }
   .dock-row > button { height:26px; }
 }
 @media(max-width:1020px) {
-  aside#panel { width:386px; min-width:386px; }
-  .tabs.rail { flex-basis:76px; width:76px; padding-inline:2px; }
+  aside#panel { width:396px; min-width:396px; }
 }
 
 .pop-panel label.chk:has(> input[type=checkbox]:only-child) { flex-wrap:nowrap; }

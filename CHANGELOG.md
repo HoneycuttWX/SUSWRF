@@ -18,6 +18,12 @@ Not a release: a private build on 3.5.1. Everything is in the Snow and Fire tabs
 
 - Downloads trust certifi's current root certificates as well as Windows' own. An expired copy in Windows made Python refuse good sites.
 
+### Main page
+
+- The setup panel folds down to a slim strip of icons, which gives the map the room. Click an icon to open it again, or use the button at the top or Ctrl+B. It folds by itself when a run is launched, and the browser remembers it.
+- While it is folded and nothing is running, a card over the map shows the next run with **Launch run**.
+- In a low window the last tabs (Guide, About) no longer drop out of view.
+
 ### Winter mode
 
 - Lake-effect snow and blizzards, with maps of visibility and snow on the ground, and snowy roads and whiteouts in chase mode.
