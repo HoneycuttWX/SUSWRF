@@ -1,12 +1,6 @@
-# 3.5.1.1 | 3.5.1a: internet link fix
+# 3.5.2 | Wildfires, snow and a folding setup panel
 
-A small fix on 3.5.1. The updater reads only numbers, so 3.5.1a is numbered 3.5.1.1.
-
-- Chase mode's internet link no longer fails with "certificate verify failed: certificate has expired" on PCs where Windows still has an expired copy of a root certificate. The app's other downloads (maps, roads, buildings, weather data) get the same fix. Certificates are still checked.
-
-# Not in a release yet | Wildfires, snow and a folding setup panel
-
-On the main branch, but not in a release, so the updater does not install it. Snow and fire have their own tabs, are for testing, and are off unless you turn them on.
+Snow and fire have their own tabs. Both are for testing and are off unless you turn them on.
 
 ### Wildfires
 
@@ -39,6 +33,12 @@ On the main branch, but not in a release, so the updater does not install it. Sn
 - The land cover's categories are only a rough guide to the fuel. It is not a fuel map.
 - How many embers fly, how far, and how often they take are tuned numbers, not a published model.
 - The main page's map shows the burnt ground and the flames, not the smoke.
+
+# 3.5.1.1 | 3.5.1a: internet link fix
+
+A small fix on 3.5.1. The updater reads only numbers, so 3.5.1a is numbered 3.5.1.1.
+
+- Chase mode's internet link no longer fails with "certificate verify failed: certificate has expired" on PCs where Windows still has an expired copy of a root certificate. The app's other downloads (maps, roads, buildings, weather data) get the same fix. Certificates are still checked.
 
 # 3.5.1 | Automatic updates
 
