@@ -1,3 +1,26 @@
+# 3.5.4.5 | Smoother menus and windows
+
+### Main page
+
+- Menus and drop-down lists open smoothly from their button. The lists now match the light and dark themes.
+- Sections in the setup panel slide open and shut. Click again partway and they turn round.
+- Large windows, such as the sounding editor, grow out of the button you clicked.
+- The tornado zoom panel slides in from the side.
+- Questions and messages are now part of the page. They used to be the browser's own boxes. Each button says what it does, such as Stop run or Delete patch.
+- Short messages close by themselves after a few seconds. Long ones stay until you close them.
+- Tooltips, check boxes, sliders and the update note have a new look, and switching between light and dark fades.
+- If Windows is set to show no animations, the page does not animate either.
+
+### Phone remote
+
+- The phone remote now looks like the main page.
+
+### Known limits
+
+- The new lists need Chrome or Edge 135 or later. Other browsers show their own lists.
+- The phone remote still asks with the phone's own box when you stop a run.
+- The new look was tested in Edge with saved data. It has not been tested during a real run, in Firefox or on a phone.
+
 # 3.5.4.4 | Faster tornado zooms
 
 ### Runs
