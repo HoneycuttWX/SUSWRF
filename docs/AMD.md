@@ -22,6 +22,33 @@ The physics suites are not used on the CPU. A run takes the built-in core instea
 
 ## WSL2 or Linux: run on the AMD card
 
+### The quick way: one script
+
+On Ubuntu 24.04, or Ubuntu 24.04 in WSL2, `Atmos-WRF-AMD.sh` does steps 2 to 6 below. It is new and has only been
+tried with simulated cards.
+
+1. **WSL2 only:** in Windows, install AMD's newest Adrenalin driver. Then run `wsl --install -d Ubuntu-24.04` in
+   PowerShell, restart if it asks, and open Ubuntu.
+2. Unpack the zip in your Linux home folder, not under `/mnt/c`.
+3. In that folder, run `bash Atmos-WRF-AMD.sh`.
+
+It checks the card and asks before it installs ROCm, which is a 6 GB download and takes 20 GB on disk. Linux wants
+your password for that. Then it builds CuPy, which can take a long time, and runs ArWen's test of the card. It does
+not start Atmos-WRF if that test fails, except for two parts: reading the card's temperature and load, and, in WSL2,
+pinned memory that Windows refuses. Without pinned memory some physics options may fail.
+
+Run the same command to start it again later. If it stops, run it again: it goes on from the step that failed.
+
+| Option | What it does |
+|---|---|
+| `--card 1` | Uses another card from the list it prints |
+| `--check` | Tests the card again |
+| `--setup` | Sets up without starting |
+
+On other Linux versions, install ROCm 7.2.4 and Python 3.12, 3.13 or 3.14 yourself. The script does the rest.
+
+### Before you start by hand
+
 Expect to troubleshoot. ArWen, the model core, has been run by its authors on one AMD card, a data-center MI300X
 on Linux. Its guide does not cover WSL. Nobody has reported running Atmos-WRF itself on an AMD card yet.
 
@@ -41,7 +68,8 @@ on Linux. Its guide does not cover WSL. Nobody has reported running Atmos-WRF it
 1. In Windows, install AMD's Adrenalin driver for WSL2. AMD's [WSL guide][wsl-guide] links the right version.
 2. In PowerShell, install Ubuntu with `wsl --install -d Ubuntu-24.04`.
 3. Inside Ubuntu, install ROCm with the [ROCm quick start][rocm-quick].
-4. Install `librocdxg`, which connects ROCm to the Windows driver, by following [its quick start][librocdxg].
+4. Install `librocdxg` 1.2.0, which connects ROCm 7.2 to the Windows driver: download `rocdxg-roct_1.2.0_amd64.deb`
+   from [its releases][librocdxg] and run `sudo dpkg -i rocdxg-roct_1.2.0_amd64.deb`.
 5. Run `export HSA_ENABLE_DXG_DETECTION=1`. ROCm versions before 7.13 need it.
 
 On both systems, check the result:
@@ -153,6 +181,6 @@ More detail: ArWen's [AMD backend guide][arwen-amd].
 
 [wsl-matrix]: https://rocm.docs.amd.com/projects/radeon-ryzen/en/latest/docs/compatibility/compatibilityrad/wsl/wsl_compatibility.html
 [wsl-guide]: https://rocm.docs.amd.com/projects/radeon-ryzen/en/latest/docs/install/installrad/wsl/howto_wsl.html
-[rocm-quick]: https://rocm.docs.amd.com/projects/install-on-linux/en/latest/install/quick-start.html
-[librocdxg]: https://github.com/ROCm/librocdxg
+[rocm-quick]: https://rocm.docs.amd.com/projects/install-on-linux/en/docs-7.2.4/install/quick-start.html
+[librocdxg]: https://github.com/ROCm/librocdxg/releases/tag/v1.2.0
 [arwen-amd]: https://github.com/recastsystems/arwen/blob/v3.1.1/docs/amd-backend.md
