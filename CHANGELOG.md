@@ -1,3 +1,33 @@
+# 3.5.4.3 | Steadier cars and fewer freezes
+
+### Chase mode
+
+- Your car no longer gets thrown into the sky when the ground rises under it or you drive into a step.
+- You can pass a car in the next lane without crashing into it. Cars now touch where their bodies do.
+- The free camera stutters less when it flies fast. Grass and crops are planted over several frames, and only when the camera is near the ground.
+- In thick forest, trees stand all round the car. They used to be mostly on one side.
+- If you switch views while dragging the mouse, the drag carries on.
+
+### Main page
+
+- If you empty a map centre box, the last centre comes back. It used to break the map. A map centred on the equator now works too.
+- An empty soil moisture box now uses the default.
+- A boundary with no line is refused. It used to end the run.
+- The About page lists the project's contributors, with links to their GitHub profiles.
+
+### Runs
+
+- Runs no longer freeze for seconds when a radar filter needs a new width. The filter's GPU code is now compiled only once.
+
+### Setup
+
+- Setup also downloads the hail-aware Thompson tables. All the tables together are now about 1.7 GB, up from about 800 MB.
+
+### Known limits
+
+- The new car handling has been checked with test scripts, not driven by hand.
+- Multiplayer has not been tested with this version.
+
 # 3.5.4.2 | A setup panel that opens from its icons
 
 ### Main page
