@@ -947,7 +947,7 @@ function updateTiles(x, z) {
   }
   let gone = false;
   for (const [key, t] of tiles) {
-    if (Math.max(Math.abs(t.tx - cx), Math.abs(t.ty - cy)) > FAR_RADIUS + 1) { disposeTile(t); tiles.delete(key); detailDirty = true; gone = true; }
+    if (Math.max(Math.abs(t.tx - cx), Math.abs(t.ty - cy)) > FAR_RADIUS + 1) { disposeTile(t); tiles.delete(key); lastTile = null; detailDirty = true; gone = true; }
   }
   if (gone && replyQ.length) purgeReplies();
   if (!tileUrl) return;
@@ -964,7 +964,15 @@ function updateTiles(x, z) {
 
 // ------------------------------------------------ ground queries
 
-function tileFor(x, z) { const [tx, ty] = tileAt(x, z); return tiles.get(`${tx},${ty}`); }
+// (asked tens of thousands of times a frame, nearly always for the tile of the call before: that one is remembered)
+let lastTile = null;
+function tileFor(x, z) {
+  const t = lastTile;
+  if (t && x > t.ox + 1 && z > t.oz + 1 && x < t.ox + TILE_SIZE - 1 && z < t.oz + TILE_SIZE - 1) return t;
+  const [tx, ty] = tileAt(x, z), hit = tiles.get(`${tx},${ty}`);
+  if (hit) lastTile = hit;
+  return hit;
+}
 
 function terrainHeight(x, z) {
   const t = tileFor(x, z);
@@ -1211,12 +1219,15 @@ function placePlant(mesh, n, x, z, y, h, w, rot, l, boost) {
   mesh.setColorAt(n, _c);
 }
 
-function rebuildDetail(cx, cz) {
+// a generator: all of it in one go took ~10 ms, a few times a second while driving.  The instances are written in
+// place, and the ones on the screen stay until the finished set is sent (count and upload, after each loop)
+function* detailGen(cx, cz) {
   // grass: jittered world grid, so clumps stay put as the car moves
   let n = 0;
   const i0 = Math.floor((cx - GRASS_R) / GRASS_STEP), i1 = Math.ceil((cx + GRASS_R) / GRASS_STEP);
   const j0 = Math.floor((cz - GRASS_R) / GRASS_STEP), j1 = Math.ceil((cz + GRASS_R) / GRASS_STEP);
   grass: for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+    if (i === i0) yield;
     const hx = hash(i, j), hz = hash(j + 7919, i - 104729);
     const x = (i + hx) * GRASS_STEP, z = (j + hz) * GRASS_STEP;
     const d = Math.hypot(x - cx, z - cz);
@@ -1245,6 +1256,7 @@ function rebuildDetail(cx, cz) {
     const r0 = Math.floor((cr - CROP_R) / ROW), r1 = Math.ceil((cr + CROP_R) / ROW);
     const a0 = Math.floor((ca - CROP_R) / PLANT), a1 = Math.ceil((ca + CROP_R) / PLANT);
     for (let r = r0; r <= r1; r++) for (let a = a0; a <= a1; a++) {
+      if (a === a0) yield;
       const across = (r + 0.5) * ROW, along = (a + 0.2 + hash(a, r) * 0.6) * PLANT;
       const x = alongX ? along : across, z = alongX ? across : along;
       const d = Math.hypot(x - cx, z - cz);
@@ -1268,11 +1280,22 @@ function rebuildDetail(cx, cz) {
   uploadUsed(cropMesh.instanceColor, n);
 }
 
+// the plants are planted round the focus, at most 2.3 m tall: from a free camera high over it, or a tornado camera
+// far from it, they cannot be made out, so none are planted until the eye is back
+const DETAIL_EYE = 200, DETAIL_MS = 1.5;
+let detailJob = null;
 function updateDetail(dt) {
   timeU.value += dt;
-  if (detailDirty || Math.hypot(FOC.x - detailX, FOC.z - detailZ) > 6) {
+  if (Math.hypot(camera.position.x - FOC.x, camera.position.y - FOC.y, camera.position.z - FOC.z) > DETAIL_EYE) {
+    grassMesh.count = cropMesh.count = 0;
+    detailDirty = true; detailJob = null;
+  } else if (!detailJob && (detailDirty || Math.hypot(FOC.x - detailX, FOC.z - detailZ) > 6)) {
     detailX = FOC.x; detailZ = FOC.z; detailDirty = false;
-    rebuildDetail(FOC.x, FOC.z);
+    detailJob = detailGen(FOC.x, FOC.z);
+  }
+  if (detailJob) {
+    const t0 = performance.now();
+    do if (detailJob.next().done) detailJob = null; while (detailJob && performance.now() - t0 < DETAIL_MS);
   }
   updateTrees(dt);
 }
