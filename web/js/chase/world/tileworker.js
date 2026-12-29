@@ -324,6 +324,7 @@ async function assembleHeights(tx, ty, MM = M, centreOnly = false) {
   // coarse far tiles only need their own heights (the margin is clamped; skirts hide the seams)
   for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) jobs.push(centreOnly && (dx || dy) ? Promise.resolve(null) : getDem(tx + dx, ty + dy));
   const t = await Promise.all(jobs), center = t[4];
+  if (!center) throw new Error('elevation tile failed');       // (the page asks again: it used to be built at sea level for good)
   const H = new Float32Array(GG * GG);
   for (let gj = 0; gj < GG; gj++) {
     const py = gj - MM, oy = py < 0 ? -1 : py >= 256 ? 1 : 0, ly = py - oy * 256;
@@ -331,11 +332,11 @@ async function assembleHeights(tx, ty, MM = M, centreOnly = false) {
       const px = gi - MM, ox = px < 0 ? -1 : px >= 256 ? 1 : 0, lx = px - ox * 256;
       const tile = t[(oy + 1) * 3 + ox + 1];
       H[gj * GG + gi] = tile ? tile[ly * 256 + lx]
-        : center ? center[Math.min(255, Math.max(0, py)) * 256 + Math.min(255, Math.max(0, px))] : 0;
+        : center[Math.min(255, Math.max(0, py)) * 256 + Math.min(255, Math.max(0, px))];
     }
   }
   // far-north surface model: strip buildings and spikes (done on the stitched grid so tile edges agree)
-  if (center && center.north) openHeights(H, GG, 4);
+  if (center.north) openHeights(H, GG, 4);
   return H;
 }
 /** Crop the wide height grid down to the terrain grid (same values cell for cell). */
