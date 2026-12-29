@@ -11,7 +11,7 @@
 
 - More microphysics schemes to pick from: Thompson with 2-moment graupel and hail, more versions of P3, and Jensen-ISHMAEL. Setup downloads the Jensen-ISHMAEL tables too, so the tables are now about 800 MB.
 - Every grid size takes two more acoustic steps per time step.
-- ArWen is updated to 3.1.2.
+- ArWen is updated to 3.1.2. Setup now installs netCDF4 itself, which ERA5 weather needs and ArWen no longer brings.
 
 ### Known limits
 

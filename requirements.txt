@@ -4,3 +4,5 @@ gpuwm[all-cu12]==3.1.2
 # Optional, only for tests\radar_loop.py (reads the Level II files back): MetPy==1.7.1
 # Reads NOAA's HRRR model data (GRIB2) for the Weather tab's HRRR source; its decoder library is bundled.
 eccodes==2.50.0
+# Reads ERA5 files; ArWen no longer installs it from 3.1.2 on.
+netCDF4==1.7.5

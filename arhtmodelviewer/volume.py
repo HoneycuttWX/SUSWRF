@@ -42,7 +42,8 @@ def levels_for(dx: float) -> tuple:
     if dx >= 150.0:
         return 8000.0, 96
     return 5000.0, 112
-CLOUD_SPECIES = ("qc", "qi", "qs")       # what the cloud is made of; the rest falls out of it
+# what the cloud is made of; the rest falls out of it (qi2, qi3: the further ice types of P3 two-category and ISHMAEL)
+CLOUD_SPECIES = ("qc", "qi", "qi2", "qi3", "qs")
 PRECIP_SPECIES = ("qr", "qg", "qh")
 
 # The funnel: condensation where a tornado's pressure drop is, drawn from the cloud channel.  The model's own cloud
