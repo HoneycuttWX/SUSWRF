@@ -44,7 +44,7 @@ In the **Fire** tab, press **Pyrocumulus**, **Crown fire** or **Set up a fire-we
 
 ## Update
 
-`Atmos-WRF.cmd` and `Chase-Test.cmd` check GitHub for a newer release each time they start, and install it before the app opens. The download is about 60 MB. If you are offline or the update fails, the version you have starts as usual.
+`Atmos-WRF.cmd`, `Chase-Test.cmd` and, on Linux, `Atmos-WRF-AMD.sh` check GitHub for a newer release each time they start, and install it before the app opens. The download is about 60 MB. If you are offline or the update fails, the version you have starts as usual.
 
 Your saved runs, setups, imported soundings and ERA5 files are kept. Changes you made to the app's own files are not: the replaced version stays in `.update\previous` until the next update.
 

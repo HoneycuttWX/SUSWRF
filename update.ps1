@@ -161,7 +161,7 @@ try {
     exit 10
 } catch {
     Write-Host "No update this time: $($_.Exception.GetBaseException().Message)"
-    if (Exists $journal) { UndoOrStop; exit 10 }
+    if (Exists $journal) { UndoOrStop }                      # not 10: that would try again, and download again, for ever
     exit 0
 } finally {
     if ($lock) { $lock.Close() }

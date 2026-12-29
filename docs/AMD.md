@@ -29,8 +29,8 @@ tried with simulated cards.
 
 1. **WSL2 only:** in Windows, install AMD's newest Adrenalin driver. Then run `wsl --install -d Ubuntu-24.04` in
    PowerShell, restart if it asks, and open Ubuntu.
-2. Download the [newest zip][main-zip] and unpack it in your Linux home folder, not under `/mnt/c`. Release 3.5.4 does
-   not have the script yet.
+2. Download the source code zip of the [newest release][newest] and unpack it in your Linux home folder, not under
+   `/mnt/c`.
 3. In that folder, run `bash Atmos-WRF-AMD.sh`.
 
 It checks the card and asks before it installs ROCm, which is a 6 GB download and takes 20 GB on disk. Linux wants
@@ -39,6 +39,9 @@ not start Atmos-WRF if that test fails, except for two parts: reading the card's
 pinned memory that Windows refuses. Without pinned memory some physics options may fail.
 
 Run the same command to start it again later. If it stops, run it again: it goes on from the step that failed.
+
+Each start also installs a newer SUS-WRF release if there is one. Your saved runs, setups and imported files are kept.
+To switch that off, run `export ARHTMODELVIEWER_NO_UPDATE=1` first.
 
 | Option | What it does |
 |---|---|
@@ -184,7 +187,7 @@ Please report successes as well as failures.
 
 More detail: ArWen's [AMD backend guide][arwen-amd].
 
-[main-zip]: https://github.com/HoneycuttWX/SUSWRF/archive/refs/heads/main.zip
+[newest]: https://github.com/HoneycuttWX/SUSWRF/releases/latest
 [wsl-matrix]: https://rocm.docs.amd.com/projects/radeon-ryzen/en/latest/docs/compatibility/compatibilityrad/wsl/wsl_compatibility.html
 [wsl-guide]: https://rocm.docs.amd.com/projects/radeon-ryzen/en/latest/docs/install/installrad/wsl/howto_wsl.html
 [rocm-quick]: https://rocm.docs.amd.com/projects/install-on-linux/en/docs-7.2.4/install/quick-start.html

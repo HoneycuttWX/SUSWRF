@@ -20,7 +20,7 @@ cpu() { printf 'Agent 1                  \n  Name:                    AMD Ryzen 
 pc() {      # pc linux|wsl: a new simulated PC with ROCm 7.2.4 and one RX 7900 XTX
   T="$(mktemp -d "$ALL/pc.XXXX")"; export T
   mkdir -p "$T/bin" "$T/home" "$T/app/arhtmodelviewer" "$T/sys/dev" "$T/sys/etc" "$T/sys/proc/sys/kernel" "$T/sys/sys/class/drm/card0/device"
-  cp "$REPO/Atmos-WRF-AMD.sh" "$REPO/requirements-cpu.txt" "$REPO/constraints.txt" "$T/app/"; : > "$T/app/arhtmodelviewer/__init__.py"
+  cp "$REPO/Atmos-WRF-AMD.sh" "$REPO/requirements-cpu.txt" "$REPO/constraints.txt" "$REPO/update.py" "$T/app/"; : > "$T/app/arhtmodelviewer/__init__.py"
   printf 'ID=ubuntu\nVERSION_ID="24.04"\n' > "$T/sys/etc/os-release"; : > "$T/log"
   if [ "$1" = wsl ]; then echo 6.6-microsoft-standard-WSL2 > "$T/sys/proc/sys/kernel/osrelease"; : > "$T/sys/dev/dxg"
   else echo 6.8.0-generic > "$T/sys/proc/sys/kernel/osrelease"; : > "$T/sys/dev/kfd"; echo 0x1002 > "$T/sys/sys/class/drm/card0/device/vendor"; fi
@@ -35,7 +35,7 @@ pc() {      # pc linux|wsl: a new simulated PC with ROCm 7.2.4 and one RX 7900 X
   stub curl '[ ! -f "$T/offline" ] || exit 22; while [ $# -gt 0 ]; do [ "$1" = -o ] && echo file > "$2"; shift; done'
   stub powershell.exe 'cat "$T/windows.txt"'
   stub sha256sum 'case " $* " in *" -c "*) [ ! -f "$T/damaged" ];; *) exec "$REAL_SHA" "$@";; esac'
-  stub python3 'case "$*" in "-c "*) [ ! -f "$T/oldpython" ];; "-m venv "*) rm -f "$T/nopip"; mkdir -p "$3/bin"; cp "$T/bin/venv-python" "$3/bin/python";; esac'
+  stub python3 'case "$*" in *update.py*) code=$(cat "$T/update" 2>/dev/null); rm -f "$T/update"; exit "${code:-0}";; "-c "*) [ ! -f "$T/oldpython" ];; "-m venv "*) rm -f "$T/nopip"; mkdir -p "$3/bin"; cp "$T/bin/venv-python" "$3/bin/python";; esac'
   local p; for p in python3.12 python3.13 python3.14; do stub "$p" 'exit 1'; done
   stub venv-python 'case "$*" in
     "- "*) exec "$REAL_PY" "$@";;
@@ -172,6 +172,15 @@ t "NVIDIA card and Ryzen graphics in WSL2"; pc wsl; no_rocm; printf 'NVIDIA GeFo
 run --yes; ok "installs nothing unasked" not did "apt-get"; ok "names both" says "RTX 4070"; ok "does not suggest --yes" not says "or add --yes"
 t "spaces in the folder"; pc linux; mv "$T/app" "$T/my app"; APP="my app"; run; APP=app
 ok "starts" did "serve"
+t "a newer version"; pc linux; echo 10 > "$T/update"; run 8841 --lan
+ok "starts again on it" test "$(grep -c update.py "$T/log")" -eq 2; ok "with the same options" did "serve 8841 --no-browser --backend cuda --lan"
+ok "asks about the port in use" did "update.py --port 8841"
+t "half updated"; pc linux; echo 20 > "$T/update"; run; ok "stops" code 1; ok "does not start" not did "serve"
+t "the updater is killed halfway"; pc linux; echo 137 > "$T/update"; mkdir "$T/app/.update"; : > "$T/app/.update/journal.txt"; run
+ok "does not start on half a version" not did "serve"; ok "says so" says "the last update was cut off"
+t "a folder is missing after a power cut"; pc linux; rm -r "$T/app/arhtmodelviewer"; run
+ok "lets the updater repair it first" did "update.py"; ok "then says to unpack" says "unpack the whole zip"
+t "the updater breaks"; pc linux; echo 1 > "$T/update"; run; ok "starts anyway" did "serve"
 t "wrong option"; pc linux; run --crad 1; ok "is refused" says "unknown option"
 run --help; ok "help lists --card" says "--card N"; ok "help shows no code" not says "pipefail"
 

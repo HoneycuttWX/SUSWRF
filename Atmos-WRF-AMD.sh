@@ -11,6 +11,7 @@
 #
 # The first start sets everything up; later starts skip what is done.  Each step leaves a stamp of what it was done
 # for, so an interrupted setup goes on where it stopped, and only what changed is done again.
+# A newer release on GitHub is installed first (update.py).  ARHTMODELVIEWER_NO_UPDATE=1 switches that off.
 # Python packages and tables go to ~/.local/share/atmos-wrf-amd, shared by every version, and this folder's
 # "runtime" links there.
 set -euo pipefail
@@ -39,7 +40,7 @@ finish() {  # on every exit: a command that failed gets a message too, not only 
 trap finish EXIT
 stop() { STOPPED=1; printf '\nStopped: %s\n' "$1" >&2; shift; [ $# -eq 0 ] || printf '%s\n' "$@" >&2; exit 1; }
 
-CARD="" CHECK="" SETUP_ONLY="" YES="" PORT=8830 SERVE=()
+ARGS=("$@") CARD="" CHECK="" SETUP_ONLY="" YES="" PORT=8830 SERVE=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --card)    [[ "${2:-}" =~ ^[0-9]+$ ]] || stop "--card needs a number from the list, for example --card 0."
@@ -68,7 +69,8 @@ stamp()    { printf '%s\n' "$2" > "$RT/amd-$1.stamp"; }
 [ "$(uname -s)/$(uname -m)" = Linux/x86_64 ] || stop "this script is for 64-bit Linux and WSL2." \
   "On Windows itself, Atmos-WRF.cmd runs the model on the processor."
 [ -z "${SUDO_USER:-}" ] || stop "start it without sudo. It asks for your password when it needs it."
-[ -f "$HERE/arhtmodelviewer/__init__.py" ] || stop "unpack the whole zip first, then run the script in that folder."
+unpacked() { [ -f "$HERE/$1" ] || stop "unpack the whole zip first, then run the script in that folder."; }
+unpacked update.py
 WSL=""
 if grep -qi microsoft "$SYS/proc/sys/kernel/osrelease" 2>/dev/null; then WSL=1; fi
 if [ -n "$WSL" ] && [[ "$HERE" == /mnt/[a-zA-Z]/* ]]; then
@@ -78,6 +80,16 @@ fi
 if [ -e "$HERE/runtime/venv/Scripts" ]; then
   stop "this folder was already set up in Windows." "Unpack the zip again in a new folder."
 fi
+
+# a newer release first: it may know more about this PC.  Without Python yet, or on any error, this version goes on
+if command -v python3 >/dev/null; then
+  updated=0; python3 "$HERE/update.py" --port "$PORT" || updated=$?
+  if [ "$updated" -eq 10 ]; then STOPPED=1; exec bash "$HERE/Atmos-WRF-AMD.sh" ${ARGS[@]+"${ARGS[@]}"}; fi
+  [ "$updated" -ne 20 ] || stop "the update is not finished (see above)."
+fi
+# there only while files are being swapped: never start on half of each version
+[ ! -e "$HERE/.update/journal.txt" ] || stop "the last update was cut off. Run this again to put the previous version back." "That needs python3."
+unpacked arhtmodelviewer/__init__.py        # (only now: an update that was cut off is put back first)
 
 if [ -n "$WSL" ]; then
   [ -e "$SYS/dev/dxg" ] || stop "WSL2 does not see a graphics card." \

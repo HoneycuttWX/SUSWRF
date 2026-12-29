@@ -1,3 +1,28 @@
+# 3.5.4.1 | Domains that stay still and an AMD setup script
+
+### Main page
+
+- **Keep the domain still** is a new checkbox for fixed-size domains, in the Domain tab. The domain stays in one place and only the nests follow the storms. Storms that reach its edge leave the run, so make it big enough for their whole path.
+- A still domain sits on the map centre, or where you drew its shape. A dashed outline shows where it will be before you launch.
+- Storms have to start inside a still domain. One placed outside it, or too close to its edge, is not started, and the run says why.
+- Hurricane and winter runs ignore the checkbox.
+
+### Updates
+
+- If an update can't replace a file, the version you have now starts. It used to download the update again and again.
+
+### AMD graphics cards (experimental)
+
+- `Atmos-WRF-AMD.sh` is a new setup script for Linux and WSL2. It finds your card, installs what it needs, tests the card and starts SUS-WRF. Run the same command to start it again later or to continue a setup that stopped.
+- The script installs new SUS-WRF releases when it starts, as the Windows launchers do. Your saved runs, setups and imported files are kept. If you downloaded the script before 3.5.4.1, download 3.5.4.1 once yourself: that copy can't update.
+- With more than one AMD card, it picks the separate card with the most memory. Use `--card` to choose another.
+- docs/AMD.md explains the script and what to send when you report a problem. It also linked to AMD's newest instructions, which install ROCm 10.2. SUS-WRF needs ROCm 7, so it now links to 7.2.4.
+
+### Known limits
+
+- The AMD script has not been tried on a real AMD card, only with simulated ones.
+- Keep the domain still has not been tested with HRRR data.
+
 # 3.5.4 | Landmarks, saved setups and safer hosting
 
 ### Chase mode

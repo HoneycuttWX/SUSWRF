@@ -16,11 +16,13 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = (ROOT / "update.ps1").read_text(encoding="ascii")
 
 OLD = {"CHANGELOG.md": "# 3.4.9 | old\n", "Atmos-WRF.cmd": "old launcher", "update.ps1": SCRIPT,
+       "Atmos-WRF-AMD.sh": "old launcher", "update.py": "old",
        "arhtmodelviewer/__init__.py": "old", "arhtmodelviewer/removed.py": "old", "web/js/app.js": "old",
        "data/cities.csv": "old", "data/terrain/t": "old", "era5-input/README.txt": "old"}
 USER = {"output/runs/r1/a": "mine", "setups/s.json": "mine", "config/library.json": "mine", "runtime/x": "mine",
         "data/imported/soundings/m.txt": "mine", "era5-input/my.nc": "mine", "notes.txt": "mine"}
 NEW = {"CHANGELOG.md": "# 3.4.10 | new\n", "Atmos-WRF.cmd": "new launcher", "update.ps1": SCRIPT + "# new\n",
+       "Atmos-WRF-AMD.sh": "new launcher", "update.py": "new",
        "arhtmodelviewer/__init__.py": "new", "arhtmodelviewer/added.py": "new", "web/js/app.js": "new",
        "data/cities.csv": "new", "data/terrain/t": "new", "era5-input/README.txt": "new",
        "extra/e.txt": "new", "NOTICE": "new", "data/imported/soundings/m.txt": "shipped", "output/runs/r1/a": "shipped"}
@@ -170,7 +172,7 @@ class UpdateTests(unittest.TestCase):
             code, out = self.start(folder, g.url)
         finally:
             k.CloseHandle(ctypes.c_void_p(h))
-        self.assertEqual((code, tree(folder)), (10, before), out)
+        self.assertEqual((code, tree(folder)), (0, before), out)    # 0: a 10 would try again for ever
         self.assertEqual((self.start(folder, g.url)[0], tree(folder)), (10, UPDATED))
 
     def test_killed_at_every_step(self):
