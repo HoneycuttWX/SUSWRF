@@ -419,6 +419,16 @@ canvas#map.crosshair { cursor: crosshair; }
 .credits-mark { width: 48px; height: 48px; color: var(--accent); }
 .credits-line { margin: 0; font-size: 14px; color: var(--text2); }
 .credits-line b { color: var(--text); font-weight: 600; }
+.contrib-head { align-self: stretch; margin: var(--s5) 0 0; padding-top: var(--s4); border-top: 1px solid var(--line); text-align: left; font-size: 14px; font-weight: 600; }
+.contrib-head a { color: var(--text); text-decoration: none; }
+.contrib-head a:hover { text-decoration: underline; }
+.contrib-n { margin-left: var(--s1); padding: 1px 7px; border-radius: 10px; background: var(--panel3); color: var(--text2); font-size: 12px; font-weight: 500; }
+.contrib { align-self: stretch; margin: 0; padding: 0; list-style: none; text-align: left; }
+.contrib a { display: flex; align-items: center; gap: var(--s2); padding: 6px var(--s2); margin: 0 calc(-1 * var(--s2)); border-radius: var(--r); color: var(--text); font-size: 14px; text-decoration: none; }
+.contrib a:hover { background: var(--hover); }
+.contrib img { width: 32px; height: 32px; flex-shrink: 0; border-radius: 50%; background: var(--panel3); }
+.contrib b { font-weight: 600; }
+.contrib span { color: var(--text2); }
 
 /* ---------------------------------------------------------------- the Guide tab */
 .guide h4 { margin: var(--s4) 0 var(--s1); font-size: 13px; color: var(--text); }
