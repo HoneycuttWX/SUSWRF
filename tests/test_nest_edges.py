@@ -1,11 +1,13 @@
 """A nest's boundary tables made on the GPU (nestedges.py) hold what gpuwm's own host route puts there, bit for bit."""
+import hashlib
 import unittest
 
 import numpy as np
 
 try:
     import cupy as cp
-    GPU = not getattr(cp, "__cpu_backend__", False) and cp.cuda.runtime.getDeviceCount() > 0
+    from arhtmodelviewer.backend import on_nvidia
+    GPU = on_nvidia() and cp.cuda.runtime.getDeviceCount() > 0
 except Exception:                                # noqa: BLE001 - no CuPy, no card
     GPU = False
 
@@ -38,7 +40,7 @@ class NestEdges(unittest.TestCase):
     def tables(self, st):
         from gpuwm.ingest.lateral_bc import _resident_interval
         served = _resident_interval(st, st.lateral_boundaries.interval_at(self.now))
-        return {(name, side, what): getattr(getattr(field, side), what).get().tobytes()
+        return {(name, side, what): hashlib.sha256(getattr(getattr(field, side), what).get().tobytes()).hexdigest()
                 for name, field in served.fields.items() for side in ("west", "east", "south", "north")
                 for what in ("value", "tendency")}
 
@@ -104,6 +106,17 @@ class SwitchAnswers(unittest.TestCase):
               mock.patch.object(arwencache, "_installed", False), mock.patch.object(arwencache, "_install") as put):
             arwencache.fresh()
         put.assert_not_called()
+
+    def test_arwens_answers_are_kept(self):
+        from arhtmodelviewer import arwencache
+        from gpuwm import physics_registry
+        from gpuwm.core import kernels, regional_speed, thompson_runtime
+        arwencache.fresh()
+        for fn in (regional_speed.requested_by, regional_speed._switch_enabled,
+                   physics_registry.consumer_row_for_selector):
+            self.assertTrue(hasattr(fn, "__wrapped__"), fn)
+        self.assertEqual(kernels._resolve_fast_libm.__module__, arwencache.__name__)
+        self.assertIs(thompson_runtime.Path, arwencache._Located)
 
     def test_a_changed_switch_is_seen_at_the_next_step(self):
         import os

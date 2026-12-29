@@ -3,7 +3,8 @@
 gpuwm builds a nest's tables from host arrays: each model step the strips of the parent's air came off the GPU, were
 differenced on the CPU and went back up in ~48 pieces a field set.  Here they never leave it.  The numbers are the
 same bit for bit: the strips are float32, and gpuwm's double-precision (after - before) / seconds, rounded to float32
-as its upload rounds it, is done in one kernel.  Whatever this does not cover goes gpuwm's way (``Strips.to_host``).
+as its upload rounds it, is done in one kernel (but for values under 1.2e-38, which one route or the other rounds
+to 0).  Whatever this does not cover goes gpuwm's way (``Strips.to_host``).
 """
 from __future__ import annotations
 
@@ -20,7 +21,6 @@ log = logging.getLogger(__name__)
 SIDES = ("west", "east", "south", "north")
 ON_DEVICE = True            # (False: gpuwm's host route; set so when gpuwm is not laid out as this expects)
 _FILL = None
-_PLACES: dict = {}          # layout -> each strip value's place in gpuwm's packed tables, and its strip's size
 # what gpuwm's host-side copy of the tables holds: only its shapes are read once they are on the GPU, and a NaN shows
 # at once if that ever changes
 _UNREAD = np.frombuffer(np.float64(math.nan).tobytes(), dtype=np.float64).reshape(())
@@ -74,7 +74,9 @@ def _attach_device(st, before, after, start, end, width) -> None:
         interval = bc.BoundaryInterval(start, end, _shapes_only(after.layout))
         bc.attach_lateral_boundaries(st, bc.LateralBoundaries((interval,), width, 1, 4))
         _check_places(st, after.layout)
+        places = _places(after.layout)          # (kept on the state, so it goes with the nest)
     else:
+        places = kept[2]
         interval = dataclasses.replace(st.lateral_boundaries.intervals[0], start_seconds=start, end_seconds=end)
         old = st._lateral_boundary_device
         # a new record over the same arrays: nothing gpuwm worked out from the last tables can be taken for these
@@ -82,8 +84,8 @@ def _attach_device(st, before, after, start, end, width) -> None:
             old.intervals, {id(interval): 0}, old.weights, old.scratch_slots, old.device_nbytes,
             next_weight_slot=old.next_weight_slot, clock=old.clock)
         st.lateral_boundaries = dataclasses.replace(st.lateral_boundaries, intervals=(interval,))
-    _fill(st._scratch["lbc_forcing_tables"], before.flat, after, end - start)
-    st._edge_tables = (st._lateral_boundary_device, after.layout)
+    _fill(st._scratch["lbc_forcing_tables"], before.flat, after.flat, places, end - start)
+    st._edge_tables = (st._lateral_boundary_device, after.layout, places)
 
 
 def _covers(st, before, after) -> bool:
@@ -109,15 +111,14 @@ def _shapes_only(layout) -> dict:
     return {name: FieldBoundary(**sides) for name, sides in fields.items()}
 
 
-def _fill(packed, before, after: Strips, seconds: float) -> None:
+def _fill(packed, before, after, places, seconds: float) -> None:
     global _FILL
     import cupy as cp
     if _FILL is None:
         _FILL = cp.ElementwiseKernel(
             "float32 b, float32 a, int32 at, int32 size, float64 seconds", "raw float32 out",
             "out[at] = b; out[at + size] = (float)(((double)a - (double)b) / seconds);", "atmos_nest_edge_tables")
-    at, size = _places(after.layout)
-    _FILL(before, after.flat, at, size, seconds, packed)
+    _FILL(before, after, *places, seconds, packed)
 
 
 def _check_places(st, layout) -> None:
@@ -135,19 +136,13 @@ def _check_places(st, layout) -> None:
 
 
 def _places(layout):
-    """gpuwm packs each strip's values, then its tendencies, strip after strip."""
+    """Each strip value's place in gpuwm's packed tables, and its strip's size: gpuwm packs each strip's values, then
+    its tendencies, strip after strip."""
     import cupy as cp
-    got = _PLACES.get(layout)
-    if got is None:
-        at, sizes, off = [], [], 0
-        for _, _, shape in layout:
-            n = math.prod(shape)
-            at.append(np.arange(2 * off, 2 * off + n, dtype=np.int32))
-            sizes.append(np.full(n, n, dtype=np.int32))
-            off += n
-        got = cp.asarray(np.concatenate(at)), cp.asarray(np.concatenate(sizes))
-        cp.cuda.get_current_stream().synchronize()          # (ready before another nest's stream reads them)
-        if len(_PLACES) >= 64:
-            _PLACES.pop(next(iter(_PLACES)))
-        _PLACES[layout] = got
-    return got
+    at, sizes, off = [], [], 0
+    for _, _, shape in layout:
+        n = math.prod(shape)
+        at.append(np.arange(2 * off, 2 * off + n, dtype=np.int32))
+        sizes.append(np.full(n, n, dtype=np.int32))
+        off += n
+    return cp.asarray(np.concatenate(at)), cp.asarray(np.concatenate(sizes))
