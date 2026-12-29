@@ -4,6 +4,7 @@
 
 - Clouds and rain take less work to draw. On an RTX 4070 Ti, a frame takes about 20 % less graphics card time inside heavy rain and close to a tornado. The picture looks the same. Storms far away cost the same as before.
 - **Temporal clouds when slow** is a new setting under Quality, on by default. If Temporal clouds are off and the graphics card stays too slow for 5 seconds, even at the lowest dynamic resolution, they switch on at Balanced until you leave the page. A message tells you when it happens. Set it to Off to stop this.
+- Falling hailstones are now off by default, also for players who had them on. Turn them on with the Hail setting. You still hear hail hit the car.
 - Dynamic resolution no longer drops because of a graphics card timer that reads too high, as one Mac's did.
 - The bug report now names Apple graphics cards. It also lists the size the picture is really drawn at, the frame time, the raindrops drawn and the distance to the nearest tornado.
 

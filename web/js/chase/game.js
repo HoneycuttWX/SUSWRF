@@ -93,7 +93,7 @@ const Chase = (() => {
   const VIS0 = { density: 0.5, rain: 1, detail: 0.7, relief: 0.6, haze: 180, sunMode: 'model', sunAz: 235, sunH: 30, lpol: 'on',
                  base: 'plain', scale: 1, tricubic: 1, blend: 0.3, trees: 'full',
                  contrast: 1.3, bounce: 1, mmBase: 'osmdark', mmProduct: 'cref', mmSite: 'nearest', mmOpacity: 0.8, mmDim: 0.15, mmBig: 'small',
-                 vol: 0.7, precip: 'on', hail: 'on', map: 'detailed', far: 'on', nestStep: '2', markers: 'off', lightning: 'on', ltgIntensity: 1, ltgCloud: 'normal', tags: 'on', tdust: 1, gdust: 'on',
+                 vol: 0.7, precip: 'on', hailstones: 'off', map: 'detailed', far: 'on', nestStep: '2', markers: 'off', lightning: 'on', ltgIntensity: 1, ltgCloud: 'normal', tags: 'on', tdust: 1, gdust: 'on',
                  pflash: 'on', scoring: 'on', wradio: 'mute', sirens: 'on', wbanner: 'map', stormTint: 1, gfx: 'next', tdTor: 'always', hostLite: 'auto', hostFps: '60',
                  res: 'auto', dynRes: 'on', fpsCap: '0', hudScale: 1, hudOpacity: 1, perfLine: 'on', mouseLook: 'fs', lookSens: 1,
                  temporal: TEMPORAL_DEFAULT, temporalAuto: 'on', cloudScale: 'mode', temporalDiag: false, temporalDebug: 'off' };
@@ -699,7 +699,7 @@ const Chase = (() => {
   // the rain, snow and hail for Render.frame, and the sound
   function precipView(view) {
     const pc = probeOn(), pr = pc && Render.sample ? Render.sample(pc.p[0], pc.p[1]) : 0;   // (a probe's camera: the rain there)
-    const H = st.vis && st.vis.hail === 'off' ? 0 : pc ? (wx.snow < 0.35 && Render.sampleHail ? Render.sampleHail(pc.p[0], pc.p[1]) : 0) : wx.hail;
+    const H = st.vis && st.vis.hailstones === 'off' ? 0 : pc ? (wx.snow < 0.35 && Render.sampleHail ? Render.sampleHail(pc.p[0], pc.p[1]) : 0) : wx.hail;
     const I = Math.max(pc ? (pr > 0.03 ? Math.min(1, (Math.log10(pr) + 1.5) / 2) : 0) : wx.rainI, H);
     if (I < 0.01) return null;
     const sun = sunDir(), inside = st.spec ? specCab() : !st.foot && st.cam.mode !== 'chase';
