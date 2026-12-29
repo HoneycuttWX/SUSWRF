@@ -3085,7 +3085,8 @@ class Engine:
     def _save_checkpoint(self) -> None:
         snap = [(p.id, HostCopy(p), {k: getattr(p, k) for k in self._PATCH_BOOKKEEPING},
                  list(getattr(p, "updraft_track", []))) for p in self.patches]
-        applied = {s.id: s.applied for s in self.starts}
+        # (a start still waiting for GPU memory has no patch in this checkpoint: left out, like one placed after it)
+        applied = {s.id: s.applied for s in self.starts if not s.waiting}
         self._checkpoint = (self.t, self.nstep, snap, applied)
         if getattr(self.env, "ls_dth", None) is not None:      # the lifted / followed environment goes back too
             self._ls_checkpoint = (self.env.ls_dth.copy(), self.env.ls_dqv.copy(),
@@ -3123,14 +3124,33 @@ class Engine:
         self.t, self.nstep = t, nstep
         if self.nests:
             self.nests.clear("rolled back with the run")
-        for s in self.starts:
-            s.applied = applied.get(s.id, s.applied)
+        self._timers_to(t)
+        for z in self.zooms:
+            z.rolled_back(t)
         for tr in self.tracks.live:                  # the updraft tracks go back with the model
             tr.pts = [p for p in tr.pts if p[0] <= t]
         self.tracks.live = [tr for tr in self.tracks.live if tr.pts]
         if self._ref is not None:
             self._make_reference()
+        for s in list(self.starts):
+            if s.id in applied:
+                s.applied = applied[s.id]
+                continue
+            s.applied = False                    # placed (or given its patch) since: its patch went with the rest
+            if not s.waiting and not self._ensure_covered(s):
+                self.note("start", f"storm start #{s.id} could not be put back after the rollback")
+                self.starts.remove(s)
         return True
+
+    def _timers_to(self, t: float) -> None:
+        """What the engine does every so often is due again from model time ``t``, after a rollback: left at the times
+        of the discarded run, nothing re-fitted the patches or placed a nest until the clock got back there."""
+        from .nest import iter_levels
+        self._next_manage = min(self._next_manage, t)
+        self._next_follow = min(self._next_follow, t)
+        self._next_follow_ref = t + FOLLOW_REF_EVERY       # (the reference column starts again)
+        for lvl in iter_levels(self.nests):
+            lvl._next_place = min(lvl._next_place, t)
 
     # ------------------------------------------------------ persistence
     def _find_cores(self) -> None:
