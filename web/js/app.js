@@ -698,8 +698,9 @@ function autoCfg() {                  // the run's while it runs, else the setup
   return { ...((S.defaults && S.defaults.settings.auto_storms) || {}), ...(a || {}) };
 }
 
+// the form is the next run's setup, also while the last run is still stopping (a setup loaded then got that run's)
 function applyAutoToForm() {
-  const a = autoCfg();
+  const a = { ...((S.defaults && S.defaults.settings.auto_storms) || {}), ...((S.setup && S.setup.auto_storms) || {}) };
   $('olOn').checked = !!a.on; $('olTowers').checked = a.towers !== false; $('olMergers').checked = a.mergers !== false;
   $('olRate').value = a.rate; $('olArea').value = a.area_km;
   $('olStart').value = a.start_min; $('olEnd').value = a.end_min;
