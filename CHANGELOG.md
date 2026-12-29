@@ -1,3 +1,12 @@
+# 3.5.4.2 | A setup panel that opens from its icons
+
+### Main page
+
+- SUS-WRF opens with the setup panel folded to its icons, so the map has the room. It starts folded every time, even if you left it open.
+- Click an icon and its panel opens with an animation: the settings nearest that icon arrive first. The **Launch run** card moves into its place at the bottom of the panel. Folding is quicker, and a click on the way turns it round.
+- The map no longer jumps sideways when the panel opens or folds. The place you were looking at stays where it is.
+- If your system is set to reduce motion, the panel opens and folds at once.
+
 # 3.5.4.1 | Domains that stay still and an AMD setup script
 
 ### Main page

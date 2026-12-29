@@ -458,6 +458,15 @@ aside#panel { width: 440px; min-width: 440px; flex-direction: row; }
 [data-panel=folded] .tabs.rail button.on:not(:hover) { color: var(--text2); background: none; border-color: transparent; }
 [data-panel=folded] .tabs.rail button.on svg { color: inherit; }
 [data-panel=folded] .hd-left { flex-basis: auto; }
+/* on its way (foldPanel in app.js sets the sizes): the open layout, with the dock travelling as the launch card */
+[data-panel=moving] aside#panel { min-width: 0; }
+[data-panel=moving] .tabs.rail { flex-grow: 0; flex-shrink: 0; position: relative; z-index: 6; overflow: hidden; }
+[data-panel=moving] .tabs.rail button span { overflow: visible; max-width: none; }
+[data-panel=moving] .rail-group { white-space: nowrap; }
+[data-panel=moving] .panel-main { flex-grow: 0; flex-shrink: 0; }
+[data-panel=moving] .panel-main .tab { overflow-y: hidden; }
+[data-panel=moving] .panel-main .dock { position: absolute; z-index: 5; overflow: hidden; border: 1px solid var(--line2); box-shadow: var(--shadow); }
+[data-panel=moving] .dock > * { flex-shrink: 0; }
 #panelToggle { flex: 0 0 32px; width: 32px; height: 32px; padding: 0; margin-left: auto; border-color: transparent; background: none; color: var(--text2); }
 #panelToggle:hover { background: var(--hover); color: var(--text); }
 .panel-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }

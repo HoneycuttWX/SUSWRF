@@ -2727,16 +2727,82 @@ function applyTheme(dark) {
   if (typeof map !== 'undefined' && map && map.redraw) map.redraw();
 }
 
-// The setup panel folds down to its rail of tabs, which leaves the map the room; remembered in this browser
-// (index.html sets it before the page draws).
-const panelFolded = () => document.documentElement.getAttribute('data-panel') === 'folded';
+// The setup panel folds down to its rail of tabs, which leaves the map the room.  Every load starts folded (index.html).
+// It moves on one clock: `edge` is how far the panel is out and `rows` how far its settings are in, both 0..1, so a
+// click on the way turns it round where it is.  `parts` are the elements that move, each with its style at (edge, rows).
+const FOLD = { open: false, edge: 0, rows: 0, raf: 0, tab: null, parts: [], openMs: 460, foldMs: 220 };
+const panelFolded = () => !FOLD.open;
+const easeOut = t => 1 - Math.pow(1 - Math.min(1, Math.max(0, t)), 3.2);
+
+function foldParts(tab) {
+  const root = document.documentElement, panel = $('panel'), rail = panel.querySelector('.rail'), dock = panel.querySelector('.dock');
+  const header = document.querySelector('.hd-left'), buttons = [...rail.querySelectorAll('button')], main = panel.parentElement;
+  const middle = el => { const r = el.getBoundingClientRect(); return r.top + r.height / 2; };
+  const layout = state => {
+    if (state) root.setAttribute('data-panel', state); else root.removeAttribute('data-panel');
+    const m = main.getBoundingClientRect(), d = dock.getBoundingClientRect();
+    return { panel: panel.offsetWidth, rail: rail.offsetWidth, header: header.offsetWidth, map: $('mapwrap').clientWidth, icons: buttons.map(b => middle(b.firstElementChild)),
+      dock: { left: d.left - m.left, bottom: m.bottom - d.bottom, width: d.width, height: d.height } };
+  };
+  const shut = layout('folded'), open = layout('');
+  const card = shut.dock.height > 0;                                    // during a run there is none: the dock comes out with the panel
+  if (!card) shut.dock = { ...open.dock, left: open.dock.left - (open.panel - shut.panel) };
+  const px = (a, b, t) => a + (b - a) * t + 'px';
+  const from = middle(rail.querySelector('button.on').firstElementChild), rows = [...tab.children].flatMap(el => el.matches('.sub.on') ? [...el.children] : el)
+    .filter(el => el.offsetHeight).map(el => ({ el, away: Math.min(innerHeight, Math.abs(middle(el) - from)) }));
+  const far = Math.max(1, ...rows.map(r => r.away));
+  const mainWidth = $('panelMain').offsetWidth;
+  root.setAttribute('data-panel', 'moving');
+  FOLD.travel = open.panel - shut.panel;
+  return [
+    [panel, e => ({ width: px(shut.panel, open.panel, e) })],
+    [rail, e => ({ flexBasis: px(shut.rail, open.rail, e), width: px(shut.rail, open.rail, e) })],
+    [header, e => ({ flexBasis: px(shut.header, open.header, e), width: px(shut.header, open.header, e) })],
+    [$('panelMain'), () => ({ flexBasis: mainWidth + 'px', paddingBottom: open.dock.height + 'px' })],
+    [$('map'), e => ({ width: shut.map + 'px', left: px(0, -FOLD.travel, e) })],   // full width, the panel over it: no redraw on the way
+    [dock, e => ({ ...Object.fromEntries(Object.keys(open.dock).map(k => [k, px(shut.dock[k], open.dock[k], e)])), padding: `12px ${px(12, 16, e)}`,
+      borderRadius: card ? px(14, 0, e) : 0, background: `color-mix(in srgb, var(--side) ${e * 100}%, var(--glass))` })],
+    [dock.querySelector('.dock-row'), (e, r) => ({ opacity: r })],
+    ...buttons.map((b, i) => [b, e => ({ transform: `translateY(${px(shut.icons[i] - open.icons[i], 0, e)})` })]),
+    ...[...rail.querySelectorAll('button span, .rail-group')].map(el => [el, (e, r) => ({ opacity: r })]),
+    // the settings: the nearer to the clicked icon, the sooner
+    ...rows.map(({ el, away }) => [el, (e, r) => { const t = easeOut((r - .12 - .43 * away / far) / .45); return { opacity: t, transform: `translateX(${-28 * (1 - t)}px)` }; }]),
+  ];
+}
+function foldFrame() { for (const [el, at] of FOLD.parts) Object.assign(el.style, at(FOLD.edge, FOLD.rows)); }
+function foldRelease() {
+  for (const [el, at] of FOLD.parts) for (const k in at(0, 0)) el.style[k] = '';
+  FOLD.parts = [];
+}
+// the map's box gets narrower or wider on its left: the same place stays at the same spot on the screen
+function foldMap(by) { map.cx += by / 2 / map.scale; map._draw(); }
+
 function foldPanel(on) {
-  if (on) document.documentElement.setAttribute('data-panel', 'folded');
-  else document.documentElement.removeAttribute('data-panel');
+  const tab = document.querySelector('.panel-main > .tab.on'), moving = FOLD.raf !== 0;
+  if (panelFolded() === on && !(moving && tab !== FOLD.tab)) return;
+  cancelAnimationFrame(FOLD.raf);
+  FOLD.open = !on; FOLD.tab = tab;
   const b = $('panelToggle');
   b.setAttribute('aria-expanded', String(!on));
   b.title = (on ? 'Show' : 'Fold') + ' the setup panel (Ctrl+B)';
-  try { localStorage.setItem('arht.panel', on ? 'folded' : 'open'); } catch (e) { /* private window */ }
+  foldRelease();
+  FOLD.parts = foldParts(tab);
+  foldFrame();
+  if (!moving && on) foldMap(-FOLD.travel);
+  const { edge, rows } = FOLD, to = on ? 0 : 1, ms = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : on ? FOLD.foldMs : FOLD.openMs;
+  let start = 0;
+  const step = now => {
+    start ||= now;
+    const t = ms ? Math.min(1, (now - start) / ms) : 1;
+    FOLD.edge = edge + (to - edge) * easeOut(on ? t : t * 1.7);
+    FOLD.rows = rows + (to - rows) * t;
+    if (t < 1) { foldFrame(); FOLD.raf = requestAnimationFrame(step); return; }
+    FOLD.raf = 0;
+    foldRelease();
+    if (on) document.documentElement.setAttribute('data-panel', 'folded'); else document.documentElement.removeAttribute('data-panel');
+    if (!on) foldMap(FOLD.travel);
+  };
+  if (ms) FOLD.raf = requestAnimationFrame(step); else step(1);
 }
 
 function bindUI() {
@@ -2772,7 +2838,6 @@ function bindUI() {
     if (fit) { $('palette').value = fit.path; showFrame(); }
   };
   for (const id of ['olOn', 'olTowers', 'olMergers', 'olRate', 'olArea', 'olStart', 'olEnd', 'olPush', 'olRadius', 'olTexture']) $(id).onchange = onAutoChange;
-  foldPanel(panelFolded());
   $('panelToggle').onclick = () => foldPanel(!panelFolded());
   document.querySelectorAll('.tabs button').forEach(b => b.onclick = e => {
     // a click by hand on the open tab folds the panel; the page's own links to a tab always open it
