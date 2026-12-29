@@ -11,7 +11,7 @@
 // [{ id, ver, mesh }] for render.js setBuildings); the damage builds again only the parts it reached and repacks
 // only their chunks.  Built a few ms at a time (the frame goes on in between).
 const Scenery = (() => {
-  const NEAR_MESH = 650, NEAR = 450, TREE_KM = 3.4, CELL = 32, B_FETCH_KM = 7, B_REFETCH_KM = 2.2, CHUNK = 750;
+  const NEAR_MESH = 650, NEAR = 450, TREE_KM = 3.4, TRUNK_M = 1200, CELL = 32, B_FETCH_KM = 7, B_REFETCH_KM = 2.2, CHUNK = 750;
   const SLICE_MS = 5, TREE_DMG_MS = 2500;
   const PER_M2 = { 10: 1 / 38, 20: 1 / 220, 30: 1 / 2500, 50: 1 / 450, 60: 1 / 6000, 90: 1 / 160, 95: 1 / 60, 100: 1 / 4000 };
   const st = {
@@ -416,11 +416,11 @@ const Scenery = (() => {
   // around the car (world m), out of the close-up land cover (Land.cover); terrain(x, y) m.  True when the trees
   // changed (render.js setTrees them): made again when the car has gone on or the land, buildings or roads changed;
   // in between, the damage (and a new gas station) changes the ones it reaches in place.
-  function updateTrees(x, y, terrain, budget) {
+  function updateTrees(x, y, terrain, budget, trunksOnly = false) {
     const lc = Land.cover();
     if (!lc) return false;
     const now = performance.now();
-    const k = `${lc.box.join(',')}/${st.bShapeGen}/${Roads.state.gen}/${budget}`;
+    const k = `${lc.box.join(',')}/${st.bShapeGen}/${Roads.state.gen}/${budget}/${trunksOnly}`;
     const moved = Math.hypot(x - st.treeOrigin[0], y - st.treeOrigin[1]) > 900;
     if ((k === st.treeKey && !moved) || now - st.treeAt < 2500) return treeEdits(now);
     st.treeKey = k; st.treeAt = now;
@@ -429,11 +429,19 @@ const Scenery = (() => {
     const [bx0, by0, bx1, by1] = lc.box.map(v => v * 1000), dx = (bx1 - bx0) / lc.W, dy = (by1 - by0) / lc.H;
     const out = new Float32Array(budget * 6), aux0 = new Float32Array(budget * 4), tr0 = [], trunks = new Map();
     let n = 0;
-    const R = TREE_KM * 1000;
+    const R = trunksOnly ? TRUNK_M : TREE_KM * 1000;
     const i0 = Math.max(0, Math.floor((x - R - bx0) / dx)), i1 = Math.min(lc.W - 1, Math.ceil((x + R - bx0) / dx));
     const j0 = Math.max(0, Math.floor((by1 - (y + R)) / dy)), j1 = Math.min(lc.H - 1, Math.ceil((by1 - (y - R)) / dy));
     const fill = budget / 70000;
     const fine = !!(window.Damage && Damage.state.fine.size);
+    const lodAt = r => (r < NEAR ? 1 : (NEAR / r) ** 2), per0 = dx * dy * Math.min(1, fill * 1.4);
+    // more than the budget (thick forest): thinned alike on every side -- filled from the north, it ran out before the south
+    let all = 0;
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      const per = PER_M2[lc.a[j * lc.W + i]], r = per ? Math.hypot(bx0 + (i + 0.5) * dx - x, by1 - (j + 0.5) * dy - y) : 0;
+      if (per && r <= R) all += per * per0 * lodAt(r);
+    }
+    const thin = Math.min(1, 0.98 * budget / Math.max(1, all));
     for (let j = j0; j <= j1 && n < budget; j++) {
       for (let i = i0; i <= i1 && n < budget; i++) {
         const c = lc.a[j * lc.W + i], per = PER_M2[c];
@@ -441,8 +449,8 @@ const Scenery = (() => {
         const px = bx0 + (i + 0.5) * dx, py = by1 - (j + 0.5) * dy;
         const r = Math.hypot(px - x, py - y);
         if (r > R) continue;
-        const lod = r < NEAR ? 1 : (NEAR / r) ** 2;
-        const want = per * dx * dy * lod * Math.min(1, fill * 1.4);
+        const lod = lodAt(r);
+        const want = per * per0 * lod * thin;
         const gi = Math.round(px / dx), gj = Math.round(py / dy);
         let m = Math.floor(want) + (hash(gi, gj, 1) < want - Math.floor(want) ? 1 : 0);
         for (let t = 0; t < m && n < budget; t++) {
@@ -463,7 +471,7 @@ const Scenery = (() => {
           aux0[4 * n] = hgt0; aux0[4 * n + 1] = crown0; aux0[4 * n + 2] = r80; aux0[4 * n + 3] = r81;
           // its trunk solid for the car (when tall, not too far): kept even when broken low, then not solid (r 0),
           // so the damage can change it in place
-          if (hgt0 > 6 && Math.hypot(tx - x, ty - y) < 1200) {
+          if (hgt0 > 6 && Math.hypot(tx - x, ty - y) < TRUNK_M) {
             const kk = key(Math.floor(tx / 8), Math.floor(ty / 8));
             let l = trunks.get(kk);
             if (!l) trunks.set(kk, l = []);

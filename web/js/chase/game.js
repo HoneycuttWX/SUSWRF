@@ -1649,7 +1649,8 @@ const Chase = (() => {
       WorldLink.update(act, Render.terrain);
     }
     groundTrack(act, now);
-    if (!st.waitGround && Scenery.updateTrees(act.p[0], act.p[1], Render.terrain, TREE_BUDGET[lite && st.vis.trees === 'full' ? 'light' : st.vis.trees] || 0)) {
+    // (the detailed map draws trees of its own: only the near trunks then, for the debris a tornado throws up, hitProbe)
+    if (!st.waitGround && Scenery.updateTrees(act.p[0], act.p[1], Render.terrain, TREE_BUDGET[lite && st.vis.trees === 'full' ? 'light' : st.vis.trees] || 0, detailed() && WorldLink.ready())) {
       const ss = Scenery.state;
       Render.setTrees(ss.trees, ss.treeN, ss.treeNear, ss.treeOrigin);
     }
@@ -3534,7 +3535,7 @@ const Chase = (() => {
       }
       if (e.button === 0 && lockWanted() && document.pointerLockElement !== hudEl) { mouseLock(); return; }
       if (document.pointerLockElement === hudEl) return;
-      drag = { x: e.clientX, y: e.clientY, look: st.cam.look, pitch: st.cam.pitch }; st.cam.lookHeld = true;
+      drag = { x: e.clientX, y: e.clientY }; st.cam.lookHeld = true;
     });
     hudEl.addEventListener('dblclick', e => { const [x, y] = local(e); if (!ruler.on && inMap(x, y) && !mapBtnAt(x, y)) st.mmPan = null; });
     // right-click on the minimap: go there (with the ruler on: clear it)
@@ -3563,8 +3564,10 @@ const Chase = (() => {
       // (a spectator's free camera looks as a first-person view, its tornado cam swings as the chase view; both further)
       const sf = st.spec && st.spec.mode !== 'follow' && specView() === null;
       const fp = sf ? st.spec.mode === 'free' : fpView(), zScale = lookK() / Math.max(1, st.cam.zoom || 1);
-      st.cam.look = drag.look - (e.clientX - drag.x) * 0.006 * zScale;
-      st.cam.pitch = Math.max(sf ? -1.45 : -0.6, Math.min(sf ? 1.45 : 0.9, drag.pitch + (fp ? -1 : 1) * (e.clientY - drag.y) * 0.004 * zScale));
+      // (by each move, not from where the drag began: a view switched in the middle of one starts straight ahead)
+      st.cam.look -= (e.clientX - drag.x) * 0.006 * zScale;
+      st.cam.pitch = Math.max(sf ? -1.45 : -0.6, Math.min(sf ? 1.45 : 0.9, st.cam.pitch + (fp ? -1 : 1) * (e.clientY - drag.y) * 0.004 * zScale));
+      drag.x = e.clientX; drag.y = e.clientY;
     });
     window.addEventListener('mouseup', () => {
       if (mapDrag && ruler.on && !st.cinema && !mapDrag.moved && mapDrag.btn === 0 && st.mmRect) rulerAdd(mapDrag.lx, mapDrag.ly);   // a click, not a drag
