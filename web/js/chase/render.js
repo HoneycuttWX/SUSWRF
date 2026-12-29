@@ -4990,7 +4990,10 @@ ${pass === 'near' ? `    float th = float[7](0.02, 0.05, 0.02, 0.012, 0.17, 0.4,
     return cellN.map(v => 1 / v);
   }
   function occBuild(slot, tex, n, b, top, all) {
-    const { G } = all, B = OCC.B, bx = Math.ceil(n.nx / B), by = Math.ceil(n.ny / B), bz = Math.ceil(n.nz / B);
+    const { G } = all, B = OCC.B, bx = Math.ceil(n.nx / B), by = Math.ceil(n.ny / B);
+    // (in whole draws of M layers, the ones over the top empty: Direct3D makes a program anew for every number of layers
+    // it writes, and with fewer than the start had made ready the game stood still for 2 s)
+    const bz = Math.ceil(n.nz / B / occ.M) * occ.M;
     const span = [b[2] - b[0], b[3] - b[1], top], dims = [n.nx, n.ny, n.nz], isMain = slot === 4;
     const cellKm = span[0] / n.nx / G.k, A = occ.a[slot], Bt = occ.b[slot];
     for (const t of [A, Bt]) { alloc3D(t, gl.RG8, bx, by, bz, gl.RG, gl.UNSIGNED_BYTE, null); }
