@@ -1634,6 +1634,7 @@ function refineBase(m, n, lum) {
   return m;
 }
 
+// the picture's pixels; null: there is none here, undefined: it could not be fetched now
 async function fetchPixels(url, size) {
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
@@ -1646,7 +1647,7 @@ async function fetchPixels(url, size) {
       return ctx.getImageData(0, 0, size, size).data;
     } catch { await sleep(600 * (attempt + 1)); }
   }
-  return null;
+  return undefined;
 }
 function validFraction(px, byAlpha) {
   let ok = 0, n = 0;
@@ -1669,6 +1670,7 @@ async function unwhite(photo, source, tx, ty, size) {
   if (!alt || validFraction(alt, false) < 0.5 || whiteFraction(alt) > whiteFraction(photo) - 0.1) return [photo, source];
   return [alt, 'Esri'];
 }
+// null: no photo of this place; throws when one could not be fetched now (or its mosaics are not registered yet)
 async function buildImagery(tx, ty, lod, img) {
   const ids = img.ids, path = `tiles/WebMercatorQuad/${Z}/${tx}/${ty}`;
   const naipPhoto = s => ids.naip && `${PC}${ids.naip}/${path}@${s}x.jpg?collection=naip&assets=image&asset_bidx=image%7C1%2C2%2C3`;
@@ -1677,14 +1679,16 @@ async function buildImagery(tx, ty, lod, img) {
   const s2Photo = s => ids.s2 && `${PC}${ids.s2}/${path}@${s}x.jpg?collection=sentinel-2-l2a&assets=visual&nodata=0`;
   const s2Ndvi = ids.s2 && `${PC}${ids.s2}/${path}@2x.png?collection=sentinel-2-l2a&assets=B08&assets=B04&expression=${enc('(B08-B04)/(B08+B04)')}&asset_as_band=true&rescale=-1%2C1`;
   const wc = ids.wc && `${PC}${ids.wc}/${path}@1x.png?collection=esa-worldcover&assets=map`;
-  const get = (url, size) => url ? fetchPixels(url, size) : Promise.resolve(null);
+  let missed = !ids.naip && !ids.s2;
+  const get = async (url, size) => { const px = url ? await fetchPixels(url, size) : null; if (px === undefined) missed = true; return px || null; };
+  const none = () => { if (missed) throw new Error('photo failed'); return null; };
 
   if (lod !== 1) { // far tiles: just a low-res photo
     let photo = img.us ? await get(naipPhoto(1), 256) : null;
     let source = 'NAIP';
     if (!photo || validFraction(photo, false) < 0.5) { photo = await get(s2Photo(1), 256); source = 'Sentinel-2'; }
     [photo, source] = await unwhite(photo, source, tx, ty, 256);
-    if (!photo) return null;
+    if (!photo) return none();
     for (let i = 3; i < photo.length; i += 4) photo[i] = 128;
     return { photo: new Uint8Array(photo.buffer), photoSize: 256, source };
   }
@@ -1697,7 +1701,7 @@ async function buildImagery(tx, ty, lod, img) {
   }
   if (!cls || validFraction(cls, true) < 0.5) { cls = await get(wc, 256); clsKind = 'wc'; }
   [photo, source] = await unwhite(photo, source, tx, ty, size);
-  if (!photo) return null;
+  if (!photo) return none();
 
   const mat = new Uint8Array(N * N), code = new Uint8Array(N * N);
   const ps = size / N;
@@ -2921,8 +2925,12 @@ function detectTrees(im, ctx, H0, c, tileSize, lat, lon, gx0, gz0) {
 
 // ------------------------------------------------ entry
 onmessage = async e => {
-  const { id, tx, ty, lod, tileSize, ox, oz, url, img, lms } = e.data;
-  const imageryP = img ? buildImagery(tx, ty, lod, img).catch(() => null) : Promise.resolve(null);
+  // photoOnly: a tile the page has, whose photo failed before (its trees need the ground worked out again, though)
+  const { id, tx, ty, lod, tileSize, ox, oz, url, img, lms, photoOnly } = e.data;
+  let again = false;
+  const imageryP = img ? buildImagery(tx, ty, lod, img).catch(() => { again = true; return null; }) : Promise.resolve(null);
+  const noPhoto = () => postMessage({ type: 'imagery', id, ok: false, again, photoOnly, tx, ty, lod });
+  if (photoOnly && !await imageryP) { noPhoto(); return; }
   const c = tileSize / 256;
   let ctx = null, H0 = null, bctx = null;
   try {
@@ -2983,19 +2991,19 @@ onmessage = async e => {
     const junc = new Float32Array(conn.junctions), stops = new Float32Array(conn.stops), rings = new Float32Array(conn.rings);
     transfer.push(junc.buffer, stops.buffer, rings.buffer);
     if (structures) transfer.push(...Object.values(structures.mesh).map(a => a.buffer), structures.col.buffer);
-    postMessage({ type: 'terrain', id, ok: true, tx, ty, lod, H, terrain, roads: roadMesh, segs, water: waterOut, junc, stops, rings, structures }, transfer);
+    if (!photoOnly) postMessage({ type: 'terrain', id, ok: true, tx, ty, lod, H, terrain, roads: roadMesh, segs, water: waterOut, junc, stops, rings, structures }, transfer);
   } catch (err) {
-    postMessage({ type: 'terrain', id, ok: false, tx, ty, lod, error: String(err) });
+    if (photoOnly) { again = true; noPhoto(); } else postMessage({ type: 'terrain', id, ok: false, tx, ty, lod, error: String(err) });
     return;
   }
-  if (bctx) {
+  if (bctx && !photoOnly) {
     try {
       const b = buildBuildings(bctx.layers, await bctx.usaP, bctx.H, c, tileSize, lms);
       if (b) postMessage({ type: 'buildings', id, tx, ty, ...b }, [...(b.mesh ? Object.values(b.mesh).map(a => a.buffer) : []), b.foot.buffer, b.footOff.buffer]);
     } catch (err) { postMessage({ type: 'log', msg: 'buildings failed ' + err }); }
   }
   const im = await imageryP;
-  if (!im) return;
+  if (!im) { noPhoto(); return; }
   let trees = null;
   if (im.mat) {
     const lat = Math.atan(Math.sinh(Math.PI * (1 - 2 * (ty + 0.5) / NT))) * 180 / Math.PI;
@@ -3005,5 +3013,5 @@ onmessage = async e => {
   const transfer = [im.photo.buffer];
   for (const k of ['wa', 'wb', 'wc', 'mat', 'code']) if (im[k]) transfer.push(im[k].buffer);
   if (trees) transfer.push(trees.buffer);
-  postMessage({ type: 'imagery', id, tx, ty, lod, ...im, trees }, transfer);
+  postMessage({ type: 'imagery', id, photoOnly, tx, ty, lod, ...im, trees }, transfer);
 };
