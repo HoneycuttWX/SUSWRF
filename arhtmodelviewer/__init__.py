@@ -27,6 +27,7 @@ os.environ.setdefault("MPLCONFIGDIR", str(_CACHE / "matplotlib"))
 _TABLES = PROJECT / "runtime" / "tables"
 os.environ.setdefault("GPUWM_THOMPSON_TABLE_ROOT", str(_TABLES / "thompson"))
 os.environ.setdefault("GPUWM_THOMPSON_FORK_TABLE_ROOT", str(_TABLES / "thompson-wrf39-noaa"))
+os.environ.setdefault("GPUWM_THOMPSON_HAIL_TABLE_ROOT", str(_TABLES / "thompson-wrf461-hail"))
 os.environ.setdefault("GPUWM_TEMPO_TABLE_ROOT", str(_TABLES / "tempo-v3"))
 os.environ.setdefault("GPUWM_ISHMAEL_TABLE_ROOT", str(_TABLES / "ishmael"))
 os.environ.setdefault("GPUWM_GENERATED_TABLE_ROOT", str(_TABLES / "generated"))

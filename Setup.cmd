@@ -6,7 +6,7 @@ rem %LOCALAPPDATA%\ARHT-MODEL\runtime: a new version only installs what it chang
 rem   - with an NVIDIA card: ArWen's GPU core, CuPy and CUDA 12 (requirements.txt, about 3 GB), then a GPU test;
 rem   - without one (AMD, Intel, no graphics card), or "Setup.cmd cpu": ArWen on the processor
 rem     (requirements-cpu.txt, about 0.4 GB), then a CPU test.
-rem Then the Thompson, Jensen-ISHMAEL microphysics lookup tables (~800 MB, GPU only: the CPU backend runs without them);
+rem Then the Thompson, Jensen-ISHMAEL microphysics lookup tables (~1.7 GB, GPU only: the CPU backend runs without them);
 rem "Setup.cmd tempo" also gets TEMPO's (~930 MB).  Running it again only fetches what is missing.
 rem "Atmos-WRF.cmd" runs this by itself on the first start.
 setlocal
@@ -110,7 +110,7 @@ echo Testing the GPU ...
 rem --- microphysics lookup tables into runtime\tables (gpuwm checks each file's SHA-256); without them
 rem     runs still work, on the built-in core with Milbrandt-Yau
 echo.
-echo Downloading the microphysics lookup tables ^(Thompson, Jensen-ISHMAEL, about 800 MB^) ...
+echo Downloading the microphysics lookup tables ^(Thompson, Jensen-ISHMAEL, about 1.7 GB^) ...
 "%RT%\venv\Scripts\python.exe" -m arhtmodelviewer.tables %TEMPO% || set "TABLESFAILED=1"
 if defined TABLESFAILED echo The tables did not all download ^(see above^). The viewer still works without them;
 if defined TABLESFAILED echo run Setup.cmd again later to fetch the rest.
