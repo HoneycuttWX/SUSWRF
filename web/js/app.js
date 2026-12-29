@@ -339,7 +339,7 @@ function readSetupFromForm() {
   s.physics = { coriolis: $('optCor').checked, surface_drag: $('optDrag').checked, z0: 0.1,
     mp_physics: +$('physMp').value, suite: $('physSuite').value || null, les: $('optLes').checked,
     weno_scalars: $('optWeno').checked,
-    soil_moisture: Math.min(0.45, Math.max(0.02, +$('soilMoist').value || 0.25)), vegetation: +$('vegFrac').value };
+    soil_moisture: Math.min(0.45, Math.max(0.02, +($('soilMoist').value || 0.25))), vegetation: +$('vegFrac').value };
   s.engine = { ...(s.engine || {}), steady_environment: $('optSteady').checked, overlap_nests: $('overlapNests').checked };
   s.speed_target = speedTargetAsk();
   s.realtime_chase = realtimeAsk();

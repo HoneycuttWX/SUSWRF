@@ -1650,10 +1650,7 @@ const Chase = (() => {
     }
     groundTrack(act, now);
     // (the detailed map draws trees of its own: only the near trunks then, for the debris a tornado throws up, hitProbe)
-    if (!st.waitGround && Scenery.updateTrees(act.p[0], act.p[1], Render.terrain, TREE_BUDGET[lite && st.vis.trees === 'full' ? 'light' : st.vis.trees] || 0, detailed() && WorldLink.ready())) {
-      const ss = Scenery.state;
-      Render.setTrees(ss.trees, ss.treeN, ss.treeNear, ss.treeOrigin);
-    }
+    if (!st.waitGround) sceneryTrees(act, lite, detailed() && WorldLink.ready());
     if (st.box) Land.want(st.box, st.vis.base, { x: act.p[0] / 1000, y: act.p[1] / 1000 }, (x, y) => Render.terrain(x * 1000, y * 1000) / 1000);
     const pose = sp || st.riding ? c : c.renderPose((c.acc + Math.max(0,performance.now()-st.physicsAt)/1000) / CarPhys.DT);
     const view = camera(dt,pose);
@@ -3156,7 +3153,14 @@ const Chase = (() => {
     (t || document.body).dispatchEvent(ev);
     if (ev.defaultPrevented) e.preventDefault();
   }
+  function sceneryTrees(act, lite, trunksOnly) {
+    if (!Scenery.updateTrees(act.p[0], act.p[1], Render.terrain, TREE_BUDGET[lite && st.vis.trees === 'full' ? 'light' : st.vis.trees] || 0, trunksOnly)) return;
+    const ss = Scenery.state;
+    Render.setTrees(ss.trees, ss.treeN, ss.treeNear, ss.treeOrigin);
+  }
   function photo(withHud) {
+    // (a photo is drawn without the detailed map: all the trees for it, not only the near trunks)
+    if (!st.waitGround && detailed() && WorldLink.ready()) { Scenery.state.treeAt = -1e9; sceneryTrees(activeActor(), false, false); }
     const q = st.vis, keep = { scale: q.scale, blend: q.blend };
     Object.assign(q, { scale: 1, blend: 0 });
     const view = camera(0), c = st.car;

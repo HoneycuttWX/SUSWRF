@@ -985,7 +985,10 @@ class Simulation:
             self._add_radar(r)
         # air masses first: every patch (the storm starts' too) is built with them
         for b in s.get("boundaries", []) or []:
-            self.boundaries.append(self._new_boundary(b))
+            try:
+                self.boundaries.append(self._new_boundary(b))
+            except ValueError as exc:                # (an edited or damaged setup: the run goes on without it)
+                self.engine.note("boundary", f"a saved boundary was left out: {exc}")
         if self.synoptic is not None:
             # the simulated atmosphere is the air everywhere: drawn fronts, the warm-sector texture and the
             # hodograph brushes would be a second, conflicting one

@@ -56,7 +56,7 @@ def _line(a, axis: int, lo: int, hi: int, op: int, w):
     out = cp.empty_like(a)
     outer, inner = int(np.prod(a.shape[:axis], dtype=np.int64)), int(np.prod(a.shape[axis + 1:], dtype=np.int64))
     i = np.int32
-    _kernel()(((a.size + 255) // 256 * 256,), (256,),
+    _kernel()(((a.size + 255) // 256,), (256,),          # (the grid is in blocks of 256 threads)
               (a, out, w, i(outer), i(a.shape[axis]), i(inner), i(lo), i(hi), i(op)))
     return out
 
