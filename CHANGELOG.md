@@ -1,3 +1,17 @@
+# 3.5.4.4 | Faster tornado zooms
+
+### Runs
+
+- Tornado zooms run faster with the same results. A High zoom took about 11 % less time per step on an RTX 4070 Ti, and a run with one storm and no zoom about 5 % less.
+- The results did not change. Every model value matched 3.5.4.3 exactly in test runs of three storms, with zooms from High down to 1 m.
+- If a later version of ArWen does not fit the faster code, the run goes back to the old way by itself.
+
+### Known limits
+
+- The speedup is for NVIDIA cards. AMD cards and processor mode run as before.
+- It has been timed on one card only, an RTX 4070 Ti.
+- Hurricane, winter and fire runs have not been tested with this version.
+
 # 3.5.4.3 | Steadier cars and fewer freezes
 
 ### Chase mode
