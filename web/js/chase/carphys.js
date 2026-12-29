@@ -387,7 +387,9 @@
         if (pen <= 0) continue;
         const vp = add(this.v, cross(this.w, sub(p, this.p)));
         const vn = dot(vp, g.n);
-        const Fn = Math.max(0, 9 * S.mass * 12 * pen - S.mass * 2.5 * vn);
+        // (the push fades as the body comes out at 2-4 m/s: ground that rose under the car, or a step driven into,
+        // sets it on top instead of throwing it -- 1 m threw it 9 m up, 4 m 190)
+        const Fn = Math.max(0, 9 * S.mass * 12 * pen * clamp((4 - vn) / 2, 0, 1) - S.mass * 2.5 * vn);
         const vt = sub(vp, scl(g.n, vn)), vtl = len(vt);
         const Ff = vtl > 1e-3 ? scl(vt, -Math.min(0.6 * Fn, S.mass * 3 * vtl) / vtl) : [0, 0, 0];
         apply(add(scl(g.n, Fn), Ff), p);
