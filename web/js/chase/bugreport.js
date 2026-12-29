@@ -8,7 +8,7 @@
 // Page errors keep the script, the line and those words that are in WORDS; any other word (it could be a name or a
 // folder) becomes "…" and any number "#".
 const BugReport = (() => {
-  const VERSION = '3.5.2';                        // (tests/bugreport.cjs: the same as CHANGELOG.md's first line)
+  const VERSION = '3.5.3';                        // (tests/bugreport.cjs: the same as CHANGELOG.md's first line)
   const KEEP = 20, PNG_MAX = 6e6;                   // errors kept; bytes of picture above which it is a JPEG
   const WORDS = new Set((`a an and are argument arguments array as assignment at attribute audio be bigint bind bloom boolean buffer bytes call called
     cannot canvas car cars chase clear cloud clouds code compile compiled complete connection const context convert could create data debris decal declaration
@@ -79,7 +79,7 @@ const BugReport = (() => {
   // (only what a graphics driver's own string looks like: known makers, its plain characters)
   function card(name) {
     const s = String(name || '').slice(0, 160);
-    return /nvidia|geforce|amd|radeon|intel|apple|qualcomm|adreno|mali|microsoft|swiftshader|llvmpipe|mesa/i.test(s) && /^[\w (),.+\-\/\[\]]*$/.test(s.replace(/\((R|TM)\)|®|™/g, '')) && !/[a-z]:[\\/]|users|home/i.test(s) ? s : 'not told';
+    return /nvidia|geforce|amd|radeon|intel|apple|qualcomm|adreno|mali|microsoft|swiftshader|llvmpipe|mesa/i.test(s) && /^[\w (),.+\-\/\[\]]*$/.test(s.replace(/\((R|TM)\)|®|™/g, '').replace('ANGLE Metal Renderer: ', '')) && !/[a-z]:[\\/]|users|home/i.test(s) ? s : 'not told';
   }
   function facts(src) {
     const { st = {}, render: R, gl, vis0, options, ua, view, dpr } = src, run = st.run || {}, S = [];
@@ -96,7 +96,10 @@ const BugReport = (() => {
     G.push(['Browser', browser(ua)], ['Picture size', view ? `${num(view.width)} x ${num(view.height)}` : null], ['Pixels per point', num(dpr, 2)], ['Frames a second', num(st.fps, 1)]);
     const ask = f => { try { return f(); } catch (e) { return null; } }, t = R && R.temporalStats && ask(() => R.temporalStats()), ms = R && R.gpuMs && ask(() => R.gpuMs()), log = R && R.startLog && ask(() => R.startLog());
     G.push(['GPU time of a frame', num(ms, 2) ? `${num(ms, 2)} ms` : null]);
-    if (t) G.push(['Temporal clouds running', t.active ? 'yes' : 'no'], ['Temporal clouds gave up', t.fallback ? 'yes' : 'no'], ['Cloud picture size', num(t.lw) ? `${num(t.lw)} x ${num(t.lh)}` : null], ['Temporal clouds say', t.reason ? words(t.reason) : null]);
+    const d = R && R.drawn && ask(() => R.drawn());
+    if (d) G.push(['GPU timer', d.timer === true ? 'yes' : 'no'], ['GPU timer\'s own last reading', d.timer === true && num(d.timerMs, 2) ? `${num(d.timerMs, 2)} ms` : null], ['Time between frames', num(d.frameMs, 1) ? `${num(d.frameMs, 1)} ms` : null],
+      ['Drawn inside at', num(d.w) ? `${num(d.w)} x ${num(d.h)}` : null], ['Render scale now', num(d.scale, 3)], ['Raindrops and hail drawn', num(d.drops)], ['Fine grids shown', num(d.nests)], ['Nearest tornado', num(d.tornadoKm, 1) === null ? 'none' : `${num(d.tornadoKm, 1)} km`]);
+    if (t) G.push(['Temporal clouds running', t.active ? 'yes' : 'no'], ['Temporal clouds switched on by themselves', st.tcHelp === true ? 'yes' : 'no'], ['Temporal clouds gave up', t.fallback ? 'yes' : 'no'], ['Cloud picture size', num(t.lw) ? `${num(t.lw)} x ${num(t.lh)}` : null], ['Temporal clouds say', t.reason ? words(t.reason) : null]);
     if (log) for (const [k, label] of [['temporalLinked', 'temporal clouds compiled'], ['temporalWarm', 'temporal clouds ready'], ['clearAirWarm', 'clear air ready'], ['main', 'main clouds compiled'], ['ready', 'all ready']])
       if (num(log[k]) !== null) G.push([`Start: ${label}`, `${(log[k] / 1000).toFixed(1)} s`]);
     S.push(['Graphics', G]);

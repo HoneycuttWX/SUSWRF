@@ -37,10 +37,11 @@ def _step(a, b, x):
     return t * t * (3 - 2 * t)
 
 
-def storm(X, Y, Z, dx, t, k, twin=False, wrap=False):
+def storm(X, Y, Z, dx, t, k, twin=False, wrap=False, soak=0.0):
     """Cloud, rain (g/kg) and ground-relative wind (m/s) at world m, model time t, vortex strength k (0 .. 1),
     as a grid of dx m can hold them.  twin: a second, weaker vortex TWIN m from the first (condensate and wind).
-    wrap: rain round three quarters of the tornado, close in."""
+    wrap: rain round three quarters of the tornado, close in.
+    soak: g/kg of widespread rain out to 9 km, thin enough to see kilometres through."""
     import cupy as cp
     x, y = X - MOTION[0] * t, Y - MOTION[1] * t
     vx, vy = x - 0.25 * Z, y - 0.25 * Z                            # leaning northeast with height
@@ -84,6 +85,7 @@ def storm(X, Y, Z, dx, t, k, twin=False, wrap=False):
     if wrap:
         away = cp.abs(cp.angle(cp.exp(1j * (ang - WRAP_GAP))))                     # from the gap in the curtain, rad
         h = cp.maximum(h, 4.0 * cp.exp(-((cp.hypot(x, y) - 750.0) / 260.0) ** 2) * _step(0.5, 1.0, away) * (1 - _step(2000, 4000, Z)))
+    if soak: h = cp.maximum(h, soak * (1 - _step(7e3, 11e3, cp.hypot(x, y))) * (1 - _step(3500, 5500, Z)))
     pr = cp.maximum(h, ff) * cp.clip(1 + 0.45 * n, 0.1, 2.5)
     q = cp.where(q < 1e-5, 0, q)
     inflow = 0.25 * vt * cp.exp(-Z / 250.0)
@@ -202,6 +204,9 @@ def scenes(real=None):
     # the low sun behind a fast pan / the drive: every frame (short dashes at the horizon come and go)
     S['tv_lowpan'] = dict(snaps=run(1, .85), shots=list(range(40, 100)), frames=110)
     S['tv_lowdrive'] = dict(snaps=run(1, .85), shots=list(range(50, 80)), frames=90)
+    # inside the forward flank's rain and hail with the rain-wrapped tornado ahead (a slow Mac's bug report), and the storm from 30 km
+    S['soak'] = dict(snaps=run(2, .85, wrap=lambda i: True, soak=lambda i: .5), shots=runs, frames=130)
+    S['far30'] = dict(snaps=run(1, .85), shots=three(60), frames=90)
     for i, p in enumerate(real or []):
         S[f'real{i}'] = dict(snaps=[(0, dict(real=str(p)), 0)], shots=three(40, 100), frames=120)
     return S

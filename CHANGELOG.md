@@ -1,3 +1,23 @@
+# 3.5.3 | Faster chase mode in heavy rain
+
+### Chase mode
+
+- Clouds and rain take less work to draw. On an RTX 4070 Ti, a frame takes about 20 % less graphics card time inside heavy rain and close to a tornado. The picture looks the same. Storms far away cost the same as before.
+- **Temporal clouds when slow** is a new setting under Quality, on by default. If Temporal clouds are off and the graphics card stays too slow for 5 seconds, even at the lowest dynamic resolution, they switch on at Balanced until you leave the page. A message tells you when it happens. Set it to Off to stop this.
+- Dynamic resolution no longer drops because of a graphics card timer that reads too high, as one Mac's did.
+- The bug report now names Apple graphics cards. It also lists the size the picture is really drawn at, the frame time, the raindrops drawn and the distance to the nearest tornado.
+
+### Model
+
+- More microphysics schemes to pick from: Thompson with 2-moment graupel and hail, more versions of P3, and Jensen-ISHMAEL. Setup downloads the Jensen-ISHMAEL tables too, so the tables are now about 800 MB.
+- Every grid size takes two more acoustic steps per time step.
+- ArWen is updated to 3.1.2.
+
+### Known limits
+
+- The speed was measured on Windows with an NVIDIA card. It has not been tested on a Mac yet.
+- In a browser without a graphics card timer, a slow processor or a 30 Hz screen can also switch Temporal clouds on.
+
 # 3.5.2 | Wildfires, snow and a folding setup panel
 
 Snow and fire each have their own tab. Both are still being tested, and they stay off unless you turn them on.

@@ -27,6 +27,22 @@ module.exports = ({ Player, sleep, step, ctl, near, opt, med, log, report }) => 
       step('health', await p.health());
       return [p];
     },
+    // Temporal clouds when slow: Off, on a picture too large for its frame time; not with its own setting off, nor in time
+    async slow() {
+      const p = new Player('host', opt.port + 1), heavy = { fpsCap: '240', nestStep: '1' }, light = { fpsCap: '60', nestStep: '2' };
+      await p.open(`http://127.0.0.1:${opt.port}/chase`, { vis: { temporal: 'off', dynRes: 'on', ...light } }); await p.start();
+      const now = async name => { const d = await p.eval(`(()=>{const t=Render.temporalStats(),o=document.querySelector('[data-k=temporal]');return {over:Math.round(Render.overFor()),ms:+Render.gpuMs().toFixed(2),scale:Render.drawn().scale,help:!!Chase.st.tcHelp,active:!!(t&&t.active),mode:t&&t.mode,setting:Chase.st.vis.temporal,menu:o.options[o.selectedIndex].textContent,fps:+Chase.st.fps.toFixed(1),errors:__ts.errors.length}})()`); step(name, d); return d; };
+      const ok = (c, what) => { if (!c) throw new Error('slow: ' + what); };
+      await sleep(8000); let d = await now('in time'); ok(!d.help && !d.active, 'switched on though in time');
+      await set(p, { temporalAuto: 'off', ...heavy }); await size(p, 5120, 2880); await p.until('Render.overFor()>6000', 20000, 'a load this GPU cannot keep up with');
+      d = await now('too slow, its setting off'); ok(!d.help && !d.active, 'switched on against the setting');
+      await set(p, { temporalAuto: 'on' }); await p.until(`(t=>t&&t.active)(Render.temporalStats())`, 60000); await sleep(2500); d = await now('too slow');
+      ok(d.help && d.mode === 'balanced' && d.setting === 'off' && /Balanced now/.test(d.menu), 'not switched on'); await p.shot('slow_on');
+      await set(p, light); await size(p, 1280, 720); await sleep(4000); d = await now('in time again'); ok(d.active, 'not kept');
+      await set(p, { temporalAuto: 'off' }); await sleep(1000); d = await now('its setting off'); ok(!d.active, 'still on');
+      step('health', await p.health());
+      return [p];
+    },
     async endure() {
       const p = new Player('host', opt.port + 1);
       await p.open(`http://127.0.0.1:${opt.port}/chase`); await p.start(); await ctl(p, { paused: false, speed: 2, loop: false, seek: 3900 }); await sleep(2500); await near(p, 9); await sleep(3000);

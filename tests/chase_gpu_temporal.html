@@ -164,6 +164,7 @@ const DAY=[.5,.3,.81], SEEN={
   // a car 9 m off, sliding past the storm: the rim along what is drawn in front of the cloud
   tv_car:{eye:[2300,-2300],look:650,pan:.15,car:9}, tv_cardrive:{eye:[2300,-2300],look:650,drive:8,car:14},
   tv_lowpan:{eye:[3200,-1200],look:600,sun:[-.92,.36,.1],pan:.7}, tv_lowdrive:{eye:[3200,-1200],look:600,sun:[-.92,.36,.1],drive:45},
+  soak:{eye:[3000,3800],look:500,precip:{n:9000,snow:0,hail:.8,cube:24,minD:.4,wind:[15,8],camV:[0,0,0],col:[.5,.55,.6]}}, far30:{eye:[-21000,-21000],look:3500},
   rope:{eye:[2600,-2600],look:650}, base:{eye:[900,-1500],look:1500}, hills:{eye:[2300,-2300],look:750}, real:{eye:[2300,-2300],look:650}};
 function matureScene(view,f){
   const M=CFG.mature, s=M.scenes.find(s=>f>=s.start&&f<s.start+s.frames)||M.scenes[M.scenes.length-1], n=Math.min(f-s.start,s.frames-1);
@@ -200,6 +201,7 @@ function matureScene(view,f){
   view.sun=S.sun||DAY; view.debrisDt=CFG.capture?Math.max(0,t-(shownT??t)):0; shownT=t;   // (no dust while warming up: that lasts as long as it lasts)
   if(CFG.capture&&n===0) Render.clearDust?.();                         // (3.4.7 has none: there dust is left over)
   view.tdust=S.dust||.35; view.seed=n%64;
+  if(S.precip) view.precip=S.precip;
   if(S.night){
     view.sun=[0,.8,-.6]; view.night={dayK:0,expo:S.night===2?8:2,moonDir:[.6,0,.8],moonK:S.night===2?0:.8,lampK:1};
     if(s.name==='night'&&n>=50&&n<56) view.flash={I:1,p:[x,y,900],amb:[.5,.6,.8]};
@@ -267,8 +269,10 @@ async function variants(view,ms){
       open.push({qs,keep}); if(open.length>2) await read();
     }
     while(open.length) await read();
+    const raw=got.map(g=>g.map(x=>+x.toFixed(2))), pair=got.map(g=>g.map((x,j)=>x/got[0][j]).sort((x,y)=>x-y)), ok=got.every(g=>g.length===got[0].length);   // (x the first variant's time in the same round: the clocks change between rounds)
     VARIANTS.forEach((v,i)=>{const a=got[i].sort((x,y)=>x-y),at=q=>a.length?+a[Math.floor(q*(a.length-1))].toFixed(3):null;
-      variantMs.push({scene:ms.name,frame:ms.n,name:v.name,n:a.length,p10:at(.1),p50:at(.5),p90:at(.9)});});
+      variantMs.push({scene:ms.name,frame:ms.n,name:v.name,n:a.length,p10:at(.1),p50:at(.5),p90:at(.9),
+      ratio:ok?[.25,.5,.75].map(q=>+pair[i][Math.floor(q*(pair[i].length-1))].toFixed(3)):null,raw:raw[i]});});
   }
   lastNow=0;
 }

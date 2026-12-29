@@ -47,6 +47,17 @@ test('an outside graphics name with a folder or markup is not told', () => {
   assert.equal(T.card(CARD), CARD); assert.equal(T.card('ANGLE (Intel, Intel(R) UHD Graphics 770 (0x00004680) Direct3D11 vs_5_0 ps_5_0, D3D11)').slice(0, 5), 'ANGLE');
   assert.equal(T.card('NVIDIA <img src=x>'), 'not told'); assert.equal(T.card(SECRET.path), 'not told'); assert.equal(T.card(SECRET.name), 'not told');
 });
+test('a Mac\'s graphics name is told; a folder or an address behind it is not', () => {
+  const mac = 'ANGLE (Apple, ANGLE Metal Renderer: Apple M2 Pro, Unspecified Version)';
+  assert.equal(T.card(mac), mac);
+  for (const s of ['C:\\Users\\marguerite', '/Users/marguerite/x', 'http://10.0.0.5:8830', 'a: b']) assert.equal(T.card(`ANGLE (Apple, ANGLE Metal Renderer: Apple M2 ${s})`), 'not told', s);
+});
+test('how the last frame was drawn is in the file, as numbers only', () => {
+  const d = { w: 2160, h: 1085, scale: 0.625, timer: true, timerMs: 122.214, frameMs: 40.2, nests: 3, drops: 9000, tornadoKm: 4.84 };
+  const h = T.html(T.facts(src({ render: { drawn: () => d } })), null);
+  for (const w of ['2160 x 1085', '0.625', '122.21 ms', '40.2 ms', '9000', '4.8 km']) assert(h.includes(w), 'missing: ' + w);
+  for (const s of all) clean(T.html(T.facts(src({ view: {}, render: { drawn: () => Object.fromEntries(Object.keys(d).map(k => [k, s])) } })), null), s);
+});
 test('everything written is escaped; the file runs and loads nothing', () => {
   const h = T.html([['<script>a</script>', [['"><img src=x onerror=1>', "'`&"]]]], 'data:text/html;base64,AAAA');
   assert(!/<script|<img|onerror=1>/.test(h)); assert(h.includes("default-src 'none'")); assert(h.includes('No picture'));

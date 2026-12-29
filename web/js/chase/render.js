@@ -1447,6 +1447,25 @@ const Render = (() => {
   // volume.js's media(): the cloud and rain at box point p (extinction per km), its detail (mode > 0) carried along
   // with the storm (flowK); and the tornado's dust (dustAt: counted with the rain, its share in gDust)
   const MEDIA_GLSL = DUST_GLSL + `
+  // The grids' codes at p, as nested() blends them, but nothing is read that a finer nest hides: smoothly, the box's cubic
+  // read is eight.  gridHid: a nest hid the box (cubic() did not run, so gGrad is not from here)
+  bool gridHid = false;
+  vec2 gridAt(vec3 p, bool smoothly) {
+    vec3 u0, u1, u2, u3; vec4 w = vec4(0.0);
+    if (insN > 0) w.x = insW(p, 0, u0);
+    if (insN > 1 && w.x < 1.0) w.y = insW(p, 1, u1);
+    if (insN > 2 && max(w.x, w.y) < 1.0) w.z = insW(p, 2, u2);
+    if (insN > 3 && max(max(w.x, w.y), w.z) < 1.0) w.w = insW(p, 3, u3);
+    gridHid = max(max(w.x, w.y), max(w.z, w.w)) >= 1.0;
+    vec3 uvw = vec3(p.xy / size.xy + 0.5, p.z / size.z);
+    vec2 v = gridHid ? vec2(0.0) : smoothly ? cubic(uvw) : textureLod(vol, uvw, 0.0).rg;
+    if (w.w > 0.0) v = mix(v, textureLod(ins3, u3, 0.0).rg, w.w);
+    if (w.z > 0.0) v = mix(v, textureLod(ins2, u2, 0.0).rg, w.z);
+    if (w.y > 0.0) v = mix(v, textureLod(ins1, u1, 0.0).rg, w.y);
+    if (w.x > 0.0) v = mix(v, textureLod(ins0, u0, 0.0).rg, w.x);
+    return v;
+  }
+  float rainHere = 0.0;                                        // the rain's extinction per km, left by media() for the march (mode 2)
   // the optical depth of the nests' own cloud over 0.44 km from p along w (box units a km)
   float nestSun(vec3 p, vec3 w) {
     float tau = 0.0;
@@ -1466,8 +1485,7 @@ const Render = (() => {
     float tau = 0.0;
     for (int i = 0; i < 3; i++) {
       vec3 q = p + w * len * (i == 0 ? 0.114 : i == 1 ? 0.341 : 0.727);
-      vec4 b = textureLod(vol, vec3(q.xy / size.xy + 0.5, q.z / size.z), 0.0);
-      tau += 25.0 * gkg(nested(q, b).rg).x * density * len * (i == 2 ? 0.546 : 0.227) * (dnRho > 0.5 ? CLOUD_AIR * airRho(q.z * toKm.z) : 1.0);
+      tau += 25.0 * gkg(gridAt(q, false)).x * density * len * (i == 2 ? 0.546 : 0.227) * (dnRho > 0.5 ? CLOUD_AIR * airRho(q.z * toKm.z) : 1.0);
     }
     return tau;
   }
@@ -1479,9 +1497,8 @@ const Render = (() => {
   vec3 gOpen = vec3(0.0, 0.0, -1.0);                           // the way to the open side, and how one-sided: once a ray
   float gNear = 1.0;                                           // the last one worked out
   float nestTau(vec3 p, vec3 w, float cell) {                  // the depth over the first 5 cells along w (km), by one read at 2
-    vec3 q = p + w * cell * 2.0, u; vec4 b = vec4(0.0);
-    if (insW(q, 0, u) < 1.0) b = textureLod(vol, vec3(q.xy / size.xy + 0.5, q.z / size.z), 0.0);     // (the box's only where it can show)
-    return 125.0 * gkg(nested(q, b).rg).x * density * cell * toKm.x * (dnRho > 0.5 ? CLOUD_AIR * airRho(p.z * toKm.z) : 1.0);
+    vec3 q = p + w * cell * 2.0;
+    return 125.0 * gkg(gridAt(q, false)).x * density * cell * toKm.x * (dnRho > 0.5 ? CLOUD_AIR * airRho(p.z * toKm.z) : 1.0);
   }
   float nestShade(vec3 p, float cell) {
     float k = nestLit.x * (1.0 - smoothstep(0.12, 0.25, cell * toKm.x));
@@ -1546,9 +1563,11 @@ const Render = (() => {
         uvw += wv * texel * 1.65 * gDet;
       }
     }
-    vec2 raw = mode == 2 && quality > 0 ? cubic(uvw) : texture(vol, uvw).rg;
-    if (insN > 0) raw = nested(vec3((uvw.x - 0.5) * size.x, (uvw.y - 0.5) * size.y, uvw.z * size.z), vec4(raw, 0.0, 0.0)).rg;
+    bool smoothly = mode == 2 && quality > 0;
+    vec2 raw = gridAt(vec3((uvw.x - 0.5) * size.x, (uvw.y - 0.5) * size.y, uvw.z * size.z), smoothly);
+    if (smoothly && gridHid && raw.x > 0.0 && gDetG.y > 0.0) cubic(uvw);      // (subgridShare goes by the box's gGrad)
     vec2 m = gkg(raw);
+    if (mode == 2) rainHere = rain * rainExt(m.y) * density;
     // the codes' floor (0.001 g/kg) let in gently: its step drew a line along faint edges seen through kilometres of them
     if (dnFloor > 0.5) m.x *= smoothstep(0.0, 16.0, raw.x * 255.0);
     vec2 s = vec2(25.0 * m.x, rain * rainExt(m.y)) * density;  // rain: the Rain slider (x the model's)
@@ -1938,7 +1957,19 @@ const Render = (() => {
         // sample of rain carried the ray through the funnel unseen.
         if (insN > 0 && cloudPart < 1.0) {
           float fine = stepForCell(p, dl, 0.6, sampledCell) * rayScale;
-          if (stride > fine) stride = min(stride, max(fine, clearAhead(p, rd).y));
+          if (stride > fine) {
+            // The grids asked at the fine step's own points, up to the first with cloud, or until taking
+            // this sample's rain for theirs would be off by a hundredth of the picture.
+            // (clearAhead goes by blocks of 4 voxels: under a cloud base it gave 0 all the way along a level ray)
+            float open = fine, off = 0.0;
+            for (int j = 0; j < 8 && open < stride; j++) {
+              vec2 c = gridAt(p + rd * (open + fine), false);
+              off += T * abs(rain * rainExt(gkg(c).y) * density - rainHere) * fine * kmPer;
+              if (c.x * 255.0 > 0.5 || off > 0.01) break;
+              open += fine;
+            }
+            stride = min(stride, open);
+          }
         }
         // The tornado's dust is far finer than the cells the step goes by.
         // Where it is dense, steps by its own depth, ahead of the ray too.
@@ -2370,7 +2401,7 @@ const Render = (() => {
       ['float phase = (float(quarter) + jit) * 0.25;', `float phase = (float(quarter) + jit) * 0.25;\n    if (${off('jitter')}) phase = 0.5;`, 1],
       ['bool entering = true;', `if (${off('jitter')}) rayScale = 1.0;\n      bool entering = true;`, 1],
       ['float run = clearAhead(p, rd).x;', `float run = ${off('skip')} ? 0.0 : clearAhead(p, rd).x;`, 1],
-      ['max(fine, clearAhead(p, rd).y)', `max(fine, ${off('skip')} ? 0.0 : clearAhead(p, rd).y)`, 1],
+      ['j < 8 && open < stride', `j < 8 && open < stride && ${on('skip')}`, 1],
       // ref: a quarter of every step (nestStep too, by its uniform), the noise read as at the usual one
       ['detailLod = clamp(log2(4.0 * dt * kmPer / detailKm), 0.0, 2.5);', `detailLod = clamp(log2(4.0 * dt * kmPer / detailKm), 0.0, 2.5);\n      if (${off('ref')}) dt *= 0.25;`, 1],
       ['i < 2400; i++', `i < (${off('ref')} ? 9600 : 2400); i++`, 1],
@@ -6437,7 +6468,7 @@ ${pass === 'near' ? `    float th = float[7](0.02, 0.05, 0.02, 0.012, 0.17, 0.4,
   // view: { eye, target, up (world m / unit), fov, sun [x, y, z], scale, density, rain, wet, quality, blend }
   // Sample GPU time asynchronously. Fall back to frame intervals where timer
   // queries are unavailable. Never increase resolution above the user's setting.
-  const perf = {scale:1, ms:0, last:0, change:0, count:0, pending:null};
+  const perf = {scale:1, ms:0, raw:0, gap:0, last:0, change:0, count:0, over:0, pending:null};
   function budget(view) {
     const now = performance.now(), target = view.frameBudget || 16.67;
     if (perf.ext === undefined) perf.ext = gl.getExtension('EXT_disjoint_timer_query_webgl2');
@@ -6448,8 +6479,12 @@ ${pass === 'near' ? `    float th = float[7](0.02, 0.05, 0.02, 0.012, 0.17, 0.4,
       if (!perf.dis) ms=gl.getQueryParameter(perf.pending,gl.QUERY_RESULT)/1e6;
       gl.deleteQuery(perf.pending); perf.pending=null;
     }
-    if (!ext && perf.last && now-perf.last<250) ms=now-perf.last;
+    const gap = perf.last ? now-perf.last : 0;
+    if (gap>0 && gap<250) perf.gap = perf.gap ? .85*perf.gap+.15*gap : gap;
+    if (!ext && gap<250) ms=gap;
     perf.last=now;
+    // A frame cannot keep the GPU longer than the time between frames; a Mac's timer said 122 ms at 25 frames a second.
+    if (ext && ms>0) { perf.raw=ms; ms=Math.min(ms,Math.max(perf.gap,gap)); }
     if (ms>0 && ms<500) {
       perf.ms = perf.ms ? .85*perf.ms+.15*ms : ms;
       if (++perf.count >= 8 && now >= perf.change) {
@@ -6461,7 +6496,18 @@ ${pass === 'near' ? `    float th = float[7](0.02, 0.05, 0.02, 0.012, 0.17, 0.4,
         }
       }
     }
+    // since when the GPU has been over its time with no lower resolution left to go to (a second without a frame: anew)
+    const over = gap<1000 && perf.ms>target*1.24 && (view.dynRes===false || perf.scale<=.625);
+    perf.over = over ? perf.over || now : 0;
     return perf.scale;
+  }
+  // what the bug report says of the last frame
+  let shown = null;
+  function drawn() {
+    if (!shown) return null;
+    const { view, w, h, scale } = shown, d = (view.vortices || []).map(v => Math.hypot(v.x - view.eye[0], v.y - view.eye[1]));
+    return { w, h, scale, timer: !!perf.ext, timerMs: perf.raw, frameMs: perf.gap, nests: head && head.insets ? head.insets.length : 0,
+             drops: view.precip ? Math.min(40000, Math.round(view.precip.n)) : 0, tornadoKm: d.length ? Math.min(...d) / 1000 : null };
   }
   let historyReady = false;
   function frame(view, cars) {
@@ -6559,7 +6605,7 @@ ${pass === 'near' ? `    float th = float[7](0.02, 0.05, 0.02, 0.012, 0.17, 0.4,
     }
     if (bloom) bloomEnd(view, W, H, nt.dayK);
     dbgEnd();
-    historyReady = !dbgV; framesDrawn++;
+    historyReady = !dbgV; framesDrawn++; shown = { view, w: W, h: H, scale };
     gl.disable(gl.BLEND);
     return { G, VP: VPc, W, H, renderScale:scale, temporal: tcd ? tc.stats : tcMode || view.temporal && view.temporal !== 'off' ? tcIdleStats(view) : null };
     } finally {
@@ -6703,7 +6749,7 @@ ${pass === 'near' ? `    float th = float[7](0.02, 0.05, 0.02, 0.012, 0.17, 0.4,
     for (let j = 0; j < out.length; j++) out[j] = px[4 * j];
     return { nx: h.nx, ny: h.ny, data: out };
   }
-  return { init, prepare, mainReady, startLog: () => boot.log, hideDecals: b => { noDecals = !!b; }, frames: () => framesDrawn, cloudDebug, clearDust, debrisWind, debrisSources, gpuMs: () => perf.ext ? perf.ms : 0, temporalStats, temporalPreparing, resetTemporal, setVolume, setFar, farInfo: () => farV.map(s => s.head && { box: s.head.box, nx: s.head.nx, ny: s.head.ny, nz: s.head.nz }), blending: () => mixSt.f < 1, motion, _gb: () => gb, _peek,
+  return { init, prepare, mainReady, startLog: () => boot.log, hideDecals: b => { noDecals = !!b; }, frames: () => framesDrawn, cloudDebug, clearDust, debrisWind, debrisSources, gpuMs: () => perf.ext ? perf.ms : 0, overFor: () => perf.over ? perf.last - perf.over : 0, drawn, temporalStats, temporalPreparing, resetTemporal, setVolume, setFar, farInfo: () => farV.map(s => s.head && { box: s.head.box, nx: s.head.nx, ny: s.head.ny, nz: s.head.nz }), blending: () => mixSt.f < 1, motion, _gb: () => gb, _peek,
            _step: () => { mixSt.dirty = true; advance(geometry(), [0.5, 0.3, 0.81], 1, 1); }, setRoads, setTrees, setBuildings, setLamps, setPowerFlashes, setDebris, setDecal, setCarDecal, dropPart, frame, gpuDebris, _gdeb, _dust, _dustTune: o => { Object.assign(DS, o); dsim.windDirty = true; return { ...DS }; }, cloudBase, cloudAt, terrain, project, sample, sampleHail, head: () => head, box: () => box, gl: () => gl };
 })();
 window.Render = Render;

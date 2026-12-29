@@ -96,7 +96,7 @@ const Chase = (() => {
                  vol: 0.7, precip: 'on', hail: 'on', map: 'detailed', far: 'on', nestStep: '2', markers: 'off', lightning: 'on', ltgIntensity: 1, ltgCloud: 'normal', tags: 'on', tdust: 1, gdust: 'on',
                  pflash: 'on', scoring: 'on', wradio: 'mute', sirens: 'on', wbanner: 'map', stormTint: 1, gfx: 'next', tdTor: 'always', hostLite: 'auto', hostFps: '60',
                  res: 'auto', dynRes: 'on', fpsCap: '0', hudScale: 1, hudOpacity: 1, perfLine: 'on', mouseLook: 'fs', lookSens: 1,
-                 temporal: TEMPORAL_DEFAULT, cloudScale: 'mode', temporalDiag: false, temporalDebug: 'off' };
+                 temporal: TEMPORAL_DEFAULT, temporalAuto: 'on', cloudScale: 'mode', temporalDiag: false, temporalDebug: 'off' };
   // Settings -> Lightning off: no flashes, bolts, thunder or strike marks (nothing is fetched either)
   const NO_FLASH = { p: [0, 0, 0], I: 0, amb: [0, 0, 0] };
   const lightningOn = () => !st.vis || st.vis.lightning !== 'off';
@@ -111,7 +111,7 @@ const Chase = (() => {
   const TREE_BUDGET = { off: 0, light: 25000, full: 70000 };
   const priority = ChasePriority.create();
   const policy = () => priority.read(Net.local, st.vis?.hostLite, Net.st.hosting, performance.now(),
-    st.vis?.temporal !== 'off' && Render.temporalStats?.()?.active, Render.gpuMs?.());
+    st.vis && temporalMode() !== 'off' && Render.temporalStats?.()?.active, Render.gpuMs?.());
   const hostCap = (budget = policy()) => Math.min(+st.vis.hostFps || 60, budget?.fixed ? 60 : budget?.fps || 60);
   // 3.4.8: a camera cut (view switch, teleport, respawn, replay seek, new run, tab back ...): the temporal clouds must not
   // reproject their history across it. Render.frame gets view.camCut = {n, reason}; a changed n resets the history.
@@ -132,9 +132,20 @@ const Chase = (() => {
     }
     if (c.log[0] !== c.reason) { c.log.unshift(c.reason); c.log.length = Math.min(c.log.length, 4); }
   }
+  // Settings, Temporal clouds when slow: with Temporal clouds Off, a GPU that stays over its time for TC_SLOW ms though the
+  // resolution is as low as it goes gets them at Balanced.  Kept until the page is left: going back would bring the load back
+  const TC_SLOW = 5000;
+  const temporalMode = () => (st.vis.temporal === 'off' && st.tcHelp && st.vis.temporalAuto !== 'off' ? 'balanced' : st.vis.temporal);
+  function temporalHelp() {
+    if (st.tcHelp || st.vis.temporal !== 'off' || st.vis.temporalAuto === 'off' || !Render.overFor || !(Render.overFor() >= TC_SLOW)) return;
+    if (!Render.mainReady() || Render.temporalStats()?.fallback) return;           // (still compiling, or this GPU cannot)
+    st.tcHelp = true; camCut('settings: temporal'); showVis();
+    say('The graphics card cannot keep up: temporal clouds switched on (Settings, Display). The view may pause once', 6000);
+  }
   // the temporal clouds' fields of the Render.frame view (missing in tests/chase_gpu.html: render.js then draws native clouds)
   function temporalView(budget) {
-    const v = st.vis, mode = v.temporal, c = st.camCut;
+    temporalHelp();
+    const v = st.vis, mode = temporalMode(), c = st.camCut;
     return { temporal: mode, cloudScale: cloudScaleFor(mode, v.cloudScale, budget), temporalDebug: mode === 'off' ? 'off' : v.temporalDebug,
              temporalDiag: !!v.temporalDiag, camCut: { n: c.n, reason: c.reason } };
   }
@@ -2086,14 +2097,14 @@ const Chase = (() => {
       let ts = null;
       if (typeof Render.temporalStats === 'function') { try { ts = Render.temporalStats(); } catch (e) { ts = null; } }
       const prep = [t, ts].some(x => x && /^(compiling|preparing)$/.test(String(x.reason || x.mode || '')));
-      if (prep && st.vis.temporal !== 'off') return [`Temporal: preparing (compiling shaders; ${st.vis.temporal} once ready) · ${cuts}`];
+      if (prep && temporalMode() !== 'off') return [`Temporal: preparing (compiling shaders; ${temporalMode()} once ready) · ${cuts}`];
       const why = t && (t.fallback || t.reason) ? ` (${t.reason || 'unsupported'})` : '';
-      return [`Temporal: off${st.vis.temporal !== 'off' ? ` (setting: ${st.vis.temporal})${why}` : ''} · ${cuts}`];
+      return [`Temporal: off${temporalMode() !== 'off' ? ` (setting: ${temporalMode()})${why}` : ''} · ${cuts}`];
     }
     const rs = Array.isArray(t.reasons) ? t.reasons.slice(0, 4).join(', ') : t.reasons ? String(t.reasons) : '';
     const dbg = st.vis.temporalDebug !== 'off' ? ` · view: ${st.vis.temporalDebug}` : '';
     return [
-      `Temporal: ${t.mode || st.vis.temporal}${dbg}`,
+      `Temporal: ${t.mode || temporalMode()}${st.vis.temporal === 'off' ? ' (switched on by itself)' : ''}${dbg}`,
       `cloud ${t.lw}×${t.lh} (${Math.round(100 * (+t.scale || 0))} %) → out ${t.W}×${t.H}`,
       `cloud ${f(t.cloudMs)} ms · resolve ${f(t.resolveMs)} ms · frame ${f(Render.gpuMs())} ms`,
       `history ${Number.isFinite(+t.accept) ? Math.round(100 * t.accept) : '?'} % accepted · weight ${f(t.weight)} · +${f((+t.vramBytes || 0) / 1048576, 1)} MB VRAM`,
@@ -3593,7 +3604,9 @@ const Chase = (() => {
         const o = el.nextElementSibling;
         if (o && o.tagName === 'OUTPUT') o.textContent = k === 'bounce' ? (st.vis[k] ? `×${st.vis[k]}` : 'off') : k === 'mmOpacity' || k === 'mmDim' || k === 'vol' || k === 'hudScale' || k === 'hudOpacity' || k === 'tdust' || k === 'stormTint' || k === 'ltgIntensity' ? `${Math.round(st.vis[k] * 100)} %` : k === 'lookSens' ? `×${(+st.vis[k]).toFixed(1)}` : k === 'sunAz' ? `${st.vis[k]}°` : k === 'sunH' ? `${st.vis[k]}°` : k === 'haze' ? `${st.vis[k]} km` : String(st.vis[k]);
         if (k === 'sunAz' || k === 'sunH') { el.disabled = st.vis.sunMode !== 'manual'; const r = rowOf(el); if (r) r.classList.toggle('dim', el.disabled); }
-        if (k === 'cloudScale' || k === 'temporalDebug') { el.disabled = st.vis.temporal === 'off'; const r = rowOf(el); if (r) r.classList.toggle('dim', el.disabled); }
+        if (k === 'cloudScale' || k === 'temporalDebug') { el.disabled = temporalMode() === 'off'; const r = rowOf(el); if (r) r.classList.toggle('dim', el.disabled); }
+        if (k === 'temporalAuto') { el.disabled = st.vis.temporal !== 'off'; const r = rowOf(el); if (r) r.classList.toggle('dim', el.disabled); }
+        if (k === 'temporal') el.options[0].textContent = st.vis.temporal === 'off' && temporalMode() !== 'off' ? 'Off (Balanced now: slow GPU)' : 'Off (native clouds)';
       }
     };
     const save = () => { presetSync(); try { localStorage.setItem('chase.vis', JSON.stringify(st.vis)); } catch (e) { /* private */ } };
@@ -3601,7 +3614,7 @@ const Chase = (() => {
       const k = el.dataset.k, num = typeof VIS0[k] === 'number', was = st.vis[k];
       st.vis[k] = el.type === 'checkbox' ? el.checked : num ? Number(el.value) : el.value;
       // 3.4.8: a change to how the picture is made: the temporal clouds' history is not carried across it
-      if (['temporal', 'cloudScale', 'temporalDebug', 'gfx', 'res', 'scale', 'dynRes', 'tricubic', 'blend', 'far', 'nestStep'].includes(k)) camCut(`settings: ${k}`);
+      if (['temporal', 'temporalAuto', 'cloudScale', 'temporalDebug', 'gfx', 'res', 'scale', 'dynRes', 'tricubic', 'blend', 'far', 'nestStep'].includes(k)) camCut(`settings: ${k}`);
       // (3.4.8: first switched on this session: render.js compiles the temporal shaders in the background, then pauses once)
       if (k === 'temporal' && was === 'off' && st.vis.temporal !== 'off' && !st.tcWarm) say('Preparing temporal clouds: the view may pause for a few seconds once', 4000);
       if (k === 'base') Land.reset();

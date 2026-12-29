@@ -2,7 +2,7 @@
 tests/temporal_sessions.cjs.  Run from the patch folder, on the GPU:
 
   python tests/temporal_sessions.py --scenario replay --run 20261219-211534 --out DIR [--root BUILD]
-  scenarios: replay, mp (host + 2 joined clients), life (settings / resize / GL objects), endure (--minutes 8)
+  scenarios: replay, mp (host + 2 joined clients), life (settings / resize / GL objects), slow (Temporal clouds when slow, on the test drive), endure (--minutes 8)
 
 The server is the patch's own Handler on 127.0.0.1 only.  Requests that would go to the internet (map tiles, OSM roads
 and buildings, observations) are answered here: a synthetic one-mile road grid, 404 for the rest.  --root: the patch
@@ -51,7 +51,8 @@ if __name__ == '__main__':
     server._players.start()
     srv = server._Server(('127.0.0.1', a.port), Handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
-    server.APP.replay = chaserec.Replay(pathlib.Path(a.root) / 'output' / 'runs' / a.run)
+    if a.scenario != 'slow':                         # (slow: the test drive, no recording needed)
+        server.APP.replay = chaserec.Replay(pathlib.Path(a.root) / 'output' / 'runs' / a.run)
     out = pathlib.Path(a.out).resolve(); out.mkdir(parents=True, exist_ok=True)
     opt = dict(scenario=a.scenario, port=a.port, out=str(out), run=a.run, temporal=a.temporal, minutes=a.minutes, browser=a.browser,
                profiles=str(out.parent / 'profiles'))
