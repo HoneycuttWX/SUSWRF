@@ -417,8 +417,6 @@ canvas#map.crosshair { cursor: crosshair; }
 .credits { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 48px var(--s4) var(--s5); gap: var(--s2); }
 .credits h2 { margin: var(--s3) 0 var(--s4); font-size: 20px; font-weight: 600; color: var(--text); }
 .credits-mark { width: 48px; height: 48px; color: var(--accent); }
-.credits-line { margin: 0; font-size: 14px; color: var(--text2); }
-.credits-line b { color: var(--text); font-weight: 600; }
 .contrib-head { align-self: stretch; margin: var(--s5) 0 0; padding-top: var(--s4); border-top: 1px solid var(--line); text-align: left; font-size: 14px; font-weight: 600; }
 .contrib-head a { color: var(--text); text-decoration: none; }
 .contrib-head a:hover { text-decoration: underline; }
