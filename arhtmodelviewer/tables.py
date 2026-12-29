@@ -34,7 +34,6 @@ def download_thompson_tables() -> int:
 
 def download_thompson_hail_tables() -> int:
     from gpuwm.cli import main as gpuwm
-    from gpuwm.tempo_assets import ensure_tempo_tables
 
     print("Thompson (hail-aware) microphysics tables -> " + os.environ["GPUWM_THOMPSON_HAIL_TABLE_ROOT"], flush=True)
     code = gpuwm(["fetch-tables", "--schemes", "thompson38"])
