@@ -2623,7 +2623,7 @@ function renderLists() {
       : `${r.kind === 'legacy' ? '1990s, ' : ''}VCP ${esc(r.vcp)}${r.sails && r.kind !== 'legacy' ? ' SAILS×' + esc(r.sails) : ''}${every(r)}`) +
     `${r.dealias === false ? ' · aliased' : ''}` +
     `${r.noise === false ? ' · clean' : ''}` +
-    `${r.volumes !== undefined ? ' · ' + r.volumes + ' volumes' : ''}</span></div>` +
+    `${r.volumes !== undefined ? ' · ' + esc(r.volumes) + ' volumes' : ''}</span></div>` +
     `<button data-radar="${esc(r.icao)}">${r.kind === 'dow' ? 'Pick up' : 'Remove'}</button></div>`).join('') || '<div class="hint">No radars yet.</div>');
   const starts = run ? (run.starts || []).filter(s => s.why !== 'tower' && s.why !== 'thermal' && s.why !== 'latch') : S.setup.storms;   // not the satellites
   const zones = run ? (run.zones || []) : S.setup.zones;

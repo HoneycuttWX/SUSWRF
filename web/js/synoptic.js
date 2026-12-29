@@ -313,9 +313,9 @@ const Syn = (() => {
   function describe(d) {
     const c = d.centre || {};
     $('synStatus').innerHTML = `<b>${d.source === 'run' ? 'The run’s weather' : 'Preview'}, valid ${d.valid.replace('T', ' ')}</b><br>` +
-      `${d.scenario || ''}<br>At the map centre: ${c.t2m}/${c.td2m} °C, MLCAPE ${Math.round(c.mlcape)} J/kg, MLCIN ${Math.round(c.mlcin)}, ` +
+      `${esc(d.scenario || '')}<br>At the map centre: ${c.t2m}/${c.td2m} °C, MLCAPE ${Math.round(c.mlcape)} J/kg, MLCIN ${Math.round(c.mlcin)}, ` +
       `0–1 km SRH ${Math.round(c.srh1)} m²/s², 0–6 km shear ${Math.round(c.shear6)} m/s, STP ${c.stp}` +
-      ((d.notes || []).length ? '<br>' + d.notes.join('<br>') : '');
+      ((d.notes || []).length ? '<br>' + d.notes.map(esc).join('<br>') : '');
   }
 
   function onPoll(run) {

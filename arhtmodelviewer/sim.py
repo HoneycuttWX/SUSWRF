@@ -1643,7 +1643,9 @@ class Simulation:
         return np.stack([x[keep], y[keep], pop[keep]], axis=1).astype(np.float32)
 
     def _add_radar(self, kw):
-        icao = kw.get("icao", "KXXX").upper()
+        icao = str(kw.get("icao", "KXXX")).upper()
+        if not rd.SITE_NAME.fullmatch(icao):     # a folder of the run is named after it
+            raise ValueError(f"not a radar name: {icao[:20]!r} (letters and digits, up to 8)")
         if kw.get("kind") == "dow":
             return self._deploy_dow(kw)
         site = next((x for x in geo.radar_sites() if x["icao"] == icao), None)

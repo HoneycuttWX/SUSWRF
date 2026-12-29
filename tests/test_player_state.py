@@ -1,6 +1,8 @@
 """One player's bad data must not reach the others or the host's map (chase.sync, chase.positions)."""
 import json
+import re
 import unittest
+from pathlib import Path
 
 from arhtmodelviewer import chase
 
@@ -44,6 +46,17 @@ class PlayerState(unittest.TestCase):
             got = self.seen({**GOOD, key: bad})
             self.assertEqual(got["p"], GOOD["p"])
             self.assertIsNone(got.get(key), (key, bad))
+
+    def test_a_kind_the_game_has_no_car_for_is_an_suv(self):
+        src = (Path(__file__).parents[1] / "web/js/chase/carphys.js").read_text(encoding="utf-8")
+        table = src[src.index("const SPECS = {"):src.index("\n  };", src.index("const SPECS = {"))]
+        self.assertEqual(set(re.findall(r"^    (\w+): \{$", table, re.M)), set(chase.KINDS))
+        for sent, kept in [(k, k) for k in chase.KINDS] + [("toString", "suv"), ("__proto__", "suv"), ("x", "suv")]:
+            chase.sync(self.a, {"s": GOOD, "kind": sent})
+            self.assertEqual(chase.sync(self.b, {"s": GOOD})["players"][0]["kind"], kept)
+        c = chase.join({"name": "third", "kind": "toString"}, "127.0.0.1", True)["token"]
+        chase.sync(c, {"s": GOOD})
+        self.assertEqual({p["kind"] for p in chase.sync(self.b, {"s": GOOD})["players"]}, {"suv"})
 
     def test_the_host_map_keeps_everyone(self):
         self.seen({**GOOD, "wx": ["x", "y", "z"]})

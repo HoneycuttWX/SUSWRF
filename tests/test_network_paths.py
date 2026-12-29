@@ -1,11 +1,14 @@
 """A path on another PC (\\\\host\\share) is refused before Windows is asked about it: asking signs in there."""
+import http.client
 import os
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from arhtmodelviewer import setups
+from arhtmodelviewer import server, setups
 from arhtmodelviewer.library import LIBRARY, Library
+from arhtmodelviewer.sim import Simulation
 
 PATHS = [r"\\host.invalid\share\x.txt", "//host.invalid/share/x.txt", r"\\?\UNC\host.invalid\share\x.txt", r"\??\UNC\host.invalid\share\x.txt"]
 
@@ -38,3 +41,31 @@ class NetworkPaths(unittest.TestCase):
                 patch.object(Path, "resolve", lambda self, *a, **k: Path(os.path.abspath(self))):
             self.assertTrue(LIBRARY.allowed(Path(root + r"\day\x.txt")))
             self.assertFalse(LIBRARY.allowed(Path(r"\\nas.invalid\other\x.txt")))
+
+    def test_no_address_reaches_another_pc(self):
+        srv = server._Server(("127.0.0.1", 0), server.Handler)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+
+        def get(path):
+            c = http.client.HTTPConnection("127.0.0.1", srv.server_port, timeout=30)
+            try:
+                c.request("GET", path)
+                return c.getresponse().status
+            finally:
+                c.close()
+        for path in ("/static///host.invalid/s/x", "/static/\\\\host.invalid\\s\\x",
+                     "/api/survey?run=//host.invalid/s/x", "/api/survey/download?run=%5C%5Chost.invalid%5Cs%5Cx",
+                     "/api/sounding?path=//host.invalid/s/x.txt", "/api/palette?path=//host.invalid/s/x.pal",
+                     "/poll/\\\\host.invalid\\s/dir.list"):
+            with self.subTest(path=path):
+                self.assertEqual(self.touched(lambda: get(path)), (404, []))
+        self.assertEqual(get("/static/js/app.js"), 200)
+        self.assertEqual(get("/static/../arhtmodelviewer/server.py"), 404)
+
+    def test_a_radar_name_is_a_name(self):
+        sim = Simulation.__new__(Simulation)
+        for name in ("//host.invalid/share", "..\\..\\x", "<img src=x>", "", "TOOLONGNAME"):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "radar name"):
+                sim._add_radar({"icao": name, "lat": 35.0, "lon": -97.0})

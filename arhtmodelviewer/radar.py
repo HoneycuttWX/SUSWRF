@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import math
+import re
 import threading
 import zlib
 from dataclasses import dataclass, field, replace
@@ -158,6 +159,7 @@ def _tdwr_cuts() -> list[Cut]:
 DOW_VCP = 81
 DOW_LAMBDA = 0.0318
 DOW_IDS = ("DOW6", "DOW7", "DOW8")
+SITE_NAME = re.compile(r"[A-Z0-9]{1,8}")      # what a radar can be called
 DOW_TILTS = (0.5, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0, 12.0, 14.0, 16.0)
 DOW_GATES = (25.0, 50.0, 75.0)     # m: the gate lengths offered (the DOWs run 15-600 m)
 DOW_RANGE = 60000.0                 # m sampled

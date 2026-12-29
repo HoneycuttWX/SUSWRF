@@ -3596,7 +3596,7 @@ const Chase = (() => {
       const want = ['nearest', ...list].join(',');
       if (site.dataset.list !== want) {
         site.dataset.list = want;
-        site.innerHTML = '<option value="nearest">Nearest to me</option>' + list.map(r => `<option value="${r}">${r}</option>`).join('');
+        site.innerHTML = '<option value="nearest">Nearest to me</option>' + list.map(r => `<option value="${esc(r)}">${esc(r)}</option>`).join('');
       }
       for (const el of els) {
         const k = el.dataset.k;

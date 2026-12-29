@@ -767,6 +767,13 @@ def _clean_name(s) -> str:
     return s or "Chaser"
 
 
+KINDS = ("suv", "sedan", "truck", "p_suv", "p_pickup", "p_sedan", "p_van")     # the cars of carphys.js (SPECS)
+
+
+def _kind(k) -> str:
+    return k if k in KINDS else "suv"
+
+
 def join(body: dict, addr: str, local: bool) -> dict:
     """A page joins: on this PC without a code, from elsewhere with the join code while hosting is on; as a
     spectator ('spectate': no car, s stays None; kind and colour kept for the chat and a later switch to driving)."""
@@ -794,7 +801,7 @@ def join(body: dict, addr: str, local: bool) -> dict:
         pname = _clean_name(body.get("name"))
         pcol = _color(body.get("color"))
         spec = body.get("spectate") is True
-        _PLAYERS[tok] = p = {"id": pid, "name": pname, "kind": str(body.get("kind", "suv"))[:10],
+        _PLAYERS[tok] = p = {"id": pid, "name": pname, "kind": _kind(body.get("kind")),
                              "color": pcol, "s": None, "ts": time.monotonic(), "addr": addr,
                              "local": local, "decal": decal_init if has_d else None, "decal_ver": 1 if has_d else 0,
                              "spec": spec, "watch": None}
@@ -909,9 +916,8 @@ def sync(token: str | None, body: dict) -> dict:
             p["s"], p["watch"] = None, watch
         elif s is not None:
             p["s"] = s
-        for k in ("kind",):
-            if body.get(k):
-                p[k] = str(body[k])[:10]
+        if body.get("kind"):
+            p["kind"] = _kind(body["kind"])
         if body.get("color"):
             p["color"] = _color(body["color"])
         if body.get("name"):

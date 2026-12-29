@@ -16,6 +16,7 @@
 - Another website open in your browser can no longer send commands to SUS-WRF, such as stopping a run or deleting a setup.
 - One player sending broken data can no longer disconnect the other players, freeze their game or empty the host's map.
 - A setup file someone sends you can no longer run code in the page.
+- A radar's name in a setup file can no longer choose the folder its files are saved in. Names are up to 8 letters and digits.
 - A website can no longer make SUS-WRF contact another PC by asking for a file there. Library folders you added on a network drive still work.
 
 ### AMD graphics cards (experimental)

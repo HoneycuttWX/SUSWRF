@@ -767,8 +767,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._error(500, f"{type(exc).__name__}: {exc}")
 
     def _static(self, rel):
-        p = (WEB / rel).resolve()
-        if WEB.resolve() not in p.parents and p != WEB.resolve() or not p.is_file():
+        p = Path(os.path.abspath(WEB / rel))     # (not resolve(): that asks the disk, or another PC, before the check)
+        if WEB not in p.parents or not p.is_file():
             return self._error(404, "not found")
         ctype = mimetypes.guess_type(str(p))[0] or "application/octet-stream"
         if p.suffix == ".js":
@@ -987,7 +987,7 @@ class Handler(BaseHTTPRequestHandler):
                     sim.lock.release()
             return Survey(json.loads(json.dumps(state, default=_jsonable)))
         runs = PROJECT / "output" / "runs"
-        d = runs / run_id if run_id else (sorted(runs.glob("*"))[-1] if any(runs.glob("*")) else None)
+        d = runs / Path(run_id).name if run_id else (sorted(runs.glob("*"))[-1] if any(runs.glob("*")) else None)
         if d is None or not (d / "state.json").is_file():
             raise ValueError("that run has no saved state (state.json)")
         return Survey(json.loads((d / "state.json").read_text()))
@@ -1639,6 +1639,8 @@ class Handler(BaseHTTPRequestHandler):
         if m and len(parts) == 1:
             return self._placefile(m[1]) if m[2] is None else self._swath_png(m[1], m[2], int(m[3]))
         site = parts[0].upper()
+        if not rd.SITE_NAME.fullmatch(site):
+            return self._error(404, "no such radar")
         run_dir = sim.run_dir if sim is not None else None
         if run_dir is None:
             runs = sorted((PROJECT / "output" / "runs").glob("*"))

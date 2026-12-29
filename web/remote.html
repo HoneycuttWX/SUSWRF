@@ -96,6 +96,7 @@
 <script>
 (() => {
   const $ = id => document.getElementById(id);
+  const esc = v => String(v).replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
   const EF = ['#00b4e6', '#00c800', '#e6d700', '#ff8000', '#ff0000', '#ff00ff'];
   let token = localStorage.getItem('arhtRemote') || '', role = '', prod = 'BR', view = 'storm', site = '', last = null, imgKey = '';
   const api = async (path, body) => {
@@ -141,7 +142,7 @@
     $('sWarn').textContent = (d.warnings || []).filter(w => w.active).length;
     const radars = d.radars || [];
     if (radars.map(r => r.icao).join() !== [...$('site').options].map(o => o.value).join()) {
-      $('site').innerHTML = radars.map(r => `<option value="${r.icao}">${r.icao}${r.kind === 'dow' ? ' (DOW)' : ''}</option>`).join('');
+      $('site').innerHTML = radars.map(r => `<option value="${esc(r.icao)}">${esc(r.icao)}${r.kind === 'dow' ? ' (DOW)' : ''}</option>`).join('');
       site = site && radars.some(r => r.icao === site) ? site : (d.display_radar || (radars[0] || {}).icao || '');
       $('site').value = site;
     }
