@@ -823,6 +823,7 @@ function soundingMods() {
 
 // every change off but the ice-saturation limit (the sounding editor baked them into its profile)
 function clearSoundingMods() {
+  $('heatHours').value = 0; showHeatHint();
   $('mixOn').checked = false; $('moistDtd').value = 0; $('midRh').value = 0; $('capCin').value = 0;
   $('windScale').value = 1; $('lljSpeed').value = 0; $('aloftSpeed').value = 0;
 }
