@@ -450,8 +450,8 @@ const Chase = (() => {
       if (Net.local && vis) hdr['X-Chase-Open'] = '1';
       if (policy()?.fixed && vis) hdr['X-Chase-Host-Page'] = '1';
       st.run = await getJSON('/api/state', Object.keys(hdr).length ? hdr : undefined);
-    } catch (e) { st.run = null; }
-    if (st.run) priority.update(st.run, performance.now());
+      priority.update(st.run, performance.now());
+    } catch (e) { /* no answer this time: the run as last heard of (it was dropped, its warnings and tracks too, until the next) */ }
     // 3.4.8: a new run, a restarted one or a test drive taking over (or ending): the temporal clouds start afresh
     const rid = st.run ? st.run.run_id : null;
     if (rid && st.runSeen && rid !== st.runSeen) camCut(st.run.testdrive ? 'test drive' : 'new run');
