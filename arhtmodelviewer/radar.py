@@ -1089,7 +1089,7 @@ FINE_RANGE = (20000.0, 45000.0)  # m from the nearest radar: full within, gone b
 def add_fine_lines(f: "PatchRadarFields", env, seed: int) -> None:
     """The outflow boundaries' fine lines in the patch's Zh, Zv and rho_hv (in place)."""
     import cupy as cp
-    from cupyx.scipy import ndimage
+    from . import filters
     dx = f.dx
     zh_host = np.asarray(env.z_h)
     kz = min(int(np.searchsorted(zh_host, 250.0)), f.nz - 1)
@@ -1101,14 +1101,14 @@ def add_fine_lines(f: "PatchRadarFields", env, seed: int) -> None:
     a = cp.clip((conv - FINE_CONV[0]) / (FINE_CONV[1] - FINE_CONV[0]), 0.0, 1.0)
     b = cp.clip((grad - FINE_GRAD[0]) / (FINE_GRAD[1] - FINE_GRAD[0]), 0.0, 1.0)
     # on the warm side of the edge: the cold air itself is not the line
-    behind = ndimage.minimum_filter(T, size=7)
+    behind = filters.minimum_filter(T, size=7)
     warm = cp.clip((T - behind - 0.3) / 1.0, 0.0, 1.0)
     cold = cp.clip((-behind - FINE_COLD[0]) / (FINE_COLD[1] - FINE_COLD[0]), 0.0, 1.0)
     line = a * b * cold * (0.4 + 0.6 * warm)
     if float(line.max()) < 0.05:
         return
     # thin: only the ridge across the line, one cell wide
-    line = cp.where(line >= 0.9 * ndimage.maximum_filter(line, size=3), line, 0.0)
+    line = cp.where(line >= 0.9 * filters.maximum_filter(line, size=3), line, 0.0)
     sites = getattr(env, "radar_xy", None)                                # the run's radars (sim)
     if sites:
         ny, nx = line.shape
@@ -1157,7 +1157,7 @@ ARC_MAX = 4                   # circulations per patch
 def add_zdr_arc(f: "PatchRadarFields", env, seed: int) -> None:
     """Each mature supercell's ZDR arc in the patch's Zv and rho_hv (in place; Zh unchanged)."""
     import cupy as cp
-    from cupyx.scipy import ndimage
+    from . import filters
     if f.vrot is None:
         return
     dx = f.dx
@@ -1165,12 +1165,12 @@ def add_zdr_arc(f: "PatchRadarFields", env, seed: int) -> None:
     k1 = min(int(np.searchsorted(zh_host, 1000.0)), f.nz - 1)
     m = max(3, int(round(2.0 * max(TVS_RADIUS, 2.5 * dx) / dx)) | 1)
     rot = cp.clip((f.vrot - ARC_VROT[0]) / (ARC_VROT[1] - ARC_VROT[0]), 0.0, 1.0)
-    rot = rot * (ndimage.maximum_filter(f.wc[k1], size=m) >= ARC_UPDRAFT)
+    rot = rot * (filters.maximum_filter(f.wc[k1], size=m) >= ARC_UPDRAFT)
     n = max(1, int(round(ARC_RFD_KM * 1000.0 / dx)))
-    cold = ndimage.minimum_filter(f.thp0.astype(cp.float32), size=2 * n + 1)
+    cold = filters.minimum_filter(f.thp0.astype(cp.float32), size=2 * n + 1)
     rfd = cp.clip((cold - ARC_RFD[0]) / (ARC_RFD[1] - ARC_RFD[0]), 0.0, 1.0)
     score = rot * rfd
-    peak = (score >= 0.15) & (score >= ndimage.maximum_filter(score, size=int(round(12000.0 / dx)) | 1))
+    peak = (score >= 0.15) & (score >= filters.maximum_filter(score, size=int(round(12000.0 / dx)) | 1))
     if not bool(peak.any()):
         return
     jj, ii = cp.nonzero(peak)
@@ -1199,7 +1199,7 @@ def add_zdr_arc(f: "PatchRadarFields", env, seed: int) -> None:
     gy, gx = cp.gradient(dbz, dx / 1000.0)
     edge = cp.clip(-(gx * float(n_in[0]) + gy * float(n_in[1])) / ARC_GRAD, 0.0, 1.0)
     # a broad band reaching into the echo from its edge, not just the steepest cells
-    edge = ndimage.gaussian_filter(ndimage.maximum_filter(edge, size=max(3, int(round(ARC_WIDTH / dx)) | 1)),
+    edge = filters.gaussian_filter(filters.maximum_filter(edge, size=max(3, int(round(ARC_WIDTH / dx)) | 1)),
                                    sigma=max(1.0, 0.4 * ARC_WIDTH / dx))
     edge = cp.clip(edge * 1.6, 0.0, 1.0)
     ny, nx = dbz.shape
@@ -1223,7 +1223,7 @@ def add_zdr_arc(f: "PatchRadarFields", env, seed: int) -> None:
         return
     rs = cp.random.RandomState(seed)
     grain = 0.75 + 0.5 * rs.random_sample(w.shape, dtype=cp.float32)
-    w = ndimage.gaussian_filter(w, sigma=max(1.0, 1000.0 / dx))     # soft edges: no hard line round the arc
+    w = filters.gaussian_filter(w, sigma=max(1.0, 1000.0 / dx))     # soft edges: no hard line round the arc
     w = cp.clip(w * grain * gain, 0.0, 1.0)
     zdr_db = ARC_ZDR[0] + (ARC_ZDR[1] - ARC_ZDR[0]) * w + 1.0 * hook * cp.clip(w / 0.3, 0.0, 1.0)
     kt = min(int(np.searchsorted(zh_host, ARC_TOP[1])) + 1, f.nz)
@@ -1255,11 +1255,11 @@ VNOTCH_MAX = 4
 def add_v_notch(f: "PatchRadarFields", env) -> None:
     """Each strong supercell's V-notch in the patch's Zh, Zv and rho_hv (in place, all scaled alike)."""
     import cupy as cp
-    from cupyx.scipy import ndimage
+    from . import filters
     dx = f.dx
     zh_host = np.asarray(env.z_h)
     k5 = min(int(np.searchsorted(zh_host, 5000.0)), f.nz - 1)
-    w5 = ndimage.maximum_filter(f.wc[k5], size=max(3, int(round(6000.0 / dx)) | 1))
+    w5 = filters.maximum_filter(f.wc[k5], size=max(3, int(round(6000.0 / dx)) | 1))
     s = cp.clip((w5 - VNOTCH_W[0]) / (VNOTCH_W[1] - VNOTCH_W[0]), 0.0, 1.0)
     peak = (s > 0.05) & (f.wc[k5] >= w5)
     if not bool(peak.any()):
@@ -1290,7 +1290,7 @@ def add_v_notch(f: "PatchRadarFields", env) -> None:
         cut = cp.maximum(cut, st * on * cp.exp(-0.5 * (cross / half) ** 2))
     if float(cut.max()) < 0.05:
         return
-    cut = ndimage.gaussian_filter(cut, sigma=max(1.0, 700.0 / dx))
+    cut = filters.gaussian_filter(cut, sigma=max(1.0, 700.0 / dx))
     k0 = int(np.searchsorted(zh_host, VNOTCH_BASE[0]))
     if k0 >= f.nz:
         return
@@ -1550,7 +1550,7 @@ def find_tornadoes(f: "PatchRadarFields", env) -> list:
     storm's motion adds to the spin (the old debris cloud followed the 35 m/s winds there and sat 1-3 km
     off the couplet).  [{x, y, s: strength 0..1 over 35..80 m/s, ve: a sub-grid tornado's peak wind or None}]"""
     import cupy as cp
-    from cupyx.scipy import ndimage
+    from . import filters
     dx = f.dx
     if dx <= VORTEX_DX:                             # the grid resolves the tornado: the vortex's own strength
         return find_vortex_tornadoes(f, env)
@@ -1560,9 +1560,9 @@ def find_tornadoes(f: "PatchRadarFields", env) -> list:
     n = min(max(1, int(round(1000.0 / dx))), FEATURE_CELLS)
     # the core threshold grows as the grid resolves more of the vortex, until it resolves all of it (~30 m):
     # at 1.2 m it read 33 1/s, which no tornado reaches, and the finest zoom level found none
-    peak = (zeta >= DEBRIS_ZETA_500M * 500.0 / max(dx, 30.0)) & (zeta == ndimage.maximum_filter(zeta, size=2 * n + 1))
+    peak = (zeta >= DEBRIS_ZETA_500M * 500.0 / max(dx, 30.0)) & (zeta == filters.maximum_filter(zeta, size=2 * n + 1))
     if bool(peak.any()):
-        wmax = ndimage.maximum_filter(cp.hypot(u0, v0), size=2 * n + 1)
+        wmax = filters.maximum_filter(cp.hypot(u0, v0), size=2 * n + 1)
         jj, ii = cp.nonzero(peak)
         order = cp.argsort(-zeta[jj, ii])[:8]
         for j, i in zip(cp.asnumpy(jj[order]).tolist(), cp.asnumpy(ii[order]).tolist()):
@@ -1582,8 +1582,8 @@ def find_tornadoes(f: "PatchRadarFields", env) -> list:
     R = max(TVS_RADIUS, 2.5 * dx)
     m = max(3, int(round(2.0 * R / dx)) | 1)
     k1 = min(int(np.searchsorted(env.z_h, 1000.0)), f.nz - 1)
-    lift = ndimage.maximum_filter(f.wc[k1], size=m) >= TVS_UPDRAFT
-    vmax = ndimage.maximum_filter(vrot, size=2 * m + 1)
+    lift = filters.maximum_filter(f.wc[k1], size=m) >= TVS_UPDRAFT
+    vmax = filters.maximum_filter(vrot, size=2 * m + 1)
     centre = (vrot >= TVS_VROT) & lift & (vrot >= vmax)
     if bool(centre.any()):
         jj, ii = cp.nonzero(centre)
@@ -1626,12 +1626,12 @@ def find_vortex_tornadoes(f: "PatchRadarFields", env) -> list:
     Only pushes and eyewalls still rule one out (no updraft-age or outflow gates).  As find_tornadoes returns them,
     with "vt" (peak tangential wind) and "rmax" (its radius, m) too."""
     import cupy as cp
-    from cupyx.scipy import ndimage
+    from . import filters
     dx = f.dx
     u0, v0 = f.uc[0], f.vc[0]
     zeta = f.cyc * (cp.gradient(v0, dx, axis=1) - cp.gradient(u0, dx, axis=0))      # cyclonic positive
     n = min(max(1, int(round(500.0 / dx))), FEATURE_CELLS)
-    peak = (zeta >= VORTEX_ZETA) & (zeta == ndimage.maximum_filter(zeta, size=2 * n + 1))
+    peak = (zeta >= VORTEX_ZETA) & (zeta == filters.maximum_filter(zeta, size=2 * n + 1))
     if not bool(peak.any()):
         return []
     spd = cp.hypot(u0, v0)
@@ -1909,15 +1909,15 @@ def connect_hooks(f: "PatchRadarFields", env) -> None:
     """The hook joined to its tip on the circulation's centre and brightened, around strong low-level
     rotation (see HOOK_JOIN)."""
     import cupy as cp
-    from cupyx.scipy import ndimage
+    from . import filters
     vrot, dx = f.vrot, f.dx
     if vrot is None:
         return
-    pk = ndimage.maximum_filter(vrot, size=max(3, int(round(4000.0 / dx)) | 1))
+    pk = filters.maximum_filter(vrot, size=max(3, int(round(4000.0 / dx)) | 1))
     # the mesocyclone, by an updraft at ~1 km beside it (not shear along a gust front)
     m = max(3, int(round(2.0 * max(TVS_RADIUS, 2.5 * dx) / dx)) | 1)
     kw = min(int(np.searchsorted(env.z_h, 1000.0)), f.nz - 1)
-    anchors = (vrot >= HOOK_VROT[0]) & (vrot >= pk) & (ndimage.maximum_filter(f.wc[kw], size=m) >= HOOK_UPDRAFT)
+    anchors = (vrot >= HOOK_VROT[0]) & (vrot >= pk) & (filters.maximum_filter(f.wc[kw], size=m) >= HOOK_UPDRAFT)
     if not bool(anchors.any()):
         return
     jj, ii = cp.nonzero(anchors)
@@ -1946,7 +1946,7 @@ def connect_hooks(f: "PatchRadarFields", env) -> None:
     D1 = D + cp.maximum(W * (_closing(D, HOOK_JOIN / dx) - D), Wt * (_closing(D, HOOK_TIP / dx) - D))
     # brightened toward the core
     n = max(1, int(round(HOOK_CORE / dx)))
-    core = ndimage.maximum_filter(D1, size=(1, 2 * n + 1, 2 * n + 1))
+    core = filters.maximum_filter(D1, size=(1, 2 * n + 1, 2 * n + 1))
     t = cp.clip((D1 - HOOK_ECHO[0]) / (HOOK_ECHO[1] - HOOK_ECHO[0]), 0.0, 1.0)
     D1 += (cp.maximum(HOOK_GAIN * W, HOOK_TIP_GAIN * Wt) * t * t * (3.0 - 2.0 * t)
            * cp.maximum(core - HOOK_BELOW_CORE - D1, 0.0))
@@ -1960,12 +1960,12 @@ def connect_hooks(f: "PatchRadarFields", env) -> None:
 def sharpen_echo(f: "PatchRadarFields") -> None:
     """Crisper echo edges at every height (see SHARPEN); never echo where there was none."""
     import cupy as cp
-    from cupyx.scipy import ndimage
+    from . import filters
     amount = float(np.interp(f.dx, [x for x, _ in SHARPEN], [a for _, a in SHARPEN]))
     D = 10.0 * cp.log10(cp.maximum(f.zh, 1.0e-3))
-    G = ndimage.gaussian_filter(D, sigma=(0.0, 1.0, 1.0))
-    lo = ndimage.minimum_filter(D, size=(1, 3, 3))
-    hi = ndimage.maximum_filter(D, size=(1, 3, 3))
+    G = filters.gaussian_filter(D, sigma=(0.0, 1.0, 1.0))
+    lo = filters.minimum_filter(D, size=(1, 3, 3))
+    hi = filters.maximum_filter(D, size=(1, 3, 3))
     D2 = cp.clip(D + amount * (D - G), lo, hi)
     del G, lo, hi
     keep = f.zh > 1.0e-3
@@ -2155,7 +2155,7 @@ def _dry(f: "PatchRadarFields", env, mask):
     """0 over open water, 1 elsewhere (cupy, the patch's shape), looked up only inside ``mask``'s bounding box
     (1 where there is no land cover)."""
     import cupy as cp
-    from cupyx.scipy import ndimage
+    from . import filters
     lc, latlon = getattr(env, "landcover", None), getattr(env, "latlon", None)
     dry = cp.ones((f.ny, f.nx), cp.float32)
     if lc is None or latlon is None or not bool(mask.any()):
@@ -2165,7 +2165,7 @@ def _dry(f: "PatchRadarFields", env, mask):
     X, Y = np.meshgrid(f.x0 + (np.arange(i0, i1) + 0.5) * f.dx, f.y0 + (np.arange(j0, j1) + 0.5) * f.dx)
     wet = (lc.category(*latlon(X, Y)) == WATER).astype(np.float32)
     dry[j0:j1, i0:i1] = 1.0 - cp.asarray(wet)
-    return ndimage.minimum_filter(dry, size=3)        # a gate or two off the shore too
+    return filters.minimum_filter(dry, size=3)        # a gate or two off the shore too
 
 
 def _debris_ejection(f: "PatchRadarFields", env, tors: list, seed: int) -> bool:

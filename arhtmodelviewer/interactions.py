@@ -34,7 +34,7 @@ def updraft_peaks(patch, w_min: float = 12.0, sep_km: float = 6.0, z_lo: float =
     """(x, y, w) ground m and m/s of the patch's deep updrafts: local maxima of
     the z_lo..z_hi maximum w over ``w_min``, at least ``sep_km`` apart."""
     import cupy as cp
-    from cupyx.scipy import ndimage
+    from . import filters
 
     st, env = patch.state, patch.env
     dx = env.grid.dx
@@ -42,7 +42,7 @@ def updraft_peaks(patch, w_min: float = 12.0, sep_km: float = 6.0, z_lo: float =
     k1 = max(int(np.searchsorted(env.z_w, z_hi)), k0 + 1)
     wm = st.w[k0:k1].max(axis=0)
     size = max(3, int(round(sep_km * 1000.0 / dx)) | 1)
-    peak = (wm == ndimage.maximum_filter(wm, size=size)) & (wm >= w_min)
+    peak = (wm == filters.maximum_filter(wm, size=size)) & (wm >= w_min)
     jj, ii = cp.nonzero(peak)
     if jj.size == 0:
         return []

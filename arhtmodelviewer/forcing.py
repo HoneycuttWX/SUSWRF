@@ -642,7 +642,7 @@ def updraft_cores(patch, z_lo=3500.0, z_hi=6500.0, w_on=8.0, w_full=20.0, sep_km
     array (x, y world m, strength 0..1 from the deep updraft).  ``any_root``
     also returns roots without a deep updraft now (strength 0), for CoreMemory."""
     import cupy as cp
-    from cupyx.scipy import ndimage
+    from . import filters
 
     st, env = patch.state, patch.env
     k0 = int(np.searchsorted(env.z_w, z_lo))
@@ -650,9 +650,9 @@ def updraft_cores(patch, z_lo=3500.0, z_hi=6500.0, w_on=8.0, w_full=20.0, sep_km
     r0 = max(int(np.searchsorted(env.z_w, root_lo)), 1)
     r1 = max(int(np.searchsorted(env.z_w, root_hi)), r0 + 1)
     size = max(3, int(round(sep_km * 1000.0 / env.grid.dx)) | 1)
-    wmid = ndimage.maximum_filter(st.w[k0:k1].max(axis=0), size=size)   # deep updraft nearby
+    wmid = filters.maximum_filter(st.w[k0:k1].max(axis=0), size=size)   # deep updraft nearby
     wlow = st.w[r0:r1].max(axis=0)
-    peak = (wlow == ndimage.maximum_filter(wlow, size=size)) & (wlow > root_min)
+    peak = (wlow == filters.maximum_filter(wlow, size=size)) & (wlow > root_min)
     if not any_root:
         peak &= wmid > w_on
     jj, ii = cp.nonzero(peak)
