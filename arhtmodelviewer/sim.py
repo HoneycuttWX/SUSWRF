@@ -821,6 +821,11 @@ class Simulation:
         motion = self._motion("rm" if follow else s.get("grid_motion", "rm"))
         if wc.get("on"):                         # the snow on the ground stays where it fell
             follow, motion = False, (0.0, 0.0)
+        dom = s.get("domain") or {}
+        # a fixed-size domain kept still: the grid stays on the ground too, only the nests follow the storms
+        still = dom.get("mode") == "fixed" and bool(dom.get("still")) and not (hc.get("on") or wc.get("on"))
+        if still:
+            follow, motion = False, (0.0, 0.0)
         self.ground_fixed = False                # a physics suite holds the grid to the ground
         self._domain_motion = None
         if phys.suite:
@@ -864,7 +869,7 @@ class Simulation:
         if self._syn_cfg().get("on"):
             self._checkpoint()
             self._build_synoptic(start)
-            if not self.ground_fixed:           # from the simulated centre column, not the library sounding
+            if not self.ground_fixed and not still:   # from the simulated centre column, not the library sounding
                 motion = self._motion("rm" if follow else s.get("grid_motion", "rm"))
         if not follow and self._domain_motion is None:
             # a domain at its size limit rides the set motion with the grid instead of chasing updrafts
@@ -903,7 +908,6 @@ class Simulation:
         self.env.tornado_near = self._tornado_near
         self.env.tornado_forced = self._tornado_forced  # the only test on grids that resolve their tornadoes
         eo = s.get("engine", {}) or {}
-        dom = s.get("domain") or {}
         fixed = dom.get("mode") == "fixed"
         fixed_km = float(dom.get("size_km") or 160.0) if fixed else None
         fixed_km_y = min(max(float(dom.get("size_km_y") or fixed_km), 48.0), 1000.0) if fixed else None
@@ -930,6 +934,7 @@ class Simulation:
             storm_patches=bool(dom.get("storm_patches", True)),
             # (a hurricane's domain keeps its one patch on its cyclone)
             fixed_window=not (hc.get("on") or wc.get("on") or lone_fire),
+            still=still, still_at=tuple(1000.0 * float(v) for v in (dom.get("at") or (0.0, 0.0))[:2]),
             refine_inner_ratio=self._refine_inner(grid), refine_inner_km=float((s.get("refine") or {}).get("inner_km") or 16.0),
             ls_w_cms=self._large_scale_w(), ls_top_km=float((s.get("large_scale") or {}).get("top_km") or 10.0)))
         self.engine.domain_motion = self._domain_motion
@@ -970,7 +975,7 @@ class Simulation:
             n, m = self.engine.fixed, self.engine.fixed_ny
             self.engine.note("patch", f"fixed {n * grid.dx / 1000:.0f} x {m * grid.dx / 1000:.0f} km domain ({n}x{m} "
                                        f"cells, about {n * m * grid.nz * CELL_BYTES / 2**30:.1f} GB of GPU memory): it "
-                                       "follows the storms but never grows")
+                                       + ("stays still" if still else "follows the storms but never grows"))
         elif self.engine.cap:
             n = self.engine.cap
             self.engine.note("patch", f"patches grow up to {n * grid.dx / 1000:.0f} km ({n}x{n} cells, about "
@@ -1491,6 +1496,9 @@ class Simulation:
         elif spec not in ("rm", "lm", "mean", "none", "follow"):
             raise ValueError(f"unknown grid motion {spec!r}")
         every = max(1.0, float(kw.get("follow_min") or self.settings.get("grid_follow_min") or 10.0))
+        if eng.opt.still:
+            eng.note("grid", "the domain is set to stay still in this run: its grid does not move")
+            return
         if self.ground_fixed:
             # the grid stays on the ground (its suite's surface layer needs ground-relative winds): the domain
             # moves at the motion asked for instead, or follows its storms ("follow")
@@ -4988,6 +4996,7 @@ class Simulation:
             d["ground_fixed"] = getattr(self, "ground_fixed", False)
             dm = getattr(self.engine, "domain_motion", None) if self.engine is not None else None
             d["domain_motion"] = list(dm) if dm is not None else None
+            d["domain_still"] = bool(self.engine is not None and self.engine.opt.still)
             d["tornado_tracks"] = self.tornado_tracks()
             d["cyclones"] = [self._cyclone_json(c) for c in self.cyclones]
             d["wild"] = {"winter": self.winter is not None, "fire": self.fire is not None and self.fire.fire is not None}

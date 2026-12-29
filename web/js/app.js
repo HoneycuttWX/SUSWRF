@@ -204,6 +204,8 @@ function applySetupToForm() {
   $('domainSizeY').value = dom.size_km_y || dom.size_km || 160;
   $('domainShape').value = ['ellipse', 'custom'].includes(dom.shape) ? dom.shape : 'rect';
   S.domainPolygon = dom.polygon || null;
+  $('domainStill').checked = !!dom.still;
+  if (S.domainPolygon && dom.at) S.domainShapeAt = [dom.at[0] - domainKm() / 2, dom.at[1] - domainKmY() / 2, domainKm(), domainKmY()];
   $('domainMax').value = dom.max_km > 0 ? dom.max_km : '';
   $('stormPatches').checked = dom.storm_patches !== false;
   const rf = s.refine || {};
@@ -313,10 +315,12 @@ function readSetupFromForm() {
   s.start_time = ($('startTime').value || '2011-04-27T20:00') + ':00Z';
   s.grid = $('grid').value;
   s.domain = { mode: $('domainMode').value, size_km: domainKm(), size_km_y: domainKmY(), max_km: domainMaxKm(),
-    shape: $('domainShape').value, storm_patches: $('stormPatches').checked };
+    shape: $('domainShape').value, storm_patches: $('stormPatches').checked,
+    still: $('domainStill').checked };
   if (s.domain.shape === 'custom') {
     if (S.domainPolygon && S.domainPolygon.length >= 3) s.domain.polygon = S.domainPolygon;
     else s.domain.shape = 'rect';
+    if (s.domain.polygon && S.domainShapeAt) s.domain.at = domainCentre();
   }
   s.grid_motion = gridMotionFromForm();
   s.grid_follow_min = +$('gridFollowMin').value;
@@ -358,10 +362,11 @@ const domainKm = () => { const v = parseFloat($('domainSize').value); return isF
 const domainKmY = () => { const v = parseFloat($('domainSizeY').value); return isFinite(v) ? Math.min(1000, Math.max(48, v)) : domainKm(); };
 const domainMaxKm = () => { const v = parseFloat($('domainMax').value); return isFinite(v) && v > 0 ? Math.min(1000, Math.max(48, v)) : 0; };
 
-function domainCells(km, g, kmY) {
-  // the engine rounds each side up to whole 16-cell blocks; cell_bytes is its GPU memory per cell
-  const n = Math.max(32, Math.ceil(km * 1000 / g.dx / 16) * 16);
-  const ny = Math.max(32, Math.ceil((kmY || km) * 1000 / g.dx / 16) * 16);
+// a domain's side in cells: the engine rounds it up to whole 16-cell blocks
+const domainSide = (km, g) => Math.max(32, Math.ceil(km * 1000 / g.dx / 16) * 16);
+
+function domainCells(km, g, kmY) {                  // cell_bytes is the engine's GPU memory per cell
+  const n = domainSide(km, g), ny = domainSide(kmY || km, g);
   const gb = n * ny * g.nz * (S.defaults.cell_bytes || 600) / 2 ** 30;
   return `${n}×${ny} cells at ${g.label}: about ${gb < 1 ? gb.toFixed(2) : gb.toFixed(1)} GB of GPU memory`;
 }
@@ -382,6 +387,13 @@ function finishDomainShape() {
   showDomain(); map.redraw();
 }
 
+const domainStill = () => $('domainMode').value === 'fixed' && $('domainStill').checked;
+// where a domain kept still is centred (km): where its shape was drawn, else the map centre
+function domainCentre() {
+  const a = $('domainShape').value === 'custom' && S.domainShapeAt;
+  return a ? [a[0] + a[2] / 2, a[1] + a[3] / 2] : [0, 0];
+}
+
 function drawDomainShape(g, m) {
   const line = (pts, closed) => {
     g.beginPath(); pts.forEach(([x, y], i) => { const [a, b] = m.toScreen(x, y); i ? g.lineTo(a, b) : g.moveTo(a, b); });
@@ -396,6 +408,12 @@ function drawDomainShape(g, m) {
   } else if (!runActive() && S.domainPolygon && S.domainShapeAt && $('domainShape').value === 'custom') {
     const [x0, y0, w, h] = S.domainShapeAt;         // where it was drawn (the run puts it on its storms)
     g.setLineDash([8, 6]); line(S.domainPolygon.map(([fx, fy]) => [x0 + fx * w, y0 + fy * h]), true);
+  } else if (!runActive() && domainStill()) {       // one kept still: where it will be
+    const gr = S.defaults && S.defaults.grids[$('grid').value], side = km => gr ? domainSide(km, gr) * gr.dx / 1000 : km;
+    const w = side(domainKm()) / 2, h = side(domainKmY()) / 2, oval = $('domainShape').value === 'ellipse';
+    g.setLineDash([8, 6]);
+    line(oval ? Array.from({ length: 72 }, (_, i) => [w * Math.cos(i * Math.PI / 36), h * Math.sin(i * Math.PI / 36)])
+      : [[-w, -h], [w, -h], [w, h], [-w, h]], true);
   }
   g.restore();
 }
@@ -426,6 +444,11 @@ function renderGridNow() {
   const st = runActive() && !S.detached ? S.run : null;
   $('gridNowRow').classList.toggle('hidden', !st || !st.grid_motion);
   if (!st || !st.grid_motion) return;
+  if (st.domain_still) {
+    $('gridNow').textContent = "This run's domain stays still; its nests follow the storms.";
+    $('gridApply').disabled = true;
+    return;
+  }
   const [u, v] = st.grid_motion;
   const sp = Math.hypot(u, v), dir = Math.round((Math.atan2(u, v) * 180 / Math.PI + 360) % 360);
   let txt = `This run's grid: ${sp.toFixed(1)} m/s toward ${dir}° (umove ${u.toFixed(1)}, vmove ${v.toFixed(1)})`;
@@ -571,13 +594,16 @@ function showDomain() {
   $('domainMaxRow').classList.toggle('hidden', fixed);
   const g = S.defaults && S.defaults.grids[$('grid').value];
   const cap = domainMaxKm();
+  const still = domainStill();
+  $('stormPatches').disabled = still;
+  lockGridMotion();
   if (g) {
     $('domainMem').textContent = domainCells(domainKm(), g, domainKmY());
     $('domainMaxMem').textContent = cap ? 'Each patch at most ' + domainCells(cap, g) : '';
   }
   $('domainHint').textContent = fixed
     ? `One fixed ${{ rect: domainKm() === domainKmY() ? 'square' : 'rectangle', ellipse: 'ellipse',
-        custom: 'hand-drawn domain' }[$('domainShape').value]} that follows its storms. Storms start only inside it.` +
+        custom: 'hand-drawn domain' }[$('domainShape').value]} that ${still ? 'stays still' : 'follows its storms'}. Storms start only inside it.` +
       ($('domainShape').value === 'custom' && !(S.domainPolygon && S.domainPolygon.length >= 3) ? ' Draw its shape first.' : '')
     : cap ? `Unlimited, with storm areas up to ${cap} km wide.`
     : 'Unlimited: storms can go anywhere on the map.';
@@ -710,6 +736,13 @@ function showHeatHint() {
   $('heatHint').classList.toggle('hidden', !(s && s.surface && !$('optSteady').checked && +$('heatHours').value > 0));
 }
 
+// the grid's motion is not the user's to set with surface physics (sim.py) or a domain kept still
+function lockGridMotion() {
+  const s = (S.suites || []).find(x => x.id === $('physSuite').value), still = domainStill();
+  $('gridMotion').disabled = still || !!(s && s.surface);
+  $('gridLockHint').classList.toggle('hidden', still || !(s && s.surface));
+}
+
 function showSuite() {
   showHeatHint();
   const id = $('physSuite').value;
@@ -719,9 +752,7 @@ function showSuite() {
   $('landRow').classList.toggle('hidden', !(s && s.surface));
   $('lesRow').classList.toggle('hidden', !(s && s.surface));   // the built-in core has no PBL scheme to switch off
   // a suite with surface physics runs on a ground-fixed grid (sim.py): say so where the grid motion is set
-  const locked = !!(s && s.surface);
-  $('gridMotion').disabled = locked;
-  $('gridLockHint').classList.toggle('hidden', !locked);
+  lockGridMotion();
   const info = $('suiteInfo');
   info.classList.toggle('hidden', !s);
   if (s) {
@@ -2882,7 +2913,8 @@ function bindUI() {
   $('toolSurvey').onclick = () => Survey.open(S.detached ? null : (S.run && S.run.run_id));
   $('lat0').onchange = $('lon0').onchange = async () => { readSetupFromForm(); if (!runActive()) await recenterSetup(); };
   $('domainMode').onchange = $('domainSize').oninput = $('domainMax').oninput = $('grid').onchange = showDomain;
-  $('domainSizeY').oninput = $('domainShape').onchange = showDomain;
+  $('domainSizeY').oninput = $('domainShape').onchange = $('domainStill').onchange = showDomain;
+  for (const id of ['domainStill', 'domainMode', 'domainSize', 'domainSizeY', 'domainShape']) $(id).addEventListener('input', () => map.redraw());
   $('toolDomShape').onclick = () => { S.shapeDraft = []; setTool('domshape'); };
   $('refineRatio').onchange = () => $('refineRow').classList.toggle('hidden', !(+$('refineRatio').value));
   $('tornadoDetail').onchange = () => { showZoomBox(); changeZoomDetail(); if ($('tornadoAuto').checked) sendAutoZoom(); };   // a running zoom switches in place

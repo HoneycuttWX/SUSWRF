@@ -58,6 +58,8 @@ class EngineOptions:
     fixed_km: float | None = None         # one domain this wide (km a side): shifts with its storms, never grows
     fixed_km_y: float | None = None       # ... and this tall (km); None = square
     fixed_window: bool = True             # ... with storm patches: those in a moving window of its size (window_mode)
+    still: bool = False                   # ... or it never moves: one patch centred on still_at, nests still follow storms
+    still_at: tuple = (0.0, 0.0)          # ground point (x, y m) a still domain is centred on (0, 0: the map centre)
     domain_shape: tuple | None = None     # ... and this outline in it ((fx, fy) fractions of the box; None: all of it)
     max_km: float | None = None           # unlimited domain: no patch wider than this (km a side); one that
                                           # reaches it shifts with its storms instead, like the fixed domain
@@ -602,7 +604,8 @@ class Engine:
         # (a 200 km domain: ~43,000 columns a level for one storm's ~11,000).  Not for a shaped domain (its outline
         # is drawn on the one patch) nor a hurricane's (held on its cyclone): those keep the one patch
         self.window_mode = bool(self.opt.fixed_km and getattr(self.opt, "storm_patches", False)
-                                and getattr(self.opt, "fixed_window", True) and not self.opt.domain_shape)
+                                and getattr(self.opt, "fixed_window", True) and not self.opt.domain_shape
+                                and not self.opt.still)
         if not hasattr(self, "window"):
             self.window = None                   # the window (cells, as patch rects), placed by the first storm
         self.storm_sized = bool(getattr(self.opt, "storm_patches", False)
@@ -1913,6 +1916,8 @@ class Engine:
         with the storms it has; a start it cannot hold is refused (False).  The first
         start places the domain."""
         core = self._shaped(self._start_rect(s).expanded(self.trigger))
+        if self.opt.still:
+            return self._cover_still(s)
         if not self.patches:
             if self._commit(self._fixed_rect(core, core), [], f"storm start #{s.id}") is None:
                 self._wait_for_memory(s)
@@ -1932,6 +1937,28 @@ class Engine:
                             f"{self.fixed_ny * self.env.grid.dx / 1000:.0f} km domain: "
                             "not started")
         return False
+
+    def _still_rect(self) -> Rect:
+        """Where a domain that stays still is, or goes when the first storm starts."""
+        if self.patches:
+            return self.patches[0].rect
+        dx, (ox, oy), (x, y) = self.env.grid.dx, self.env.offset, self.opt.still_at
+        # exactly on its centre, not on the nearest whole block like a patch that shifts (up to 24 km off at 3 km)
+        nx, ny = self.fixed, self.fixed_ny
+        return Rect(int(round((x - ox) / dx)) - nx // 2, int(round((y - oy) / dx)) - ny // 2, nx, ny)
+
+    def _cover_still(self, s: forcing.StormStart) -> bool:
+        """A domain that stays still takes the storm starts inside it and refuses the others (False).  Where the
+        start is placed counts, not where it rides to: storms may leave a domain that does not follow them."""
+        rect = self._still_rect()
+        core = self._shaped(self._start_rect(dataclasses.replace(s, vx=0.0, vy=0.0)).expanded(self.trigger))
+        if not rect.contains(core):
+            self.note("domain", f"storm start #{s.id} at ({s.x / 1000:.0f}, {s.y / 1000:.0f}) km is outside the domain or "
+                                "too close to its edge, and the domain is set to stay still: not started")
+            return False
+        if not self.patches and self._commit(rect, [], f"storm start #{s.id}") is None:
+            self._wait_for_memory(s)
+        return True
 
     def _fit_rect(self, around: Rect, hold: Rect, nx: int, ny: int, lead=(0.0, 0.0)) -> Rect:
         """An nx x ny rectangle centred on ``around`` (moved ``lead`` cells ahead of the storms),
@@ -2019,16 +2046,16 @@ class Engine:
             w, m = self.window, self.trigger * dx + 15000.0
             ox, oy = self.env.offset
             return (w.i0 * dx + ox + m, w.j0 * dx + oy + m, w.i1 * dx + ox - m, w.j1 * dx + oy - m)
-        if not self.fixed or not self.patches:
+        if not self.fixed or not (self.patches or self.opt.still):
             return None
-        p = self.patches[0]
+        r = self._still_rect() if self.opt.still else self.patches[0].rect
         dx = self.env.grid.dx
         # its edge zone (or a shaped domain's margin to its outline's inner rectangle, whichever is wider) and a
         # storm start's radius
         m = self._shape_margins() or (0, 0, 0, 0)
         w, so, e, n = (max(self.trigger, k) * dx + 15000.0 for k in m)
-        x0, y0 = p.world_x0(), p.world_y0()
-        return (x0 + w, y0 + so, x0 + p.rect.nx * dx - e, y0 + p.rect.ny * dx - n)
+        x0, y0 = r.i0 * dx + self.env.offset[0], r.j0 * dx + self.env.offset[1]
+        return (x0 + w, y0 + so, x0 + r.nx * dx - e, y0 + r.ny * dx - n)
 
     # ---------------------------------------------------------- patches
     def total_cells(self) -> int:
@@ -2071,7 +2098,8 @@ class Engine:
         """Put one patch on ``rect`` holding the contents of ``members``
         (patches that do not overlap one another)."""
         # a fixed-size domain is block-aligned already and keeps its size, even below the minimum side
-        rect = self._snap(rect, 0 if self.fixed else self.min_side)
+        if not (self.fixed and self.opt.still):  # (one that stays still is a whole size already, on its own centre)
+            rect = self._snap(rect, 0 if self.fixed else self.min_side)
         if self._over_cap(rect):                 # snapping to the minimum side can add a block
             rect = self._capped(rect, rect)
         if getattr(self, "window_mode", False) and self.window is not None:
@@ -2697,6 +2725,8 @@ class Engine:
         for p in list(self.patches):
             if p not in self.patches:
                 continue
+            if self.fixed and self.opt.still:
+                continue                              # it stays where it is, storms or not
             PROF.lap("step/managing the patches: deciding")
             box = self._activity_box(p)
             PROF.lap("step/managing the patches: activity maps")
