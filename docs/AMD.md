@@ -29,7 +29,8 @@ tried with simulated cards.
 
 1. **WSL2 only:** in Windows, install AMD's newest Adrenalin driver. Then run `wsl --install -d Ubuntu-24.04` in
    PowerShell, restart if it asks, and open Ubuntu.
-2. Unpack the zip in your Linux home folder, not under `/mnt/c`.
+2. Download the [newest zip][main-zip] and unpack it in your Linux home folder, not under `/mnt/c`. Release 3.5.4 does
+   not have the script yet.
 3. In that folder, run `bash Atmos-WRF-AMD.sh`.
 
 It checks the card and asks before it installs ROCm, which is a 6 GB download and takes 20 GB on disk. Linux wants
@@ -174,11 +175,16 @@ python -m arhtmodelviewer serve 8830 --no-browser --backend cuda
 
 ## Reporting a problem
 
-Please report successes as well as failures, with your card, your ROCm version, the output of
-`gpuwm doctor --backend amd --json`, and the text in the terminal.
+Please report successes as well as failures.
+
+- **With the script:** send your card's model and everything the script printed. If the card failed the test, also send
+  `amd-test.json` and `amd-test.log`. The script prints the folder they are in.
+- **Set up by hand:** send your card's model, your ROCm version, the output of `gpuwm doctor --backend amd --json`, and
+  the text in the terminal.
 
 More detail: ArWen's [AMD backend guide][arwen-amd].
 
+[main-zip]: https://github.com/HoneycuttWX/SUSWRF/archive/refs/heads/main.zip
 [wsl-matrix]: https://rocm.docs.amd.com/projects/radeon-ryzen/en/latest/docs/compatibility/compatibilityrad/wsl/wsl_compatibility.html
 [wsl-guide]: https://rocm.docs.amd.com/projects/radeon-ryzen/en/latest/docs/install/installrad/wsl/howto_wsl.html
 [rocm-quick]: https://rocm.docs.amd.com/projects/install-on-linux/en/docs-7.2.4/install/quick-start.html
