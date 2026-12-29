@@ -863,16 +863,38 @@ def chat(token: str | None, body: dict) -> dict:
     return {"ok": True, "msg": msg}
 
 
+def _nums(v, least: int, most: int | None = None) -> bool:
+    """A list of ``least`` (to ``most``) plain numbers, none of them NaN, infinite or absurd."""
+    return (isinstance(v, list) and least <= len(v) <= (most or least)
+            and all(type(c) in (int, float) and -1e9 < c < 1e9 for c in v))
+
+
+def _state(s) -> dict | None:
+    """A car's state as another computer sent it (net.js tick), checked: it goes to every other player and the host's
+    map as it is.  None without a whole car (place, attitude, velocity, wheels); anything else wrong is left out."""
+    if not (isinstance(s, dict) and _nums(s.get("p"), 3) and _nums(s.get("q"), 4) and any(s["q"]) and _nums(s.get("v"), 3)
+            and _nums(s.get("st"), 2) and _nums(s.get("sp"), 4, 8) and _nums(s.get("L"), 4, 8)):
+        return None
+    out = {k: s[k] for k in ("p", "q", "v", "st", "sp", "L")}
+    out.update((k, s[k]) for k in ("g", "b", "lb", "hl", "hg", "pas", "sc") if _nums([s.get(k)], 1))
+    if _nums(s.get("f"), 11):
+        out["f"] = s["f"]
+    wx = s.get("wx")                                 # wind, gust, direction, then T, Td and pressure where known
+    if isinstance(wx, list) and _nums(wx[:3], 3) and _nums([c for c in wx[3:] if c is not None], 0, 3):
+        out["wx"] = wx
+    return out
+
+
 def sync(token: str | None, body: dict) -> dict:
     """A car's state in, everyone else's out (server time stamps, s), plus any new chat messages and the spectators.
     A spectator's sync has no car (any 's' is ignored), only 'watch': the id of the player it follows, or None."""
     p = player(token)
     if p is None:
         raise PermissionError("not joined (or hosting was switched off)")
-    s = body.get("s")
+    s = _state(body.get("s"))
     try:
         chat_since = int(body.get("chat", 0) or 0)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         chat_since = 0
     w = body.get("watch")
     watch = w if isinstance(w, int) and not isinstance(w, bool) and w > 0 else None
@@ -885,7 +907,7 @@ def sync(token: str | None, body: dict) -> dict:
             p['last_sync'] = seq
         if p.get("spec"):
             p["s"], p["watch"] = None, watch
-        elif isinstance(s, dict) and len(json.dumps(s)) < 2400:
+        elif s is not None:
             p["s"] = s
         for k in ("kind",):
             if body.get(k):

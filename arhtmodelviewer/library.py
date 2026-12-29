@@ -246,6 +246,9 @@ class Library:
 
     def allowed(self, path: Path) -> bool:
         """A file inside one of the library's folders (or found in them)."""
+        if on_network(path) and str(path) not in self.entries and not any(
+                _under(path, r["path"]) for r in self.roots()):
+            return False
         try:
             rp = path.resolve()
         except OSError:
@@ -492,6 +495,17 @@ class Library:
         with self.lock:
             self.entries[ent["path"]] = ent
         return {"path": ent["path"], "name": ent["name"], "kind": kind, "format": ent["fmt"]}
+
+
+def on_network(path) -> bool:
+    """A path on another PC: Windows signs in there as soon as it is asked anything about it."""
+    return str(path).replace("/", "\\").startswith(("\\\\", "\\??\\"))
+
+
+def _under(path, root) -> bool:
+    """``path`` is written as a path below ``root`` (neither is opened)."""
+    p, r = (os.path.normcase(os.path.abspath(v)) for v in (path, root))
+    return p.startswith(r.rstrip("\\") + "\\")
 
 
 def _is_junction(e) -> bool:

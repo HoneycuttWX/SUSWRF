@@ -46,7 +46,7 @@ const SndEdit = (() => {
       bake = false;
       // the parameters as they start: changes are shown against these (the editor's own text of the
       // profile, so rounding does not show up as a change)
-      first = await getJSON('/api/sounding/load', { spec: previewSpec() });
+      first = await getJSON('/api/sounding/load', { spec: previewSpec(), south: southern() });
     } catch (e) { alert('Sounding: ' + e.message); return; }
     orig = clone(L);
     preview = first; refDiag = first.diag;
@@ -213,7 +213,7 @@ const SndEdit = (() => {
   async function previewNow() {
     const my = ++seq;
     try {
-      const d = await getJSON('/api/sounding/load', { spec: previewSpec() });
+      const d = await getJSON('/api/sounding/load', { spec: previewSpec(), south: southern() });
       if (my !== seq || !isOpen) return;
       preview = d;
       el('seError').textContent = '';

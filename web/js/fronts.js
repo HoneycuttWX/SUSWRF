@@ -335,10 +335,10 @@ const Fronts = (() => {
     const bs = list(), run = running();
     const html = bs.map((b, i) => {
       const key = run ? b.id : i;
-      const motion = b.speed ? `${b.speed} m/s → ${Math.round(b.heading)}°` : 'stationary';
-      return `<div class="item"><div><b style="color:${COLOR[b.kind] || '#ccc'}">${label(b.kind)}${run ? ' #' + b.id : ''}</b>` +
-        ` <span class="meta">${lengthKm(b.points).toFixed(0)} km · ${motion} · ΔT ${b.dT} K` +
-        `${b.dq ? ' · ' + Math.round(b.dq * 100) + '% drier' : ''} · ${b.init_rate}/h/100 km${b.mode === 'line' ? ' · squall line' : b.mode === 'cells' ? ' · cells' : ''}</span></div>` +
+      const motion = b.speed ? `${esc(b.speed)} m/s → ${Math.round(b.heading)}°` : 'stationary';
+      return `<div class="item"><div><b style="color:${COLOR[b.kind] || '#ccc'}">${esc(label(b.kind))}${run ? ' #' + b.id : ''}</b>` +
+        ` <span class="meta">${lengthKm(b.points).toFixed(0)} km · ${motion} · ΔT ${esc(b.dT)} K` +
+        `${b.dq ? ' · ' + Math.round(b.dq * 100) + '% drier' : ''} · ${esc(b.init_rate)}/h/100 km${b.mode === 'line' ? ' · squall line' : b.mode === 'cells' ? ' · cells' : ''}</span></div>` +
         `<span class="btns"><button data-bedit="${key}">Edit</button><button data-bflip="${key}">Flip</button>` +
         `<button data-bdel="${key}">Remove</button></span></div>`;
     }).join('') || '<div class="hint">No boundaries yet.</div>';

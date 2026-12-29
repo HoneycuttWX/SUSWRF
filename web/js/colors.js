@@ -208,6 +208,8 @@ function palColor(pal, v) {
 const codeValue = (code, scale, offset, asinh) =>
   (asinh ? asinh * Math.sinh((code - offset) / scale) : (code - offset) / scale);
 
+// the rain map's values are log2(1 + mm) (products.py)
+const rainMm = v => 2 ** v - 1;
 // LUT for codes (codeValue); code 0 transparent
 function buildLUT(pal, scale, offset, minAlpha = 0, asinh = 0) {
   const lut = new Uint8ClampedArray(256 * 4);
@@ -273,4 +275,4 @@ function owText(v, dx) {
 }
 
 window.Colors = { DEFAULT_PALETTES, BUILTIN_PALETTES, PRODUCT_PALETTE, PAL_FAMILY, buildLUT, adaptGR, colorAt, legendGradient,
-                  codeValue, palColor, legendPlace, sci, sup, owText, owPalette, setOwCustom };
+                  codeValue, rainMm, palColor, legendPlace, sci, sup, owText, owPalette, setOwCustom };

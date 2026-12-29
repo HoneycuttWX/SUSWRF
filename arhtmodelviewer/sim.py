@@ -1860,7 +1860,7 @@ class Simulation:
             from .sounding import diagnostics
             for d, it in zip([d for d in specs if d.get("sounding")], self.pockets.items):
                 try:
-                    dg = diagnostics(load_sounding(d["sounding"]))
+                    dg = diagnostics(load_sounding(d["sounding"]), south=self.south)
                     extra = (f": MLCAPE {dg.get('mlcape') or 0:.0f} J/kg, 0-6 km shear "
                              f"{dg.get('shear6') or 0:.0f} m/s, 0-1 km SRH {dg.get('srh1') or 0:.0f} m2/s2")
                 except Exception:

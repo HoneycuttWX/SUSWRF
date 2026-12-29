@@ -95,7 +95,7 @@ const WildTab = (() => {
   }
   function render() {
     const L = ((S.setup || {}).fire || {}).ignitions || [];
-    setHTML('fireList', L.map((g, i) => `<div class="item"><div>Fire ${i + 1} <span class="meta">at ${(g.x / 1000).toFixed(0)}, ${(g.y / 1000).toFixed(0)} km, +${g.at_min || 0} min</span></div><button data-fireremove="${i}" title="Remove">✕</button></div>`).join(''));
+    setHTML('fireList', L.map((g, i) => `<div class="item"><div>Fire ${i + 1} <span class="meta">at ${(g.x / 1000).toFixed(0)}, ${(g.y / 1000).toFixed(0)} km, +${esc(g.at_min || 0)} min</span></div><button data-fireremove="${i}" title="Remove">✕</button></div>`).join(''));
   }
 
   // ---------------------------------------------------------------- the running fire, at the frame shown

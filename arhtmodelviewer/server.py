@@ -255,8 +255,9 @@ def _synoptic_bank_warmup() -> None:
     _SYN["bank"] = None
 
 
-def _sounding_payload(s: snd.Sounding) -> dict:
-    out = {"sounding": s.to_json(), "diag": snd.diagnostics(s), "sharppy": s.to_sharppy()}
+def _sounding_payload(s: snd.Sounding, south: bool = False) -> dict:
+    """``south``: for a map centre in the southern hemisphere, as the run reads it (sounding.diagnostics)."""
+    out = {"sounding": s.to_json(), "diag": snd.diagnostics(s, south=south), "sharppy": s.to_sharppy(), "south": south}
     try:
         out["parcel"] = snd.parcel_trace(s)          # the sounding editor's skew-T draws it
     except Exception:                                # a sounding too short to lift a parcel through
@@ -369,6 +370,15 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             loop = False
         return loop and not self._tunneled()
+
+    def _foreign_page(self) -> bool:
+        """A request sent by some other website's page (any site open in this PC's browser can post to 127.0.0.1): a
+        browser names the sending page's own address in Origin with every POST.  A program sends none."""
+        origin = self.headers.get("Origin")
+        if origin is None:
+            return False
+        o = urllib.parse.urlsplit(origin)
+        return o.scheme not in ("http", "https") or o.netloc.lower() != (self.headers.get("Host") or "").lower()
 
     def _client_ip(self) -> str:
         """Who is asking: through a tunnel, the address it forwards for (for the join code's slow-down)."""
@@ -641,7 +651,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(LIBRARY.summary())
             if path == "/api/sounding":
                 p = Path(q.get("path", ""))
-                if not p.is_file() or not LIBRARY.allowed(p):
+                if not LIBRARY.allowed(p) or not p.is_file():
                     return self._error(404, "sounding not found")
                 return self._json(_sounding_payload(snd.parse_file(p)))
             if path == "/api/map":
@@ -669,7 +679,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(LIBRARY.palettes())
             if path == "/api/palette":
                 p = Path(q.get("path", ""))
-                if p.suffix.lower() != ".pal" or not p.is_file() or not LIBRARY.allowed(p):
+                if p.suffix.lower() != ".pal" or not LIBRARY.allowed(p) or not p.is_file():
                     return self._error(404, "palette not found")
                 return self._json(palettes.parse_pal(p.read_text(errors="replace")))
             if path == "/api/frames":
@@ -1748,6 +1758,8 @@ class Handler(BaseHTTPRequestHandler):
         url = urllib.parse.urlparse(self.path)
         path = url.path
         body = self._body()
+        if self._foreign_page():
+            return self._error(403, "sent by another website's page")
         if self._remote_refused(path):
             return None
         try:
@@ -1760,9 +1772,9 @@ class Handler(BaseHTTPRequestHandler):
                     p = Path(spec["file"])
                     if not p.is_absolute():
                         p = PROJECT / p
-                    if not p.is_file() or not LIBRARY.allowed(p):
+                    if not LIBRARY.allowed(p) or not p.is_file():
                         return self._error(404, "sounding not found")
-                return self._json(_sounding_payload(load_sounding(spec)))
+                return self._json(_sounding_payload(load_sounding(spec), south=bool(body.get("south"))))
             if path == "/api/sounding/parse":
                 s = snd.parse_any(body.get("text", ""), body.get("title"))
                 return self._json(_sounding_payload(s))
@@ -1779,7 +1791,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/synoptic/sounding":
                 w, t, extra = _synoptic_world(body)
                 s = w.sounding(float(body["x"]) * 1000.0, float(body["y"]) * 1000.0, t)
-                return self._json(dict(_sounding_payload(s.ice_capped()), **extra))
+                return self._json(dict(_sounding_payload(s.ice_capped(), south=w.proj.lat0 < 0.0), **extra))
             if path == "/api/hurricane/sst":
                 return self._sst_preview(body)
             if path == "/api/gr2/sites":

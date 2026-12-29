@@ -10,9 +10,9 @@ Chosen once per process, before ArWen or CuPy is imported, from ``ARHTMODELVIEWE
   otherwise.
 
 AMD GPUs: CuPy's ROCm build (Linux, or WSL2 on a Radeon that AMD's WSL driver supports) runs the same raw CUDA
-kernels through HIP; ``cuda`` is then that build (``cp.cuda.runtime.is_hip``), and hip_compat() first rewrites
-the few NVRTC-only options and 32-lane warp votes HIP's compiler takes otherwise.  There is no ROCm build of CuPy
-for Windows: an AMD card there runs the model on the CPU (docs/AMD.md).
+kernels through HIP; ``cuda`` is then that build (``cp.cuda.runtime.is_hip``), and hip_compat() selects ArWen's own
+AMD backend, which translates the kernels.  There is no ROCm build of CuPy for Windows: an AMD card there runs the
+model on the CPU (docs/AMD.md).
 """
 from __future__ import annotations
 
@@ -83,73 +83,43 @@ def activate(requested: str | None = None) -> str:
     return name
 
 
-# NVRTC options hiprtc does not take, and what to pass instead (None: drop it)
-_HIP_OPTIONS = {"--fmad=false": "-ffp-contract=off", "-fmad=false": "-ffp-contract=off",
-                "--fmad=true": None, "-use_fast_math": "-ffast-math", "--use_fast_math": "-ffast-math"}
+# NVRTC's fast-math flag, which ArWen's AMD backend passes on as it is; it translates the other options itself
+_HIP_OPTIONS = {"-use_fast_math": "-ffast-math", "--use_fast_math": "-ffast-math"}
 _HIP_PATCHED = False
 
 
-def hip_source(code: str) -> str:
-    """CUDA kernel source made right for HIP's wave64 GPUs: warp votes and shuffles with a 32-lane mask become
-    HIP's own whole-wavefront ones (the same answer on wave32 RDNA cards, all lanes on wave64 CDNA ones)."""
-    import re
-    code = re.sub(r"__ballot_sync\(\s*[^,()]+,\s*", "__ballot(", code)
-    code = re.sub(r"__any_sync\(\s*[^,()]+,\s*", "__any(", code)
-    code = re.sub(r"__all_sync\(\s*[^,()]+,\s*", "__all(", code)
-    code = re.sub(r"__shfl_sync\(\s*[^,()]+,\s*", "__shfl(", code)
-    code = re.sub(r"__shfl_down_sync\(\s*[^,()]+,\s*", "__shfl_down(", code)
-    code = re.sub(r"__shfl_up_sync\(\s*[^,()]+,\s*", "__shfl_up(", code)
-    code = re.sub(r"__shfl_xor_sync\(\s*[^,()]+,\s*", "__shfl_xor(", code)
-    code = re.sub(r"\bunsigned int (\w+) = __ballot\(", r"unsigned long long \1 = __ballot(", code)
-    return code
-
-
 def hip_options(options) -> tuple:
-    out = []
-    for o in options or ():
-        if o in _HIP_OPTIONS:
-            if _HIP_OPTIONS[o]:
-                out.append(_HIP_OPTIONS[o])
-        else:
-            out.append(o)
-    return tuple(out)
+    return tuple(_HIP_OPTIONS.get(o, o) for o in options or ())
 
 
 def hip_compat() -> bool:
-    """With CuPy's ROCm build: RawModule / RawKernel take CUDA source and NVRTC options as on NVIDIA (hip_source,
-    hip_options).  Nothing on CUDA.  True when installed."""
+    """With CuPy's ROCm build: select ArWen's AMD backend, which translates every kernel compiled through CuPy (the
+    viewer's own too), 32-lane warp votes on 64-lane cards included, so kernel source must reach it unchanged.
+    Nothing on CUDA.  True when installed."""
     global _HIP_PATCHED
     if _HIP_PATCHED:
         return True
     try:
         import cupy as cp
-        if not getattr(cp.cuda.runtime, "is_hip", False):
-            return False
     except Exception:                       # noqa: BLE001 - no CuPy, no GPU: nothing to patch
         return False
-    def fixed(args, kw, opt_at):
-        args = list(args)
-        if args and isinstance(args[0], str):
-            args[0] = hip_source(args[0])
-        elif isinstance(kw.get("code"), str):
-            kw["code"] = hip_source(kw["code"])
-        if opt_at is not None and len(args) > opt_at:
-            args[opt_at] = hip_options(args[opt_at])
-        if "options" in kw:
-            kw["options"] = hip_options(kw["options"])
-        return args, kw
+    if not getattr(cp.cuda.runtime, "is_hip", False):
+        return False
+    os.environ["GPUWM_BACKEND"] = "amd"     # the only one a ROCm CuPy can run; child processes follow
+    from gpuwm.backend import get_backend
+    get_backend()                           # hooks CuPy's compiler now, before the viewer's first kernel
 
     base_module, base_kernel = cp.RawModule, cp.RawKernel
 
     class RawModule(base_module):           # (CuPy's are extension types: subclassed, not patched)
         def __init__(self, *args, **kw):
-            args, kw = fixed(args, kw, None)
+            if "options" in kw:
+                kw["options"] = hip_options(kw["options"])
             super().__init__(*args, **kw)
 
     class RawKernel(base_kernel):
-        def __init__(self, *args, **kw):
-            args, kw = fixed(args, kw, 2)
-            super().__init__(*args, **kw)
+        def __init__(self, code, name, options=(), **kw):
+            super().__init__(code, name, hip_options(options), **kw)
 
     cp.RawModule, cp.RawKernel = RawModule, RawKernel
     _HIP_PATCHED = True

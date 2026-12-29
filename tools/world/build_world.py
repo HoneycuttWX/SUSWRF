@@ -3,6 +3,7 @@ its tile worker, its landmark data and its world (terrain, roads, water, buildin
 birds) as an ES module, without its car, camera, minimap, navigation, search, collection, HUD or main loop.
 
 python build_world.py <index.html> <web/js/chase/world>"""
+import json
 import re
 import sys
 from pathlib import Path
@@ -46,8 +47,10 @@ for pat, rep in WORKER_REPL:
 
 # ---- the landmarks
 d0 = find(r'<script type="application/json" id="landmarkData">')
-d1 = find(r"^</script>", d0)
-(out / "landmarks.json").write_text("\n".join(lines[d0 + 1:d1]).strip() + "\n", encoding="utf-8")
+d1 = find(r"</script>", d0 + 1)                    # (the tag stands at the end of the data's own line)
+marks = "\n".join(lines[d0 + 1:d1 + 1]).split("</script>")[0].strip()
+json.loads(marks)
+(out / "landmarks.json").write_text(marks + "\n", encoding="utf-8")
 
 # ---- the world: from the module's start to the car, plus the vehicle state the world reads (V, SURF_PHYS)
 m0 = find(r'<script type="module">')
@@ -99,6 +102,13 @@ REPL = [
     (r"document\.getElementById\('gfxBtn'\)\.addEventListener\('click', \(\) => setGraphics\(!gfx\.high\)\);\n", ""),
     (r"addEventListener\('keydown', e => \{ if \(e\.target\.tagName !== 'INPUT' && e\.code === 'KeyG'\) "
      r"setGraphics\(!gfx\.high\); \}\);\n", ""),
+    # the skyline stand-ins (very tall landmarks far past the fog) need the page's own fog and draw loop, which chase
+    # mode has not got: left in, each stood at the map's origin and hid the real landmark from 4 km out
+    (r"// ---- the skyline: [\s\S]*?\n(?=let lmActive = )", ""),
+    (r"const act = \[\], sky = \[\];", "const act = [];"),
+    (r"    // tall enough to see over the horizon from here\?[\s\S]*?\n(?=    if \(d > LM_VIEW\))", ""),
+    (r" = \(d < 600 \|\| !landmarkHidden\(L\)\) && !sky\.includes\(L\);[^\n]*", " = d < 600 || !landmarkHidden(L);"),
+    (r"  for \(const L of skyList\) if \(!sky\.includes\(L\)\) L\.sky\.visible = false;\n  skyList = sky;\n", ""),
 ]
 for pat, rep in REPL:
     body, n = re.subn(pat, rep, body)

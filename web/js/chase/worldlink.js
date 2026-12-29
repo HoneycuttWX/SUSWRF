@@ -36,7 +36,8 @@ const WorldLink = (() => {
     st.loading = true; st.proj = proj;
     try {
       const [lat, lon] = inv(x, y);
-      const lm = await fetch('/static/js/chase/world/landmarks.json').then(r => (r.ok ? r.json() : [])).catch(() => []);
+      const lm = await fetch('/static/js/chase/world/landmarks.json').then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
+        .catch(e => { console.warn('chase: no landmarks on the detailed map', e); return []; });
       globalThis.CHASE_WORLD = { gl, lat, lon, workerUrl: '/static/js/chase/world/tileworker.js', landmarks: lm };
       await import('/static/js/chase/world/world.js');
       st.W = globalThis.ChaseWorld;

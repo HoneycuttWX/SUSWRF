@@ -173,7 +173,8 @@ async function useSetup(settings) {
   if (S.setup.persistence === undefined) S.setup.persistence = 0;
   for (const k of ['storms', 'zones', 'radars', 'boundaries', 'nudgers', 'cyclones']) S.setup[k] = S.setup[k] || [];
   applySetupToForm();
-  await Promise.all([loadSounding(S.setup.sounding), recenterSetup()]);
+  await loadSounding(S.setup.sounding);
+  await recenterSetup();
   fillRadarSelect();
   map.redraw();
 }
@@ -779,6 +780,9 @@ function clearSoundingMods() {
   $('windScale').value = 1; $('lljSpeed').value = 0; $('aloftSpeed').value = 0;
 }
 
+// the next run's map centre is in the southern hemisphere: helicities and the storm motion are read about the left mover
+const southern = () => S.setup.map.lat0 < 0;
+
 async function loadSounding(spec, onError) {
   try {
     spec = baseSpec(spec);
@@ -787,7 +791,7 @@ async function loadSounding(spec, onError) {
       if (hit) spec.file = hit.path;
     }
     Object.assign(spec, soundingMods());
-    const d = await getJSON('/api/sounding/load', { spec });
+    const d = await getJSON('/api/sounding/load', { spec, south: southern() });
     S.snd = d;
     S.setup.sounding = spec;
     showSounding();
@@ -1445,7 +1449,8 @@ function drawLegend(pal, fam, title = '') {
     $('legendTicks').innerHTML = ticks.join('');
     return;
   }
-  for (let v = lo; v <= hi + 1e-9; v += step) ticks.push(`<span style="left:${((v - lo) / (hi - lo) * 100).toFixed(1)}%">${+v.toFixed(3)}</span>`);
+  const label = fam === 'rain' ? v => Colors.rainMm(v) + (v === hi ? ' mm' : '') : v => +v.toFixed(3);
+  for (let v = lo; v <= hi + 1e-9; v += step) ticks.push(`<span style="left:${((v - lo) / (hi - lo) * 100).toFixed(1)}%">${label(v)}</span>`);
   $('legendTicks').innerHTML = ticks.join('');
 }
 
@@ -2234,6 +2239,7 @@ async function recenterSetup() {
     S.detached = true; S.frames = []; S.lastFrameCount = -1;
     map.setRaster(null); map.setPPI(null); S.rasterInfo = null; S.ppiInfo = null;
   }
+  if (S.snd && S.snd.south !== southern()) await loadSounding(S.setup.sounding);      // across the equator: its numbers again
   S.centered = false; S.mapKey = ''; await reloadMap();
 }
 
@@ -2423,8 +2429,8 @@ async function pushBrushes() {
 function renderBrushes() {
   const el = $('brushList');
   if (!el) return;
-  el.innerHTML = brushList().map((b, i) => `<div class="item"><div>Stroke ${i + 1} <span class="meta">${b.back > 0 ? 'backed ' + b.back + '°' : b.back < 0 ? 'veered ' + -b.back + '°' : 'same direction'}` +
-    `, ${b.add >= 0 ? '+' : ''}${b.add} m/s below ${b.depth} m, ${b.radius / 1000} km wide</span></div>` +
+  el.innerHTML = brushList().map((b, i) => `<div class="item"><div>Stroke ${i + 1} <span class="meta">${b.back > 0 ? 'backed ' + +b.back + '°' : b.back < 0 ? 'veered ' + -b.back + '°' : 'same direction'}` +
+    `, ${b.add >= 0 ? '+' : ''}${esc(b.add)} m/s below ${esc(b.depth)} m, ${b.radius / 1000} km wide</span></div>` +
     `<button data-brush="${i}" title="Remove this stroke">${ico('x')}</button></div>`).join('');
 }
 
@@ -2490,7 +2496,7 @@ function renderPockets() {
   const el = $('pocketList');
   if (!el) return;
   el.innerHTML = pocketList().map((p, i) => `<div class="item"><div>${esc(p.title || 'Sounding')} <span class="meta">at ` +
-    `${Math.round(p.x_km)}, ${Math.round(p.y_km)} km, ${p.radius_km} km radius</span></div>` +
+    `${Math.round(p.x_km)}, ${Math.round(p.y_km)} km, ${esc(p.radius_km)} km radius</span></div>` +
     `<button data-pocket="${i}" title="Remove this pocket">${ico('x')}</button></div>`).join('');
 }
 
@@ -2563,7 +2569,9 @@ function valueAt(x, y) {
           p.dx || (p.x1 - p.x0) / p.nx * 1000);
       }
       const units = S.rasterInfo.header.codec[2];
-      return c ? `${((c - S.rasterInfo.offset) / S.rasterInfo.scale).toFixed(['vort', 'conv'].includes(S.product) ? 4 : 1)} ${units}` : 'no data';
+      if (!c) return 'no data';
+      const v = Colors.codeValue(c, S.rasterInfo.scale, S.rasterInfo.offset);
+      return `${(S.product === 'rain' ? Colors.rainMm(v) : v).toFixed(['vort', 'conv'].includes(S.product) ? 4 : 1)} ${units}`;
     }
   }
   return null;
@@ -2609,22 +2617,22 @@ function radarEraUI() {
 function renderLists() {
   const run = runActive() ? S.run : null;
   const radars = run ? run.radars : S.setup.radars;
-  const every = r => { const m = r.volume_min ?? 2.5; return m > 0 ? ` · every ${m < 1 ? Math.round(m * 60) + ' s' : m + ' min'}` : ''; };
-  setHTML('radarList', radars.map(r => `<div class="item"><div><b>${r.icao}</b> <span class="meta">` +
-    (r.kind === 'dow' ? `DOW, X band, ${r.gate || 75} m gates at ${(+r.lat).toFixed(3)}, ${(+r.lon).toFixed(3)}`
-      : `${r.kind === 'legacy' ? '1990s, ' : ''}VCP ${r.vcp}${r.sails && r.kind !== 'legacy' ? ' SAILS×' + r.sails : ''}${every(r)}`) +
+  const every = r => { const m = r.volume_min ?? 2.5; return m > 0 ? ` · every ${m < 1 ? Math.round(m * 60) + ' s' : +m + ' min'}` : ''; };
+  setHTML('radarList', radars.map(r => `<div class="item"><div><b>${esc(r.icao)}</b> <span class="meta">` +
+    (r.kind === 'dow' ? `DOW, X band, ${esc(r.gate || 75)} m gates at ${(+r.lat).toFixed(3)}, ${(+r.lon).toFixed(3)}`
+      : `${r.kind === 'legacy' ? '1990s, ' : ''}VCP ${esc(r.vcp)}${r.sails && r.kind !== 'legacy' ? ' SAILS×' + esc(r.sails) : ''}${every(r)}`) +
     `${r.dealias === false ? ' · aliased' : ''}` +
     `${r.noise === false ? ' · clean' : ''}` +
     `${r.volumes !== undefined ? ' · ' + r.volumes + ' volumes' : ''}</span></div>` +
-    `<button data-radar="${r.icao}">${r.kind === 'dow' ? 'Pick up' : 'Remove'}</button></div>`).join('') || '<div class="hint">No radars yet.</div>');
+    `<button data-radar="${esc(r.icao)}">${r.kind === 'dow' ? 'Pick up' : 'Remove'}</button></div>`).join('') || '<div class="hint">No radars yet.</div>');
   const starts = run ? (run.starts || []).filter(s => s.why !== 'tower' && s.why !== 'thermal' && s.why !== 'latch') : S.setup.storms;   // not the satellites
   const zones = run ? (run.zones || []) : S.setup.zones;
   setHTML('stormList',
-    starts.map((s, i) => `<div class="item"><div>Storm ${s.id || i + 1} <span class="meta">${s.why || (s.kind === 'tendency' ? 'tendency nudging' : s.kind)} at ${(s.x / 1000).toFixed(0)}, ` +
+    starts.map((s, i) => `<div class="item"><div>Storm ${esc(s.id || i + 1)} <span class="meta">${esc(s.why || (s.kind === 'tendency' ? 'tendency nudging' : s.kind))} at ${(s.x / 1000).toFixed(0)}, ` +
       `${(s.y / 1000).toFixed(0)} km${s.t0 !== undefined ? ', +' + fmtDur(s.t0) : ''}` +
       `${s.waiting ? ' · waiting for GPU memory' : ''}</span></div>` +
       (run ? '' : `<button data-storm="${i}">Remove</button>`) + '</div>').join('') +
-    zones.map((z, i) => `<div class="item"><div>Zone ${z.id || i + 1} <span class="meta">${z.rate}/h, ` +
+    zones.map((z, i) => `<div class="item"><div>Zone ${esc(z.id || i + 1)} <span class="meta">${esc(z.rate)}/h, ` +
       `${((z.x1 - z.x0) / 1000).toFixed(0)}×${((z.y1 - z.y0) / 1000).toFixed(0)} km</span></div>` +
       `<button data-zone="${run ? z.id : i}">Remove</button></div>`).join('') +
     // a run's patches (not a fixed domain's): one in the wrong place can be deleted with its storms
@@ -2638,8 +2646,8 @@ function renderLists() {
   const side = a => !+a ? 'into the updraft' : `${Math.abs(a)} km ${a > 0 ? 'ahead of' : 'behind'} it`;
   const sent = S.run && !S.detached ? (S.run.nudgers || []) : [];
   setHTML('nudgerList',
-    plans.map((n, i) => `<div class="item"><div>Nudger at +${n.at_min} min <span class="meta">meets the strongest ` +
-      `storm ${n.lead_min ?? 20} min later, ${side(n.aim_km)} (${n.motion || 'mean'})${n.sent ? ' · sent' : ''}</span></div>` +
+    plans.map((n, i) => `<div class="item"><div>Nudger at +${esc(n.at_min)} min <span class="meta">meets the strongest ` +
+      `storm ${esc(n.lead_min ?? 20)} min later, ${side(n.aim_km)} (${esc(n.motion || 'mean')})${n.sent ? ' · sent' : ''}</span></div>` +
       (n.sent ? '' : `<button data-ndplan="${run ? n.id : i}">Remove</button>`) + '</div>').join('') +
     sent.map(n => `<div class="item"><div>Nudger #${n.id} <span class="meta">at storm ${n.target}, sent +${fmtDur(n.sent)}, ` +
       `meets +${fmtDur(n.meet)} · ${n.status}` + (n.closest != null ? ` · closest ${(n.closest / 1000).toFixed(1)} km at ` +

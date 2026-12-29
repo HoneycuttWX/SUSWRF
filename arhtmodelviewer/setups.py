@@ -25,7 +25,10 @@ MAX_BYTES = 8 * 1024 * 1024
 # what a setup may hold (a run's settings): anything else in an imported file is left out
 KEYS = ("sounding", "grid", "physics", "map", "start_time", "speed_limit", "frame_interval", "radars",
         "radar_refine", "grid_motion", "grid_follow_min", "refine", "large_scale", "domain", "storms", "nudgers", "zones", "boundaries", "low", "auto_storms",
-        "persistence", "engine", "seed", "fire_area", "wind_brushes", "synoptic", "winter", "fire")
+        "persistence", "engine", "seed", "fire_area", "wind_brushes", "synoptic", "winter", "fire",
+        "hurricane", "cyclones", "terrain", "sounding_pockets", "speed_target", "realtime_chase", "auto_zoom",
+        "run_ahead", "gpu", "chase_record")
+LEFT_OUT = ("host_page",)       # not part of a setup: how this PC's own chase page shares the card
 SOUNDING_MODS = ("mix", "moist", "mid_moist", "cap", "wind_scale", "ice_cap", "llj", "aloft")
 
 
@@ -42,12 +45,46 @@ def _path(name) -> Path:
 
 def _readable_sounding(p: Path) -> bool:
     """A sounding file the viewer may read: one of the library's (or the viewer's own data)."""
-    from .library import LIBRARY
+    from .library import LIBRARY, on_network
+    if LIBRARY.allowed(p):
+        return p.is_file()
+    if on_network(p) and not on_network(PROJECT):
+        return False
     try:
-        rp = p.resolve()
+        return p.is_file() and (PROJECT / "data").resolve() in p.resolve().parents
     except OSError:
         return False
-    return p.is_file() and (LIBRARY.allowed(p) or (PROJECT / "data").resolve() in rp.parents)
+
+
+def _with_text(spec: dict) -> dict | None:
+    """A sounding spec with its file's text in place of the file; None if that file is not here to read."""
+    from .sounding import parse_file
+    if not spec.get("file"):
+        return dict(spec)
+    p = Path(str(spec["file"]))
+    if not p.is_absolute():
+        p = PROJECT / p
+    if not _readable_sounding(p):
+        return None
+    title = spec.get("title") or parse_file(p).title
+    return dict({k: v for k, v in spec.items() if k != "file"}, text=p.read_text(errors="replace"), title=title,
+                source=p.name)
+
+
+def _portable_pockets(pockets, warnings: list[str]) -> list[dict]:
+    from .sim import load_sounding
+    out = []
+    for i, q in enumerate(pockets if isinstance(pockets, list) else [], 1):
+        try:
+            spec = _with_text(q["sounding"])
+            if spec is None:
+                raise ValueError("its file is on the computer it came from")
+            load_sounding(spec)
+        except Exception as exc:
+            warnings.append(f"Sounding pocket {i} was left out: its sounding could not be read ({exc}).")
+            continue
+        out.append(dict(q, sounding=spec))
+    return out
 
 
 def portable(settings: dict) -> tuple[dict, list[str]]:
@@ -56,22 +93,18 @@ def portable(settings: dict) -> tuple[dict, list[str]]:
     from .sim import DEFAULT_SETTINGS, load_sounding
     from .sounding import parse_file
     s = json.loads(json.dumps(DEFAULT_SETTINGS))
+    for k in LEFT_OUT:
+        s.pop(k)
     s.update({k: v for k, v in json.loads(json.dumps(settings)).items() if k in KEYS})
     s.setdefault("persistence", 0.5)
     warnings = []
-    snd = dict(s.get("sounding") or {})
-    if snd.get("file"):
-        p = Path(str(snd["file"]))
-        if not p.is_absolute():
-            p = PROJECT / p
-        if _readable_sounding(p):
-            title = snd.get("title") or parse_file(p).title
-            snd = {k: v for k, v in snd.items() if k != "file"}
-            snd.update(text=p.read_text(errors="replace"), title=title, source=p.name)
-        else:
-            warnings.append(f"Its sounding was a file on the computer it came from ({p.name}), not part of the "
-                            "setup: the viewer's default sounding stands in. Pick another under Atmosphere.")
-            snd = None
+    if "sounding_pockets" in s:
+        s["sounding_pockets"] = _portable_pockets(s["sounding_pockets"], warnings)
+    spec = dict(s.get("sounding") or {})
+    snd = _with_text(spec)
+    if snd is None:
+        warnings.append(f"Its sounding was a file on the computer it came from ({Path(str(spec['file'])).name}), not part "
+                        "of the setup: the viewer's default sounding stands in. Pick another under Atmosphere.")
     if snd is not None:
         try:
             load_sounding(snd)

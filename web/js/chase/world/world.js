@@ -2141,39 +2141,6 @@ function pushOutOfLandmarks(px, pz, rad) {
   }
   return hit ? [mx, mz] : null;
 }
-// ---- the skyline: very tall landmarks (Burj Khalifa, CN Tower...) stay visible far beyond the world's fog and
-// draw distance, out to their horizon. Beyond SKY_NEAR the real model is swapped for a stand-in drawn with its own
-// light haze (not the scene fog). Past the camera's far plane the stand-in is shrunk and pulled in along the line of
-// sight by the same factor, which looks identical; it also sinks behind the curve of the earth.
-const SKY_TALL = 150, SKY_NEAR = 4000;
-let skyList = [];
-function skyMat(L) {
-  const m = landmarkMat.clone();
-  m.fog = false;
-  m.userData.haze = { value: new THREE.Vector4(0.66, 0.78, 0.9, 0) };
-  m.onBeforeCompile = sh => {
-    sh.uniforms.uHaze = m.userData.haze;
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec4 uHaze;')
-      .replace('#include <dithering_fragment>', '#include <dithering_fragment>\ngl_FragColor.rgb = mix(gl_FragColor.rgb, uHaze.rgb, uHaze.a);');
-  };
-  m.customProgramCacheKey = () => 'landmark-sky-v1';
-  return m;
-}
-function updateSkyline() {
-  const C = camera.position, Dmax = camera.far * 0.8, Re = 6371000 / 0.87;   // refraction lifts the horizon a little
-  for (const L of skyList) {
-    const gy = L.y ?? FOC.y - 1, h = L.geo.userData.height, dx = L.px - C.x, dz = L.pz - C.z, d = Math.hypot(dx, dz);
-    const drop = d * d / (2 * Re), k = Math.min(1, Dmax / Math.max(1, d));
-    const m = L.sky;
-    m.position.set(C.x + dx * k, C.y + (gy - drop - C.y) * k, C.z + dz * k);
-    m.scale.setScalar(k);
-    m.rotation.y = L.prot ?? L.rot;
-    const hz = m.material.userData.haze.value, fc = scene.fog.color;
-    hz.set(fc.r, fc.g, fc.b, Math.min(0.85, Math.max(0, 1 - Math.exp(-(d - 3000) / 38000))));
-    m.visible = gy - drop + h > C.y - 1e4 && (d > 20000 || lineOfSight(C.x, C.y, C.z, L.px, gy + h * 0.8, L.pz));
-  }
-}
-
 let lmActive = [], lmTimer = 0, lmNear = null;
 // a landmark's model built here at most one a tick (more only within ~3 ms of the tick's start): a city's landmarks
 // coming into range at once each merged and lit in one frame; false while it waits its turn (the next tick, soon)
@@ -2190,19 +2157,10 @@ function updateLandmarks(dt) {
   if (lmTimer > 0) return;
   lmTimer = 0.5;
   lmT0 = performance.now(); lmBuilds = 0; lmWaiting = false;
-  const act = [], sky = [];
+  const act = [];
   lmNear = null;
   for (const L of LANDMARKS) {
     const d = Math.hypot(L.x - FOC.x, L.z - FOC.z);
-    // tall enough to see over the horizon from here? (horizon distance 3.57 km x sqrt(height), plus some for the eye)
-    if (d > SKY_NEAR && d < 130000 && (L.geo || d < 120000) && lmTake(L)) {
-      const g = lmGeometry(L), h = g.userData.height;
-      if (h >= SKY_TALL && d < 3570 * (Math.sqrt(h) + Math.sqrt(Math.max(2, FOC.y - (L.y ?? FOC.y) + 2))) * 1.05) {
-        if (!L.sky) { L.sky = new THREE.Mesh(g, skyMat(L)); L.sky.frustumCulled = false; scene.add(L.sky); }
-        if (L.px === undefined) { L.px = L.x; L.pz = L.z; L.prot = L.rot; }
-        sky.push(L);
-      }
-    }
     if (d > LM_VIEW) { if (L.mesh) L.mesh.visible = false; continue; }
     if (!lmTake(L)) continue;
     if (!L.placed) {
@@ -2249,14 +2207,12 @@ function updateLandmarks(dt) {
       }
       L.placed = (hs.length > 0 || p.y != null) && ready && (L.kind !== 'bridge' || !!bs || !!L.footDeck);
     }
-    L.mesh.visible = (d < 600 || !landmarkHidden(L)) && !sky.includes(L);   // far tall ones: the skyline stand-in draws them
+    L.mesh.visible = d < 600 || !landmarkHidden(L);
     if (L.kind === 'bridge' && L.placed && L.cutHw && d < 3000 && (L.cutCheck = (L.cutCheck || 0) + 1) % 6 === 0) cutBridge(L, L.cutHw);
     if (d < 3000 && !L.footDeck) { lmGrid(L); act.push(L); }     // footbridges: walk on, not into (their piers stand in the river)
     if (d < 400 && (!lmNear || d < lmNear.d)) lmNear = { d, name: L.name };
   }
   lmActive = act;
-  for (const L of skyList) if (!sky.includes(L)) L.sky.visible = false;
-  skyList = sky;
   if (lmWaiting) lmTimer = 0.15;                 // more to build: back sooner
 }
 

@@ -224,7 +224,7 @@ const Trop = (() => {
       return;
     }
     const lows = (S.setup && S.setup.cyclones) || [];
-    $('lowList').innerHTML = lows.map((c, i) => `<div class="item">L ${i + 1}: ${c.vmax_kt} kt at ${c.rmw_km} km, circulation ${c.r0_km} km
+    $('lowList').innerHTML = lows.map((c, i) => `<div class="item">L ${i + 1}: ${esc(c.vmax_kt)} kt at ${esc(c.rmw_km)} km, circulation ${esc(c.r0_km)} km
       <button data-lowremove="${i}" title="Remove this surface low">✕</button></div>`).join('');
   }
 
@@ -329,7 +329,7 @@ const Trop = (() => {
       row('Moving', `${(Math.hypot(...c.motion) / 0.514444).toFixed(0)} kt toward ${Math.round((Math.atan2(c.motion[0], c.motion[1]) * 180 / Math.PI + 360) % 360)}°`),
       row('Core updraft pushes', c.pushes),
     ] : [
-      row('Starting max wind', `${kt} kt at ${c.rmw_km} km`), row('Circulation', `${c.r0_km} km`),
+      row('Starting max wind', `${esc(kt)} kt at ${esc(c.rmw_km)} km`), row('Circulation', `${esc(c.r0_km)} km`),
       '<div class="cyc-row"><span>Planned for the next run</span><button data-lowremove="' + c.i + '">Remove</button></div>',
     ];
     el.innerHTML = `<div class="cyc-head"><span class="cyc-badge" style="background:${CAT_COLORS[cat]}">${cat}</span>

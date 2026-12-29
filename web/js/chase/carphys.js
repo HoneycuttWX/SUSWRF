@@ -15,6 +15,7 @@
   const G = 9.81, RHO = 1.2, DT = 1 / 240;
 
   const SPECS = {
+    __proto__: null,          // looked up by a name another player sends: 'toString' is no car
     suv: {
       name: 'Chase SUV', mass: 2150, dims: [4.95, 1.98, 1.86], cgH: 0.68, wheelbase: 2.95, cgFront: 1.38, track: 1.68,
       wheelR: 0.38, wheelI: 1.9, rest: 0.34, travel: 0.17, k: [58000, 54000], zeta: 0.37, arb: [34000, 15000],

@@ -1,3 +1,33 @@
+# 3.5.4 | Landmarks, saved setups and safer hosting
+
+### Chase mode
+
+- The detailed map shows its landmarks. There are 1,011 of them, such as the Devon tower and the State Capitol in Oklahoma City, and you can't drive through them. They were in the download before, but a broken data file kept every one from loading.
+
+### Main page
+
+- Saved setups keep every setting. Hurricane mode, surface lows, terrain, sounding pockets, the speed target, real-time chase, the auto tornado zoom, run ahead, GPU usage and chase recording used to be lost. Setups saved with an older version don't have them: set them again and save.
+- The rain map shows real amounts in mm, at the pointer and in the legend. It used to show the logarithm, so 50 mm read as about 5.7 mm.
+- With the map centre in the Southern Hemisphere, the numbers under the sounding (helicity, STP, SCP and storm motion) now match the ones the run uses.
+- CIN shows a dash when a sounding has no buoyant layer. The Blizzard sounding used to show about -20,900 J/kg.
+
+### Safety
+
+- Another website open in your browser can no longer send commands to SUS-WRF, such as stopping a run or deleting a setup.
+- One player sending broken data can no longer disconnect the other players, freeze their game or empty the host's map.
+- A setup file someone sends you can no longer run code in the page.
+- A website can no longer make SUS-WRF contact another PC by asking for a file there. Library folders you added on a network drive still work.
+
+### AMD graphics cards (experimental)
+
+- On Linux or WSL2 with ROCm, SUS-WRF now picks ArWen's own AMD mode. Before, ArWen refused to start. This has not been tested on a real AMD card. On Windows, a PC with only an AMD card still runs the model on the processor.
+- docs/AMD.md is a new setup guide. Its install steps have not been tried yet.
+
+### Known limits
+
+- The landmarks were checked at two places in Oklahoma City. Their effect on the frame rate has not been measured.
+- Multiplayer between two PCs has not been tested with this version.
+
 # 3.5.3 | Faster chase mode in heavy rain
 
 ### Chase mode

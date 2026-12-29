@@ -36,7 +36,7 @@ def run():
         vol_fields=(fields,1.),run_dir='test',ra_on=lambda:False)
     def sync(i):
         a=time.perf_counter()
-        d=req('c/sync',{'s':{'p':[1,2,3],'v':[4,5,6],'wx':[5,6,7]}},tokens[i])
+        d=req('c/sync',{'s':{'p':[1,2,3],'q':[0,0,0,1],'v':[4,5,6],'st':[0,0],'sp':[0]*4,'L':[0]*4,'wx':[5,6,7]}},tokens[i])
         assert 'sync_ms' in d
         return (time.perf_counter()-a)*1000
     def sky(i,tier):

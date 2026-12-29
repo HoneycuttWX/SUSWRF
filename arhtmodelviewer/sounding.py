@@ -786,6 +786,10 @@ def diagnostics(s: Sounding, south: bool = False) -> dict:
     if south:
         rm, lm = lm, rm
     sg = -1.0 if south else 1.0
+    # no buoyant layer: no LFC, so nothing a CIN could be the energy to reach.  lift_parcel's sum stays (the cap's
+    # own search, Sounding.capped, needs a number)
+    def cin(r):
+        return r["cin"] if math.isfinite(r["lfc"]) else float("nan")
     srh05 = sg * srh(zz, u, v, rm[0], rm[1], 500.0)
     srh1 = sg * srh(zz, u, v, rm[0], rm[1], 1000.0)
     srh3 = sg * srh(zz, u, v, rm[0], rm[1], 3000.0)
@@ -814,9 +818,9 @@ def diagnostics(s: Sounding, south: bool = False) -> dict:
     k7 = int(np.argmin(np.abs(p - 70000.0)))
     lapse75 = (T[k7] - T[k5]) / ((zz[k5] - zz[k7]) / 1000.0)
     out.update(
-        sbcape=sb["cape"], sbcin=sb["cin"], mlcape=mlp["cape"], mlcin=mlp["cin"],
+        sbcape=sb["cape"], sbcin=cin(sb), mlcape=mlp["cape"], mlcin=cin(mlp),
         sbcape3=sb["cape3"], mlcape3=mlp["cape3"], mucape3=mu["cape3"],
-        mucape=mu["cape"], mucin=mu["cin"], lcl=lcl, lfc=mlp["lfc"], el=mu["el"],
+        mucape=mu["cape"], mucin=cin(mu), lcl=lcl, lfc=mlp["lfc"], el=mu["el"],
         srh05=srh05, srh1=srh1, srh3=srh3, swvort1=swvort1, shear1=sh1, shear6=sh6, sr_anvil=sr_anvil,
         dcape=dcape(zz, p, T, qv),
         rm=[float(rm[0]), float(rm[1])], lm=[float(lm[0]), float(lm[1])],
