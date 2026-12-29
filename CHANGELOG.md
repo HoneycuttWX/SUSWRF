@@ -1,3 +1,33 @@
+# 3.5.4.7 | Fourteen bug fixes
+
+### Runs
+
+- When a run goes back to its last checkpoint after a problem, the storms you placed since then come back. Nests and tornado zooms return at once. They used to stay away for up to 10 model minutes.
+- If the graphics card has no room to change the run's grid, the run keeps its nests and tornado zooms.
+- HRRR hours the run no longer needs are dropped from memory. A 48 hour run could hold about 5.6 GB of them.
+- Hurricanes south of the equator start with the same balanced wind as northern ones.
+
+### Soundings, warnings and maps
+
+- Text soundings from the University of Wyoming load again.
+- Two rotating storms close together no longer cancel each other's tornado warnings every minute.
+- With terrain on, hills no longer show as deep low pressure.
+
+### Main page
+
+- Loading a setup while a run is stopping keeps the setup's OutbreakLab settings.
+- Surface heating is no longer added twice to a sounding you changed in the editor.
+
+### Chase mode
+
+- One failed status check no longer swaps your storm for the test storm and sets your score to 0.
+- A second run started soon after the first gets its building damage.
+- If the elevation or the photo of a piece of the map fails to load, it is asked for again. It used to stay at sea level, or flat-coloured with no trees.
+
+### Known limits
+
+- The checkpoint and grid fixes were tested in one short run on one PC. The other fixes were tested with small checks, not in a full storm run or a drive in chase mode.
+
 # 3.5.4.6 | No more freeze at the start of chase mode
 
 ### Chase mode
