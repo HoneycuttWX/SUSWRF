@@ -1,3 +1,14 @@
+# 3.5.4.6 | No more freeze at the start of chase mode
+
+### Chase mode
+
+- Chase mode no longer freezes for about 2 seconds just after you press Go. In the test drive, the longest pause at the start went from about 2.07 seconds to 0.08.
+- The clouds look the same. The map of empty sky that the fix touches matched the old one exactly in 61 comparisons.
+
+### Known limits
+
+- The fix was tested in Edge on one PC, with the test drive storm. It has not been tested on other graphics cards or with a real run.
+
 # 3.5.4.5 | Smoother menus and windows
 
 ### Main page
