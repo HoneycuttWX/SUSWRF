@@ -311,7 +311,9 @@ function readSetupFromForm() {
   s.auto_zoom = autoZoomAsk();
   // a new outbreak every run (the server draws a seed, kept in settings.json), unless asked to repeat the last
   if (!$('keepSeed').checked) delete s.seed;
-  s.map = { lat0: +$('lat0').value, lon0: +$('lon0').value };
+  // (an emptied or impossible box goes back to the centre there was: '' counts as 0, a map off Africa)
+  const deg = (id, lim) => { const v = parseFloat($(id).value); if (Math.abs(v) <= lim) return v; $(id).value = s.map[id]; return s.map[id]; };
+  s.map = { lat0: deg('lat0', 80), lon0: deg('lon0', 360) };
   s.start_time = ($('startTime').value || '2011-04-27T20:00') + ':00Z';
   s.grid = $('grid').value;
   s.domain = { mode: $('domainMode').value, size_km: domainKm(), size_km_y: domainKmY(), max_km: domainMaxKm(),
@@ -944,7 +946,7 @@ async function recentreOnStorms() {
 // Lambert parameters computed the same way as the server (geo.Lambert)
 async function projFor(lat0, lon0) {
   const d2r = Math.PI / 180, R = 6370000;
-  const t1 = lat0 >= 0 ? lat0 - 5 : lat0 + 5, t2 = lat0 >= 0 ? lat0 + 5 : lat0 - 5;
+  const t1 = lat0 >= 0 ? lat0 - 5 : lat0 + 5, t2 = lat0 >= 0 ? lat0 + (lat0 ? 5 : 5.1) : lat0 - 5;
   const p1 = t1 * d2r, p2 = t2 * d2r;
   const n = Math.log(Math.cos(p1) / Math.cos(p2)) / Math.log(Math.tan(Math.PI / 4 + p2 / 2) / Math.tan(Math.PI / 4 + p1 / 2));
   const F = Math.cos(p1) * Math.pow(Math.tan(Math.PI / 4 + p1 / 2), n) / n;

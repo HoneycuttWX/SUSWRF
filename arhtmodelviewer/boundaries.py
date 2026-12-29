@@ -948,6 +948,8 @@ class AirMasses:
 def boundary_from_json(d: dict) -> Boundary:
     kind = d.get("kind", "cold")
     pts = d.get("points") or []
+    if len(pts) < 2 or any(len(p) != 2 or not all(math.isfinite(float(v)) for v in p) for p in pts):
+        raise ValueError("a boundary needs two points or more, each [x, y] in metres")
     kw = {k: d[k] for k in Boundary.__dataclass_fields__ if k in d and k not in ("kind", "points")}
     if "dynamic" not in d and "id" in d:
         kw["dynamic"] = False           # a dryline saved before dynamic ones: it keeps its clockwork day

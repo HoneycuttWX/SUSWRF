@@ -330,7 +330,10 @@ class Handler(BaseHTTPRequestHandler):
         return False
 
     def _json(self, obj, code=200):
-        body = json.dumps(obj, default=_jsonable).encode()
+        try:
+            body = json.dumps(obj, default=_jsonable, allow_nan=False).encode()
+        except ValueError:                       # (a page cannot parse NaN: one bad number would hide the rest)
+            body = json.dumps(_finite(json.loads(json.dumps(obj, default=_jsonable)))).encode()
         if len(body) > 4096 and "gzip" in self.headers.get("Accept-Encoding", ""):
             self._send(code, gzip.compress(body, 5), encoding="gzip")
         else:
@@ -2174,6 +2177,15 @@ def _airmass_map(body: dict) -> dict:
     out["fronts"] = [{"id": d.get("id"), "points": b.points_at(t).tolist(), "kind": b.kind, "side": b.side}
                      for d, b in zip(ds, bs)]
     return out
+
+
+def _finite(o):
+    """``o`` (plain JSON values) with every NaN and infinity as None."""
+    if isinstance(o, dict):
+        return {k: _finite(v) for k, v in o.items()}
+    if isinstance(o, list):
+        return [_finite(v) for v in o]
+    return None if isinstance(o, float) and not math.isfinite(o) else o
 
 
 def _jsonable(o):

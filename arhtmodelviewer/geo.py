@@ -39,7 +39,7 @@ class Lambert:
         if truelat1 is None:
             truelat1 = lat0 - 5.0 if lat0 >= 0 else lat0 + 5.0
         if truelat2 is None:
-            truelat2 = lat0 + 5.0 if lat0 >= 0 else lat0 - 5.0
+            truelat2 = lat0 + (5.0 if lat0 else 5.1) if lat0 >= 0 else lat0 - 5.0     # (-5 and 5 make no cone)
         self.t1, self.t2 = float(truelat1), float(truelat2)
         p1, p2 = math.radians(self.t1), math.radians(self.t2)
         if abs(p1 - p2) < 1e-9:
