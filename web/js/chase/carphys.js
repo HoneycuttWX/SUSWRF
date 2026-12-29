@@ -100,6 +100,18 @@
     return Math.sin(C * Math.atan(B * s));
   }
 
+  // a car's body seen from above: its middle c, unit vectors forward f and left s, half its length l and width w
+  function footprint(S, p, M) {
+    const h = Math.hypot(M[0][0], M[0][1]) || 1, f = [M[0][0] / h, M[0][1] / h], mid = S.cgFront - S.wheelbase / 2;
+    return { c: [p[0] + f[0] * mid, p[1] + f[1] * mid], f, s: [-f[1], f[0]], l: S.dims[0] / 2, w: S.dims[1] / 2 };
+  }
+  const reach = (R, x, y) => R.l * Math.abs(R.f[0] * x + R.f[1] * y) + R.w * Math.abs(R.s[0] * x + R.s[1] * y);
+  const corners = R => [[1, 1], [1, -1], [-1, 1], [-1, -1]].map(([a, b]) => [R.c[0] + a * R.l * R.f[0] + b * R.w * R.s[0], R.c[1] + a * R.l * R.f[1] + b * R.w * R.s[1]]);
+  const holds = (R, q, slack) => {
+    const x = q[0] - R.c[0], y = q[1] - R.c[1];
+    return Math.abs(x * R.f[0] + y * R.f[1]) <= R.l + slack && Math.abs(x * R.s[0] + y * R.s[1]) <= R.w + slack;
+  };
+
   class Car {
     constructor(kind, ground) {
       const S = this.spec = SPECS[kind] || SPECS.suv;
@@ -441,31 +453,36 @@
       return { n: [nx, ny, 0], d: Math.min(pens[idx], 1.5), v: o.v || [0, 0, 0] };
     }
 
-    // Direct hull-to-hull impulse & separation against other vehicles
+    // Direct hull-to-hull impulse & separation against other vehicles: the two bodies seen from above, as rectangles.
+    // They touch unless some side of one has the whole other beyond it; pushed apart along the side they overlap least
     collideCars(others) {
       if (!others || !others.length) return;
-      const S1 = this.spec, r1 = Math.hypot(S1.dims[0] * 0.42, S1.dims[1] * 0.45);
+      const S1 = this.spec, A = footprint(S1, this.p, qmat(this.q));
       for (const o of others) {
-        if (!o || !o.p) continue;
-        const S2 = SPECS[o.kind] || SPECS.suv, r2 = Math.hypot(S2.dims[0] * 0.42, S2.dims[1] * 0.45);
-        const dx = this.p[0] - o.p[0], dy = this.p[1] - o.p[1], dz = Math.abs(this.p[2] - o.p[2]);
-        if (dz > 2.2) continue;
-        const d = Math.hypot(dx, dy), minD = r1 + r2;
-        if (d >= minD || d < 1e-4) continue;
-        const nx = dx / d, ny = dy / d, pen = minD - d;
-        this.p[0] += nx * pen * 0.85;
-        this.p[1] += ny * pen * 0.85;
+        if (!o || !o.p || Math.abs(this.p[2] - o.p[2]) > 2.2) continue;
+        const S2 = SPECS[o.kind] || SPECS.suv;
+        if (Math.hypot(this.p[0] - o.p[0], this.p[1] - o.p[1]) > S1.dims[0] + S2.dims[0]) continue;
+        const B = footprint(S2, o.p, o.q ? qmat(o.q) : qmat(qyaw(0)));
+        const dx = A.c[0] - B.c[0], dy = A.c[1] - B.c[1];
+        let pen = Infinity, nx = 0, ny = 0;
+        for (const [ax, ay] of [A.f, A.s, B.f, B.s]) {
+          const d = dx * ax + dy * ay, over = reach(A, ax, ay) + reach(B, ax, ay) - Math.abs(d);
+          if (over < pen) { pen = over; nx = d < 0 ? -ax : ax; ny = d < 0 ? -ay : ay; }
+        }
+        if (pen <= 0) continue;
+        this.p[0] += nx * pen * 0.85; this.p[1] += ny * pen * 0.85;
+        A.c[0] += nx * pen * 0.85; A.c[1] += ny * pen * 0.85;
         const ov = o.v || [0, 0, 0];
-        const rvx = this.v[0] - ov[0], rvy = this.v[1] - ov[1];
-        const vn = rvx * nx + rvy * ny;
+        const vn = (this.v[0] - ov[0]) * nx + (this.v[1] - ov[1]) * ny;
         if (vn < 0) {
-          const e = 0.35, m1 = S1.mass, m2 = S2.mass || 2150;
-          const j = -(1 + e) * vn / (1 / m1 + 1 / m2);
+          // where they touch: the middle of the corners of either that are in the other
+          const at = corners(A).filter(q => holds(B, q, pen)).concat(corners(B).filter(q => holds(A, q, pen)));
+          const n = at.length || 1, rx = at.reduce((s, q) => s + q[0], 0) / n - this.p[0], ry = at.reduce((s, q) => s + q[1], 0) / n - this.p[1];
+          const e = 0.35, m1 = S1.mass, m2 = S2.mass, arm = at.length ? rx * ny - ry * nx : 0;
+          const j = -(1 + e) * vn / (1 / m1 + 1 / m2 + arm * arm / this.I[2]);
           this.v[0] += (j / m1) * nx;
           this.v[1] += (j / m1) * ny;
-          const cp = [this.p[0] - nx * r1, this.p[1] - ny * r1, this.p[2]];
-          const tau = cross(sub(cp, this.p), [j * nx, j * ny, 0]);
-          this.w[2] += tau[2] / this.I[2];
+          this.w[2] += arm * j / this.I[2];
           this.impact = Math.max(this.impact, -vn);
         }
       }
