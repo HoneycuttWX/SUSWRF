@@ -25,6 +25,8 @@ import weakref
 
 import numpy as np
 
+from . import arwencache
+
 log = logging.getLogger(__name__)
 
 _ids = itertools.count(1)
@@ -248,6 +250,7 @@ def step_on_time(state, cfg) -> None:
     read a sky older than the interval + one step allows, and gpuwm stopped the run ("GLW (downward longwave at
     the surface) is stale").  An override the engine set itself (its first shorter step) is left to it."""
     from gpuwm.core.dycore import step
+    arwencache.fresh()
     ph = getattr(state, "physics", None)
     target = float(getattr(ph, "radt_seconds", 0.0) or 0.0) if ph is not None else 0.0
     mine = False

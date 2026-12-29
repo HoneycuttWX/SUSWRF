@@ -39,6 +39,7 @@ import time
 
 import numpy as np
 
+from . import nestedges
 from .patch import Patch, Rect, _carried_arrays, _horizontal_kind, driver_lookup, release_freed
 
 log = logging.getLogger(__name__)
@@ -399,10 +400,10 @@ def _strips_to_host(strips: dict) -> dict:
     return out
 
 
-def _extract_sides(snapshot, width: int) -> dict:
+def _extract_sides(snapshot, width: int):
     """gpuwm.ingest.lateral_bc.extract_lateral_side for all four sides at once -- the same strips (east / north
-    outermost first), the same float64 host arrays -- but brought from the GPU in one copy, not one blocking copy a
-    field and side (~48 a nest step)."""
+    outermost first).  float32 arrays on the GPU stay there (nestedges.Strips); others come as its float64 host
+    arrays, brought from the GPU in one copy, not one blocking copy a field and side (~48 a nest step)."""
     import cupy as cp
     width = int(width)
     pieces, meta = [], []
@@ -427,20 +428,16 @@ def _extract_sides(snapshot, width: int) -> dict:
                 sel = v[..., -width:, :][..., ::-1, :]
             pieces.append(sel)
             meta.append((side, name, sel.shape))
-    out = {side: {} for side in _SIDES}
     if pieces and all(isinstance(q, cp.ndarray) for q in pieces):
         dts = {q.dtype for q in pieces}
+        if nestedges.usable(dts):
+            return nestedges.Strips(cp.concatenate([cp.ravel(q) for q in pieces]), tuple(meta))
         flat = (cp.concatenate([cp.ravel(q) for q in pieces]).astype(cp.float64) if len(dts) == 1   # (one conversion)
                 else cp.concatenate([cp.ravel(q).astype(cp.float64) for q in pieces])).get()
     else:
         flat = np.concatenate([np.ravel(cp.asnumpy(q) if isinstance(q, cp.ndarray) else q).astype(np.float64)
                                for q in pieces]) if pieces else np.zeros(0)
-    off = 0
-    for side, name, shape in meta:
-        size = int(np.prod(shape))
-        out[side][name] = flat[off:off + size].reshape(shape)
-        off += size
-    return out
+    return nestedges.split(flat, meta)
 
 
 _BLEND = None
@@ -1661,13 +1658,10 @@ class Nests:
         return _extract_sides(out, WIDTH)
 
     def _attach(self, n: Nest, before: dict, after: dict, t0: float, t1: float) -> None:
-        from gpuwm.ingest.lateral_bc import (LateralBoundaries, attach_lateral_boundaries,
-                                             build_lateral_interval_from_sides)
-        # a little past the parent step's end, so the nest's own sum of sub-steps never runs off the table
-        interval = build_lateral_interval_from_sides(before, after, start_seconds=t0, end_seconds=t1 + 1.0e-3)
         st = n.patch.state
         el = st.elapsed_seconds
-        attach_lateral_boundaries(st, LateralBoundaries((interval,), WIDTH, 1, 4))
+        # a little past the parent step's end, so the nest's own sum of sub-steps never runs off the table
+        nestedges.attach(st, before, after, t0, t1 + 1.0e-3, WIDTH)
         st.elapsed_seconds = el
         n.patch.lbc_end = math.inf
 

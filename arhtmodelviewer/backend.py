@@ -150,3 +150,9 @@ def note() -> str | None:
         return ("an AMD GPU is installed, but CuPy has no ROCm build for Windows, so the model runs on the CPU; "
                 "for the GPU, run it under WSL2 or Linux with ROCm and CuPy for ROCm (docs/AMD.md)")
     return None
+
+
+def on_nvidia() -> bool:
+    """Whether CuPy is the CUDA build on an NVIDIA card: not the CPU stand-in, not ROCm."""
+    import cupy as cp
+    return not getattr(cp, "__cpu_backend__", False) and not getattr(cp.cuda.runtime, "is_hip", False)
