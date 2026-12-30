@@ -347,7 +347,7 @@ class Environment:
         radiation, by WDM6 and NSSL (they keep state in it), and by Thompson
         aerosol-aware and TEMPO (it initializes their aerosols)."""
         from gpuwm.core.physics_inventory import physics_enabled
-        return bool(physics_enabled(cfg) or int(cfg.mp_physics) in (16, 18, 28, 900))
+        return bool(physics_enabled(cfg) or int(cfg.mp_physics) in (16, 18, 28, 38, 900))
 
     def attach_physics(self, s, cfg, rect=None) -> None:
         """gpuwm's physics driver for a state: uniform land (the sounding's surface
