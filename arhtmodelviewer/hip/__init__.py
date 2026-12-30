@@ -1,7 +1,7 @@
 """A Radeon on Windows: AMD's HIP runtime, CuPy's HIP build and ArWen's own AMD backend, brought together.
 
 ArWen (gpuwm.hip_*) translates its CUDA kernels for AMD and picks the AMD branches of its physics.  It was written for
-Linux, so arwen_on_windows() gives it the Windows names of AMD's libraries and compiler.  The rest is where the parts
+Linux, so startup/arwen_windows.py gives it the Windows names of AMD's libraries and compiler.  The rest is where the parts
 come from:
 
 - CuPy: no official HIP build for Windows exists.  ``cupy-hip/`` beside this file holds CuPy 14.2.0 with Windows
@@ -10,12 +10,11 @@ come from:
   ``Setup.cmd amd`` (install.py).  They are loaded from there, not from the driver: AMD's drivers leave older copies of
   the compiler in System32 under the same file names.
 
-No run on a real card is known yet: docs/AMD.md.
+First run on a real card: 29 December 2026 (docs/AMD.md).
 """
 from __future__ import annotations
 
 import ctypes
-import functools
 import importlib.util
 import json
 import os
@@ -23,9 +22,12 @@ import subprocess
 import sys
 from pathlib import Path
 
+from .startup import arwen_windows
+from .startup.arwen_windows import CUPY
+
 DEVICE_ENV = "ARHTMODELVIEWER_HIP_DEVICE"       # the number of the card to use, as `install` lists them
 VISIBLE_ENV = "HIP_VISIBLE_DEVICES"
-CUPY = Path(__file__).resolve().parent / "cupy-hip"
+STARTUP = Path(__file__).resolve().parent / "startup"     # what ArWen's child processes load
 RUNTIME_DLL = "amdhip64_7.dll"
 HIPRTC_DLL = "hiprtc0716.dll"
 COMPILER_DLL = "amd_comgr.dll"
@@ -118,6 +120,7 @@ def load_runtime(root: Path) -> None:
     for folder in folders:
         os.environ["PATH"] = str(folder) + os.pathsep + os.environ.get("PATH", "")
         os.add_dll_directory(str(folder))
+    os.environ["ARHT_HIP_FOLDERS"] = os.pathsep.join(map(str, folders))
     os.environ["ROCM_HOME"] = os.environ["ROCM_PATH"] = str(root)
     os.environ["HIPCC"] = str(root / "bin" / "hipcc.exe")
     os.environ["HIPRTC_LIBRARY"] = str(root / "bin" / HIPRTC_DLL)
@@ -125,51 +128,6 @@ def load_runtime(root: Path) -> None:
     os.environ["GPUWM_HIP_COMPILER"] = "hiprtc"         # in this process: the hipcc route expects Linux's folders
     os.environ["CUPY_ACCELERATORS"] = ""                # CuPy's sums without hipcub, which needs a full C++ library
     ctypes.CDLL(str(root / "bin" / COMPILER_DLL))       # hiprtc asks for it by name, and System32 may hold an older one
-
-
-def arwen_on_windows() -> None:
-    """The three places where ArWen's AMD backend holds a Linux file name or relies on Linux's C++ headers."""
-    from gpuwm import hip_backend, hip_runtime, hiprtc
-
-    def runtime_limit(limit, value=None, *, runtime=None):
-        if runtime is None:
-            import cupy as cp
-            runtime = cp.cuda.runtime
-        if value is None:
-            size = ctypes.c_size_t()
-            hip_runtime._checked("hipDeviceGetLimit", [ctypes.POINTER(ctypes.c_size_t), ctypes.c_int],
-                                 ctypes.byref(size), int(limit))
-            return size.value
-        hip_runtime._checked("hipDeviceSetLimit", [ctypes.c_int, ctypes.c_size_t], int(limit), int(value))
-        return None
-
-    @functools.lru_cache(maxsize=32)
-    def wall_clock_rate_khz(device):
-        rate = ctypes.c_int()
-        hip_runtime._checked("hipDeviceGetAttribute", [ctypes.POINTER(ctypes.c_int), ctypes.c_int, ctypes.c_int],
-                             ctypes.byref(rate), 10017, int(device))         # hipDeviceAttributeWallClockFrequency
-        if rate.value <= 0:
-            raise RuntimeError("HIP gave no wall clock rate")
-        return rate.value
-
-    hip_backend.runtime_limit = runtime_limit
-    hip_backend.wall_clock_rate_khz = wall_clock_rate_khz
-
-    # Without the first three flags the compiler takes the C++ headers of whatever Visual Studio the PC has, or finds
-    # none.  The last folder holds thrust for CuPy's kernels: hiprtc finds it by itself on Linux only
-    headers = ("-nostdinc++", "-nostdlibinc", f"-I{CUPY / 'cupy' / '_core' / 'include' / 'hip_rtc_std'}",
-               f"-I{Path(os.environ['ROCM_HOME']) / 'include'}")
-    compile_, options_ = hiprtc.compile, hiprtc.options_for_amd
-    if getattr(compile_, "_on_windows", False):
-        return
-
-    def compile(source, options, target, filename="kernel.hip.cpp", name_expressions=None):
-        # hiprtc on Windows fails, with an empty log, on a name that holds a drive
-        return compile_(source, options, target, os.path.basename(filename) or "kernel.hip.cpp", name_expressions)
-
-    compile._on_windows = True
-    hiprtc.compile = compile
-    hiprtc.options_for_amd = lambda options: (*options_(options), *headers)
 
 
 def activate() -> None:
@@ -186,8 +144,8 @@ def activate() -> None:
         os.environ[VISIBLE_ENV] = str(device["index"])
     load_runtime(root)
     sys.path.insert(0, str(CUPY))
-    os.environ["PYTHONPATH"] = os.pathsep.join(p for p in (str(CUPY), os.environ.get("PYTHONPATH")) if p)
+    os.environ["PYTHONPATH"] = os.pathsep.join(p for p in (str(STARTUP), str(CUPY), os.environ.get("PYTHONPATH")) if p)
     import cupy as cp
     if not cp.cuda.runtime.is_hip:
         raise RuntimeError(f"CuPy for AMD was expected, not {cp.__file__}")
-    arwen_on_windows()
+    arwen_windows.apply()

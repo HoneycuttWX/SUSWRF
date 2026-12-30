@@ -130,7 +130,7 @@ import arhtmodelviewer
 from arhtmodelviewer import hip
 os.environ["GPUWM_BACKEND"] = "hip"
 hip.load_runtime(hip.core())
-hip.arwen_on_windows()
+hip.arwen_windows.apply()
 from gpuwm import hiprtc
 kernel = 'extern "C" __global__ void k(unsigned* p) { p[0] = __ballot_sync(0xffffffffu, p[1] > 0) + %s; }'
 image, _ = hiprtc.compile(kernel % "1", ("-std=c++17", "--fmad=false", "--ftz=false"), "gfx1100", r"C:\some\folder\kern.cu")
@@ -149,6 +149,25 @@ try:
 except RuntimeError as e:
     assert "not_a_name" in str(e), e
     print("COMPILED")
+
+# a process ArWen starts, such as the one that makes its Thompson tables: no arhtmodelviewer in it.  Without a Radeon
+# AMD's own library must be the one that answers, with a HIP error, not a missing Linux file
+import subprocess
+child = """
+import sys
+from gpuwm import hip_backend, hiprtc
+assert "arhtmodelviewer" not in sys.modules
+assert "-nostdlibinc" in hiprtc.options_for_amd(())
+for ask in (lambda: hip_backend.wall_clock_rate_khz(0), lambda: hip_backend.runtime_limit(0, runtime=type("R", (), {"is_hip": True}))):
+    try:
+        ask()
+    except RuntimeError as e:
+        assert "HIP error" in str(e), e
+print("CHILD")
+"""
+os.environ["PYTHONPATH"] = str(hip.STARTUP)
+r = subprocess.run([sys.executable, "-c", child], capture_output=True, text=True, cwd=os.environ["CUPY_CACHE_DIR"])
+print(r.stdout, r.stderr[-2000:])
 '''
 
 
@@ -164,6 +183,7 @@ class Compile(unittest.TestCase):
             r = subprocess.run([sys.executable, "-c", COMPILE], cwd=ROOT, capture_output=True, text=True, timeout=120,
                                env=dict(os.environ, ARHTMODELVIEWER_BACKEND="cpu", CUPY_CACHE_DIR=cache))
         self.assertIn("COMPILED", r.stdout, r.stderr[-3000:])
+        self.assertIn("CHILD", r.stdout)
         print(" CuPy's kernels:", "compiled" if "CUPY" in r.stdout else "not tried, no thrust headers")
 
 

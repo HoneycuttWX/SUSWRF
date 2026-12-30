@@ -3,7 +3,7 @@
 | Your system | What runs the model | Status |
 |---|---|---|
 | Windows, started with `Atmos-WRF.cmd` | The processor (CPU) | Works, much slower than an NVIDIA card |
-| Windows, after `Setup.cmd amd` | The AMD card, through HIP | Experimental, not yet tried on a real card |
+| Windows, after `Setup.cmd amd` | The AMD card, through HIP | Experimental, works for one tester |
 | Windows 11 with WSL2 | The AMD card, through ROCm | Experimental, not yet tried on a real card |
 | Linux (x86_64) | The AMD card, through ROCm | Experimental, not yet tried on a real card |
 
@@ -23,7 +23,8 @@ The physics suites are not used on the CPU. A run takes the built-in core instea
 
 ## Windows: try the AMD card
 
-This is new. Every part that can be tested without an AMD card was tested, but nobody has reported a run on a real one.
+This is new. One tester has run a simulation on a Radeon this way. The results have not been compared with an NVIDIA
+card's or the processor's.
 
 You need an RX 5000 or newer, AMD's current driver, and several GB of free disk space. Some laptop graphics work too.
 
@@ -40,6 +41,7 @@ Compare your first storms with the same storms on the processor (`Atmos-WRF.cmd 
 |---|---|
 | Setup asks for the Visual C++ runtime | Install it from the Microsoft link that setup prints, then run `Setup.cmd amd` again. |
 | Setup chose the wrong card | Setup lists the cards with their numbers. Run `setx ARHTMODELVIEWER_HIP_DEVICE 1` with the number you want, open a new window and run `Setup.cmd amd` again. |
+| Setup says some tables did not download | Runs still work. The physics options that need those tables do not. Run `Setup.cmd amd` again to fetch the rest. |
 | You want to go back to the processor | Run `Setup.cmd cpu`. It removes AMD's packages. |
 
 ## WSL2 or Linux: run on the AMD card
