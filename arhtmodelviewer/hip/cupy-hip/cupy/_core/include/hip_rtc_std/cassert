@@ -1,0 +1,5 @@
+// hiprtc has no C++ standard library on Windows; device assert comes from hiprtc's own headers when it has one.
+#pragma once
+#ifndef assert
+#define assert(condition) ((void)0)
+#endif

@@ -1,0 +1,3618 @@
+diff --git a/cupy/_core/include/cupy/complex/math_private.h b/cupy/_core/include/cupy/complex/math_private.h
+index 1372f08..fdd4d22 100644
+--- a/cupy/_core/include/cupy/complex/math_private.h
++++ b/cupy/_core/include/cupy/complex/math_private.h
+@@ -32,7 +32,7 @@
+ 
+ #pragma once
+ 
+-#if defined(_MSC_VER)  // see #6823
++#if defined(_MSC_VER) && !defined(__HIPCC_RTC__)  // see #6823; hiprtc has no <cfloat>
+ #include <cfloat>
+ #else
+ // from https://github.com/NVIDIA/cccl/blob/v3.1.2/libcudacxx/include/cuda/std/cfloat
+diff --git a/cupy/_core/include/hip_rtc_std/cassert b/cupy/_core/include/hip_rtc_std/cassert
+new file mode 100644
+index 0000000..883da22
+--- /dev/null
++++ b/cupy/_core/include/hip_rtc_std/cassert
+@@ -0,0 +1,5 @@
++// hiprtc has no C++ standard library on Windows; device assert comes from hiprtc's own headers when it has one.
++#pragma once
++#ifndef assert
++#define assert(condition) ((void)0)
++#endif
+diff --git a/cupy/_core/include/hip_rtc_std/cstddef b/cupy/_core/include/hip_rtc_std/cstddef
+new file mode 100644
+index 0000000..4985396
+--- /dev/null
++++ b/cupy/_core/include/hip_rtc_std/cstddef
+@@ -0,0 +1,10 @@
++// hiprtc has no C++ standard library on Windows.
++#pragma once
++namespace std {
++typedef __SIZE_TYPE__ size_t;
++typedef __PTRDIFF_TYPE__ ptrdiff_t;
++typedef decltype(nullptr) nullptr_t;
++}
++#ifndef NULL
++#define NULL __null
++#endif
+diff --git a/cupy/_core/include/hip_rtc_std/initializer_list b/cupy/_core/include/hip_rtc_std/initializer_list
+new file mode 100644
+index 0000000..2401307
+--- /dev/null
++++ b/cupy/_core/include/hip_rtc_std/initializer_list
+@@ -0,0 +1,24 @@
++// hiprtc has no C++ standard library on Windows; CuPy's kernel headers need only this much of it.
++#pragma once
++namespace std {
++template <class E>
++class initializer_list {
++public:
++    typedef E value_type;
++    typedef const E& reference;
++    typedef const E& const_reference;
++    typedef __SIZE_TYPE__ size_type;
++    typedef const E* iterator;
++    typedef const E* const_iterator;
++    constexpr initializer_list() noexcept : array_(nullptr), length_(0) {}
++    constexpr size_type size() const noexcept { return length_; }
++    constexpr const E* begin() const noexcept { return array_; }
++    constexpr const E* end() const noexcept { return array_ + length_; }
++private:
++    constexpr initializer_list(const E* array, size_type length) : array_(array), length_(length) {}
++    const E* array_;
++    size_type length_;
++};
++template <class E> constexpr const E* begin(initializer_list<E> list) noexcept { return list.begin(); }
++template <class E> constexpr const E* end(initializer_list<E> list) noexcept { return list.end(); }
++}
+diff --git a/cupy/_core/include/hip_rtc_std/type_traits b/cupy/_core/include/hip_rtc_std/type_traits
+new file mode 100644
+index 0000000..fd05cfb
+--- /dev/null
++++ b/cupy/_core/include/hip_rtc_std/type_traits
+@@ -0,0 +1,56 @@
++// hiprtc has no C++ standard library on Windows; this is the part CuPy's kernels use, built on clang's type-trait builtins.
++#pragma once
++namespace std {
++template <class T, T v>
++struct integral_constant {
++    static constexpr T value = v;
++    typedef T value_type;
++    typedef integral_constant type;
++    constexpr operator value_type() const noexcept { return value; }
++    constexpr value_type operator()() const noexcept { return value; }
++};
++template <bool B> using bool_constant = integral_constant<bool, B>;
++typedef bool_constant<true> true_type;
++typedef bool_constant<false> false_type;
++
++template <bool B, class T = void> struct enable_if {};
++template <class T> struct enable_if<true, T> { typedef T type; };
++template <bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
++template <bool B, class T, class F> struct conditional { typedef T type; };
++template <class T, class F> struct conditional<false, T, F> { typedef F type; };
++template <bool B, class T, class F> using conditional_t = typename conditional<B, T, F>::type;
++
++template <class T> struct remove_const { typedef T type; };
++template <class T> struct remove_const<const T> { typedef T type; };
++template <class T> struct remove_volatile { typedef T type; };
++template <class T> struct remove_volatile<volatile T> { typedef T type; };
++template <class T> struct remove_cv { typedef typename remove_volatile<typename remove_const<T>::type>::type type; };
++template <class T> struct remove_reference { typedef T type; };
++template <class T> struct remove_reference<T&> { typedef T type; };
++template <class T> struct remove_reference<T&&> { typedef T type; };
++template <class T> struct remove_cvref { typedef typename remove_cv<typename remove_reference<T>::type>::type type; };
++template <class T> using remove_cv_t = typename remove_cv<T>::type;
++template <class T> using remove_reference_t = typename remove_reference<T>::type;
++template <class T> using remove_cvref_t = typename remove_cvref<T>::type;
++
++template <class T, class U> struct is_same : bool_constant<__is_same(T, U)> {};
++template <class T> struct is_void : bool_constant<__is_void(T)> {};
++template <class T> struct is_integral : bool_constant<__is_integral(T)> {};
++template <class T> struct is_floating_point : bool_constant<__is_floating_point(T)> {};
++template <class T> struct is_arithmetic : bool_constant<__is_arithmetic(T)> {};
++template <class T> struct is_signed : bool_constant<__is_signed(T)> {};
++template <class T> struct is_unsigned : bool_constant<__is_unsigned(T)> {};
++template <class T> struct is_pointer : bool_constant<__is_pointer(T)> {};
++template <class T> struct is_const : bool_constant<__is_const(T)> {};
++template <class T> struct is_enum : bool_constant<__is_enum(T)> {};
++template <class T> struct is_class : bool_constant<__is_class(T)> {};
++template <class T> struct is_trivially_copyable : bool_constant<__is_trivially_copyable(T)> {};
++template <class From, class To> struct is_convertible : bool_constant<__is_convertible_to(From, To)> {};
++
++template <class T, class U> inline constexpr bool is_same_v = is_same<T, U>::value;
++template <class T> inline constexpr bool is_integral_v = is_integral<T>::value;
++template <class T> inline constexpr bool is_floating_point_v = is_floating_point<T>::value;
++template <class T> inline constexpr bool is_signed_v = is_signed<T>::value;
++template <class T> inline constexpr bool is_unsigned_v = is_unsigned<T>::value;
++template <class T> inline constexpr bool is_arithmetic_v = is_arithmetic<T>::value;
++}
+diff --git a/cupy/_environment.py b/cupy/_environment.py
+index 34ad1c9..f7cbec1 100644
+--- a/cupy/_environment.py
++++ b/cupy/_environment.py
+@@ -154,8 +154,11 @@ def _get_cuda_path():
+         if conda_cuda_path is not None:
+             return conda_cuda_path
+ 
+-    from cuda.pathfinder import (
+-        load_nvidia_dynamic_lib, DynamicLibNotFoundError)
++    try:
++        from cuda.pathfinder import (
++            load_nvidia_dynamic_lib, DynamicLibNotFoundError)
++    except ImportError:
++        return None  # a HIP build carries no NVIDIA path finder
+     try:
+         nvrtc = load_nvidia_dynamic_lib('nvrtc')
+     except DynamicLibNotFoundError:
+@@ -282,7 +285,21 @@ def _setup_win32_dll_directory():
+                 cuda_bin_path = os.path.join(cuda_path, 'bin')
+         else:
+             cuda_bin_path = None
+-            if not is_conda:
++            rocm_home = os.environ.get('ROCM_HOME', '')
++            if rocm_home and os.path.isdir(os.path.join(rocm_home, 'bin')):
++                rocm_bin = os.path.join(rocm_home, 'bin')
++                os.add_dll_directory(rocm_bin)
++                # hiprtc loads its compiler by bare name, and Windows looks
++                # in System32 first, where AMD drivers leave an older copy:
++                # loading ours first makes the name resolve to it.
++                import ctypes
++                import glob
++                for library in (['amd_comgr.dll'] + sorted(glob.glob(
++                        os.path.join(rocm_bin, 'hiprtc-builtins*.dll')))):
++                    library_path = os.path.join(rocm_bin, library)
++                    if os.path.exists(library_path):
++                        ctypes.CDLL(library_path)
++            elif not is_conda:
+                 warnings.warn(
+                     'CUDA path could not be detected.'
+                     ' Set CUDA_PATH environment variable if CuPy '
+@@ -601,6 +618,8 @@ You can install the library by:
+ 
+ @functools.cache
+ def _get_hipcc_include_dirs():
++    if sys.platform.startswith('win32'):
++        return (os.path.join(os.environ['ROCM_HOME'], 'include'),)
+     cmd = ["hipcc", "-x", "hip", "-E", "-v", "/dev/null"]
+     proc = subprocess.run(cmd, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.PIPE, text=True)
+diff --git a/cupy/cuda/compiler.py b/cupy/cuda/compiler.py
+index 2d9a358..1490650 100644
+--- a/cupy/cuda/compiler.py
++++ b/cupy/cuda/compiler.py
+@@ -361,6 +361,9 @@ def _compile_using_nvrtc_no_warning(
+             options += (arch_opt,)
+         else:
+             method = 'ptx'
++            # hiprtc's own device query can fail against an older runtime
++            # (a Windows driver's), so the target is named explicitly.
++            options += _get_hip_target_options()
+ 
+         if jitify:
+             options, headers, include_names = _jitify_prep(
+@@ -378,7 +381,12 @@ def _compile_using_nvrtc_no_warning(
+                     _use_pch):
+                 options += ('--pch',)
+ 
+-        prog = _NVRTCProgram(source, cu_path, headers, include_names,
++        program_name = cu_path
++        if runtime.is_hip and sys.platform.startswith('win32'):
++            # Windows hiprtc fails, with an empty log, on a name holding a
++            # drive path ("C:\...\kern.cu").
++            program_name = os.path.basename(cu_path)
++        prog = _NVRTCProgram(source, program_name, headers, include_names,
+                              name_expressions=name_expressions, method=method)
+         try:
+             compiled_obj, mapping = prog.compile(options, log_stream)
+@@ -403,6 +411,29 @@ def _compile_using_nvrtc_no_warning(
+                     log_stream, jitify, method)
+ 
+ 
++@_util.memoize()
++def _get_hip_gpu_arch():
++    arch = os.environ.get('CUPY_HIP_GPU_ARCH', '')
++    if arch:
++        return arch
++    properties = runtime.getDeviceProperties(device.get_device_id())
++    name = properties['gcnArchName']
++    return name.decode() if isinstance(name, bytes) else str(name)
++
++
++def _get_hip_target_options():
++    options = (f'--gpu-architecture={_get_hip_gpu_arch()}',)
++    if sys.platform.startswith('win32'):
++        # Without these clang borrows the C++ headers of whatever Visual
++        # Studio the PC happens to have; CuPy's few standard headers ship
++        # with it instead, so every PC compiles the same way.
++        std_headers = os.path.join(
++            os.path.dirname(os.path.dirname(__file__)), '_core', 'include',
++            'hip_rtc_std')
++        options += ('-nostdinc++', '-nostdlibinc', f'-I{std_headers}')
++    return options
++
++
+ def compile_using_nvrtc(
+     source, options=(), arch=None, filename='kern.cu',
+     name_expressions=None, log_stream=None,
+@@ -956,7 +987,7 @@ def _preprocess_hiprtc(source, options):
+ 
+     prog = _NVRTCProgram(code)
+     try:
+-        result, _ = prog.compile(options)
++        result, _ = prog.compile(options + _get_hip_target_options())
+     except CompileException as e:
+         dump = _get_bool_env_variable(
+             'CUPY_DUMP_CUDA_SOURCE_ON_ERROR', False)
+diff --git a/cupy_backends/cuda/libs/_cnvrtc.pxi b/cupy_backends/cuda/libs/_cnvrtc.pxi
+index 8110850..08f8e72 100644
+--- a/cupy_backends/cuda/libs/_cnvrtc.pxi
++++ b/cupy_backends/cuda/libs/_cnvrtc.pxi
+@@ -139,8 +139,13 @@ cdef SoftLink _get_softlink():
+             # ROCm 6.x
+             libname = 'libamdhip64.so.6'
+         elif runtime_version < 8_00_00000:
+-            # ROCm 7.x:
+-            libname = 'libhiprtc.so.7'
++            # ROCm 7.x: a Windows driver has no hiprtc, so the application carries its own.
++            import sys
++            if sys.platform == 'win32':
++                import os
++                libname = os.environ.get('CUPY_HIPRTC_DLL', 'hiprtc0716.dll')
++            else:
++                libname = 'libhiprtc.so.7'
+         else:
+             # Unsupported ROCm version. If using a new ROCm
+             # major please add support above.
+diff --git a/cupy_backends/cupy_lapack.h b/cupy_backends/cupy_lapack.h
+index f697791..1bf873c 100644
+--- a/cupy_backends/cupy_lapack.h
++++ b/cupy_backends/cupy_lapack.h
+@@ -137,7 +137,7 @@ int gesvd_loop(
+  * batched geqrf (only used on HIP)
+  */
+ template<typename T>
+-using geqrf = cusolverStatus_t (*)(cusolverDnHandle_t, int, int, T* const[], int, T*, long int, int);
++using geqrf = cusolverStatus_t (*)(cusolverDnHandle_t, int, int, T* const[], int, T*, long long int, int);
+ 
+ template<typename T> struct geqrf_func { geqrf<T> ptr; };
+ template<> struct geqrf_func<float> { geqrf<float> ptr = rocsolver_sgeqrf_batched; };
+diff --git a/cupy_backends/hip/cupy_hip.h b/cupy_backends/hip/cupy_hip.h
+index 006e550..24c2d62 100644
+--- a/cupy_backends/hip/cupy_hip.h
++++ b/cupy_backends/hip/cupy_hip.h
+@@ -7,18 +7,18 @@
+ extern "C" {
+ 
+ // Error handling
+-CUresult cuGetErrorName(CUresult hipError, const char** pStr) {
++CUPY_HIP_EXPORT CUresult cuGetErrorName(CUresult hipError, const char** pStr) {
+     *pStr = hipGetErrorName(hipError);
+     return CUDA_SUCCESS;
+ }
+ 
+-CUresult cuGetErrorString(CUresult hipError, const char** pStr) {
++CUPY_HIP_EXPORT CUresult cuGetErrorString(CUresult hipError, const char** pStr) {
+     *pStr = hipGetErrorString(hipError);
+     return CUDA_SUCCESS;
+ }
+ 
+ // Primary context management
+-CUresult cuDevicePrimaryCtxRelease(CUdevice dev) {
++CUPY_HIP_EXPORT CUresult cuDevicePrimaryCtxRelease(CUdevice dev) {
+     // HIP documents this as a no-op that always returns hipSuccess;
+     // marked [[deprecated]] in recent ROCm. Replicate inline.
+     (void)dev;
+@@ -26,78 +26,78 @@ CUresult cuDevicePrimaryCtxRelease(CUdevice dev) {
+ }
+ 
+ // Context management
+-CUresult cuCtxGetCurrent(CUcontext *ctx) {
++CUPY_HIP_EXPORT CUresult cuCtxGetCurrent(CUcontext *ctx) {
+     // deprecated api
+     //return hipCtxGetCurrent(ctx);
+     return hipErrorUnknown;
+ }
+ 
+-CUresult cuCtxSetCurrent(CUcontext ctx) {
++CUPY_HIP_EXPORT CUresult cuCtxSetCurrent(CUcontext ctx) {
+     // deprecated api
+     //return hipCtxSetCurrent(ctx);
+     return hipErrorUnknown;
+ }
+ 
+-CUresult cuCtxCreate(CUcontext* pctx, unsigned int flags, CUdevice dev) {
++CUPY_HIP_EXPORT CUresult cuCtxCreate(CUcontext* pctx, unsigned int flags, CUdevice dev) {
+     // deprecated api
+     //return hipCtxCreate(pctx, flags, dev);
+     return hipErrorUnknown;
+ }
+ 
+-CUresult cuCtxDestroy(CUcontext ctx) {
++CUPY_HIP_EXPORT CUresult cuCtxDestroy(CUcontext ctx) {
+     // deprecated api
+     // return hipCtxDestroy(ctx);
+     return hipErrorUnknown;
+ }
+ 
+-CUresult cuCtxGetDevice(...) {
++CUPY_HIP_EXPORT CUresult cuCtxGetDevice(...) {
+     return hipErrorUnknown;
+ }
+ 
+ // Module load and kernel execution
+-CUresult cuLinkCreate(...) {
++CUPY_HIP_EXPORT CUresult cuLinkCreate(...) {
+     return hipErrorUnknown;
+ }
+ 
+-CUresult cuLinkAddData(...) {
++CUPY_HIP_EXPORT CUresult cuLinkAddData(...) {
+     return hipErrorUnknown;
+ }
+ 
+-CUresult cuLinkAddFile(...) {
++CUPY_HIP_EXPORT CUresult cuLinkAddFile(...) {
+     return hipErrorUnknown;
+ }
+ 
+-CUresult cuLinkComplete(...) {
++CUPY_HIP_EXPORT CUresult cuLinkComplete(...) {
+     return hipErrorUnknown;
+ }
+ 
+-CUresult cuLinkDestroy(...) {
++CUPY_HIP_EXPORT CUresult cuLinkDestroy(...) {
+     return hipErrorUnknown;
+ }
+ 
+-CUresult cuModuleLoad(CUmodule *module, const char *fname) {
++CUPY_HIP_EXPORT CUresult cuModuleLoad(CUmodule *module, const char *fname) {
+     return hipModuleLoad(module, fname);
+ }
+ 
+-CUresult cuModuleLoadData(CUmodule *module, const void *image) {
++CUPY_HIP_EXPORT CUresult cuModuleLoadData(CUmodule *module, const void *image) {
+     return hipModuleLoadData(module, image);
+ }
+ 
+-CUresult cuModuleUnload(CUmodule module) {
++CUPY_HIP_EXPORT CUresult cuModuleUnload(CUmodule module) {
+     return hipModuleUnload(module);
+ }
+ 
+-CUresult cuModuleGetFunction(CUfunction *function, CUmodule module,
++CUPY_HIP_EXPORT CUresult cuModuleGetFunction(CUfunction *function, CUmodule module,
+                              const char *kname) {
+     return hipModuleGetFunction(function, module, kname);
+ }
+ 
+-CUresult cuModuleGetGlobal(CUdeviceptr *dptr, size_t *bytes, CUmodule hmod,
++CUPY_HIP_EXPORT CUresult cuModuleGetGlobal(CUdeviceptr *dptr, size_t *bytes, CUmodule hmod,
+                            const char *name) {
+     return hipModuleGetGlobal(dptr, bytes, hmod, name);
+ }
+ 
+-CUresult cuLaunchKernel(CUfunction f, uint32_t gridDimX, uint32_t gridDimY,
++CUPY_HIP_EXPORT CUresult cuLaunchKernel(CUfunction f, uint32_t gridDimX, uint32_t gridDimY,
+                         uint32_t gridDimZ, uint32_t blockDimX,
+                         uint32_t blockDimY, uint32_t blockDimZ,
+                         uint32_t sharedMemBytes, cudaStream_t hStream,
+@@ -107,32 +107,32 @@ CUresult cuLaunchKernel(CUfunction f, uint32_t gridDimX, uint32_t gridDimY,
+                                  sharedMemBytes, hStream, kernelParams, extra);
+ }
+ 
+-CUresult cuLaunchCooperativeKernel(...) {
++CUPY_HIP_EXPORT CUresult cuLaunchCooperativeKernel(...) {
+     return hipErrorUnknown;
+ }
+ 
+ // Function attribute
+-CUresult cuFuncGetAttribute(int* pi, CUfunction_attribute attrib, CUfunction hfunc) {
++CUPY_HIP_EXPORT CUresult cuFuncGetAttribute(int* pi, CUfunction_attribute attrib, CUfunction hfunc) {
+     return hipFuncGetAttribute(pi, attrib, hfunc);
+ }
+ 
+-CUresult cuFuncSetAttribute(...) {
++CUPY_HIP_EXPORT CUresult cuFuncSetAttribute(...) {
+     return hipErrorUnknown;
+ }
+ 
+ // Occupancy
+ typedef size_t (*CUoccupancyB2DSize)(int);
+ 
+-CUresult cuOccupancyMaxActiveBlocksPerMultiprocessor(...) {
++CUPY_HIP_EXPORT CUresult cuOccupancyMaxActiveBlocksPerMultiprocessor(...) {
+     return hipErrorUnknown;
+ }
+ 
+-CUresult cuOccupancyMaxPotentialBlockSize(...) {
++CUPY_HIP_EXPORT CUresult cuOccupancyMaxPotentialBlockSize(...) {
+     return hipErrorUnknown;
+ }
+ 
+ // Stream
+-CUresult cuStreamGetCtx(...) {
++CUPY_HIP_EXPORT CUresult cuStreamGetCtx(...) {
+     return hipErrorUnknown;
+ }
+ 
+diff --git a/cupy_backends/hip/cupy_hip_common.h b/cupy_backends/hip/cupy_hip_common.h
+index 8f428f4..cd20836 100644
+--- a/cupy_backends/hip/cupy_hip_common.h
++++ b/cupy_backends/hip/cupy_hip_common.h
+@@ -1,6 +1,14 @@
+ #ifndef INCLUDE_GUARD_HIP_CUPY_COMMON_H
+ #define INCLUDE_GUARD_HIP_CUPY_COMMON_H
+ 
++// CuPy finds this CUDA-to-HIP layer by name inside its own extension module,
++// which on Windows only works for exported functions.
++#ifdef _WIN32
++#define CUPY_HIP_EXPORT __declspec(dllexport)
++#else
++#define CUPY_HIP_EXPORT
++#endif
++
+ #include <hip/hip_runtime_api.h>
+ #include <hipblas.h>
+ #include <rocsolver.h>
+diff --git a/cupy_backends/hip/cupy_hip_runtime.h b/cupy_backends/hip/cupy_hip_runtime.h
+index 167e49d..16cc9fa 100644
+--- a/cupy_backends/hip/cupy_hip_runtime.h
++++ b/cupy_backends/hip/cupy_hip_runtime.h
+@@ -9,87 +9,87 @@ extern "C" {
+ bool hip_environment = true;
+ 
+ // Error handling
+-const char* cudaGetErrorName(cudaError_t hipError) {
++CUPY_HIP_EXPORT const char* cudaGetErrorName(cudaError_t hipError) {
+     return hipGetErrorName(hipError);
+ }
+ 
+-const char* cudaGetErrorString(cudaError_t hipError) {
++CUPY_HIP_EXPORT const char* cudaGetErrorString(cudaError_t hipError) {
+     return hipGetErrorString(hipError);
+ }
+ 
+-cudaError_t cudaGetLastError() {
++CUPY_HIP_EXPORT cudaError_t cudaGetLastError() {
+     return hipGetLastError();
+ }
+ 
+ 
+ // Initialization
+-cudaError_t cudaDriverGetVersion(int *driverVersion) {
++CUPY_HIP_EXPORT cudaError_t cudaDriverGetVersion(int *driverVersion) {
+     return hipDriverGetVersion(driverVersion);
+ }
+ 
+-cudaError_t cudaRuntimeGetVersion(int *runtimeVersion) {
++CUPY_HIP_EXPORT cudaError_t cudaRuntimeGetVersion(int *runtimeVersion) {
+     return hipRuntimeGetVersion(runtimeVersion);
+ }
+ 
+ 
+ // CUdevice operations
+-cudaError_t cudaGetDevice(int *deviceId) {
++CUPY_HIP_EXPORT cudaError_t cudaGetDevice(int *deviceId) {
+     return hipGetDevice(deviceId);
+ }
+ 
+-cudaError_t cudaDeviceGetAttribute(int* pi, cudaDeviceAttr attr,
++CUPY_HIP_EXPORT cudaError_t cudaDeviceGetAttribute(int* pi, cudaDeviceAttr attr,
+                                    int deviceId) {
+     return hipDeviceGetAttribute(pi, attr, deviceId);
+ }
+ 
+-cudaError_t cudaDeviceGetByPCIBusId(int *device, const char *pciBusId) {
++CUPY_HIP_EXPORT cudaError_t cudaDeviceGetByPCIBusId(int *device, const char *pciBusId) {
+     return hipDeviceGetByPCIBusId(device, pciBusId);
+ }
+ 
+-cudaError_t cudaDeviceGetPCIBusId(char *pciBusId, int len, int device) {
++CUPY_HIP_EXPORT cudaError_t cudaDeviceGetPCIBusId(char *pciBusId, int len, int device) {
+     return hipDeviceGetPCIBusId(pciBusId, len, device);
+ }
+ 
+-cudaError_t cudaGetDeviceCount(int *count) {
++CUPY_HIP_EXPORT cudaError_t cudaGetDeviceCount(int *count) {
+     return hipGetDeviceCount(count);
+ }
+ 
+-cudaError_t cudaSetDevice(int deviceId) {
++CUPY_HIP_EXPORT cudaError_t cudaSetDevice(int deviceId) {
+     return hipSetDevice(deviceId);
+ }
+ 
+-cudaError_t cudaDeviceSynchronize() {
++CUPY_HIP_EXPORT cudaError_t cudaDeviceSynchronize() {
+     return hipDeviceSynchronize();
+ }
+ 
+-cudaError_t cudaDeviceCanAccessPeer(int* canAccessPeer, int deviceId,
++CUPY_HIP_EXPORT cudaError_t cudaDeviceCanAccessPeer(int* canAccessPeer, int deviceId,
+                                     int peerDeviceId) {
+     return hipDeviceCanAccessPeer(canAccessPeer, deviceId, peerDeviceId);
+ }
+ 
+-cudaError_t cudaDeviceEnablePeerAccess(int peerDeviceId, unsigned int flags) {
++CUPY_HIP_EXPORT cudaError_t cudaDeviceEnablePeerAccess(int peerDeviceId, unsigned int flags) {
+     return hipDeviceEnablePeerAccess(peerDeviceId, flags);
+ }
+ 
+-cudaError_t cudaDeviceDisablePeerAccess(int peerDeviceId) {
++CUPY_HIP_EXPORT cudaError_t cudaDeviceDisablePeerAccess(int peerDeviceId) {
+     return hipDeviceDisablePeerAccess(peerDeviceId);
+ }
+ 
+-cudaError_t cudaDeviceGetLimit(size_t* pValue, cudaLimit limit) {
++CUPY_HIP_EXPORT cudaError_t cudaDeviceGetLimit(size_t* pValue, cudaLimit limit) {
+     return hipDeviceGetLimit(pValue, limit);
+ }
+ 
+-cudaError_t cudaDeviceSetLimit(cudaLimit limit, size_t value) {
++CUPY_HIP_EXPORT cudaError_t cudaDeviceSetLimit(cudaLimit limit, size_t value) {
+     // see https://github.com/ROCm-Developer-Tools/HIP/issues/1632
+     return hipErrorUnknown;
+ }
+ 
+ // IPC operations
+-cudaError_t cudaIpcCloseMemHandle(void* devPtr) {
++CUPY_HIP_EXPORT cudaError_t cudaIpcCloseMemHandle(void* devPtr) {
+     return hipIpcCloseMemHandle(devPtr);
+ }
+ 
+-cudaError_t cudaIpcGetEventHandle(cudaIpcEventHandle_t* handle, cudaEvent_t event) {
++CUPY_HIP_EXPORT cudaError_t cudaIpcGetEventHandle(cudaIpcEventHandle_t* handle, cudaEvent_t event) {
+     return hipErrorUnknown;
+ 
+     // TODO(leofang): this is supported after ROCm-Developer-Tools/HIP#1996 is released;
+@@ -97,11 +97,11 @@ cudaError_t cudaIpcGetEventHandle(cudaIpcEventHandle_t* handle, cudaEvent_t even
+     //return hipIpcGetEventHandle(handle, event);
+ }
+ 
+-cudaError_t cudaIpcGetMemHandle(cudaIpcMemHandle_t* handle, void* devPtr) {
++CUPY_HIP_EXPORT cudaError_t cudaIpcGetMemHandle(cudaIpcMemHandle_t* handle, void* devPtr) {
+     return hipIpcGetMemHandle(handle, devPtr);
+ }
+ 
+-cudaError_t cudaIpcOpenEventHandle(cudaEvent_t* event, cudaIpcEventHandle_t handle) {
++CUPY_HIP_EXPORT cudaError_t cudaIpcOpenEventHandle(cudaEvent_t* event, cudaIpcEventHandle_t handle) {
+     return hipErrorUnknown;
+ 
+     // TODO(leofang): this is supported after ROCm-Developer-Tools/HIP#1996 is released;
+@@ -109,7 +109,7 @@ cudaError_t cudaIpcOpenEventHandle(cudaEvent_t* event, cudaIpcEventHandle_t hand
+     //return hipIpcOpenEventHandle(event, handle);
+ }
+ 
+-cudaError_t cudaIpcOpenMemHandle(void** devPtr, cudaIpcMemHandle_t handle, unsigned int flags) {
++CUPY_HIP_EXPORT cudaError_t cudaIpcOpenMemHandle(void** devPtr, cudaIpcMemHandle_t handle, unsigned int flags) {
+     return hipIpcOpenMemHandle(devPtr, handle, flags);
+ }
+ 
+@@ -129,35 +129,35 @@ struct cudaMemPoolProps {  // stub
+     void* win32SecurityAttributes;
+ };
+ 
+-cudaError_t cudaMalloc(void** ptr, size_t size) {
++CUPY_HIP_EXPORT cudaError_t cudaMalloc(void** ptr, size_t size) {
+     return hipMalloc(ptr, size);
+ }
+ 
+-cudaError_t cudaMalloc3DArray(...) {
++CUPY_HIP_EXPORT cudaError_t cudaMalloc3DArray(...) {
+     return hipErrorUnknown;
+ }
+ 
+-cudaError_t cudaMallocArray(...) {
++CUPY_HIP_EXPORT cudaError_t cudaMallocArray(...) {
+     return hipErrorUnknown;
+ }
+ 
+-cudaError_t cudaMallocAsync(...) {
++CUPY_HIP_EXPORT cudaError_t cudaMallocAsync(...) {
+     return hipErrorUnknown;
+ }
+ 
+-cudaError_t cudaHostAlloc(void** ptr, size_t size, unsigned int flags) {
++CUPY_HIP_EXPORT cudaError_t cudaHostAlloc(void** ptr, size_t size, unsigned int flags) {
+     return hipHostMalloc(ptr, size, flags);
+ }
+ 
+-cudaError_t cudaHostRegister(...) {
++CUPY_HIP_EXPORT cudaError_t cudaHostRegister(...) {
+     return hipErrorUnknown;
+ }
+ 
+-cudaError_t cudaHostUnregister(...) {
++CUPY_HIP_EXPORT cudaError_t cudaHostUnregister(...) {
+     return hipErrorUnknown;
+ }
+ 
+-cudaError_t cudaMallocManaged(void** ptr, size_t size, unsigned int flags) {
++CUPY_HIP_EXPORT cudaError_t cudaMallocManaged(void** ptr, size_t size, unsigned int flags) {
+ #if HIP_VERSION >= 40300000
+     return hipMallocManaged(ptr, size, flags);
+ #else
+@@ -165,90 +165,90 @@ cudaError_t cudaMallocManaged(void** ptr, size_t size, unsigned int flags) {
+ #endif
+ }
+ 
+-int cudaFree(void* ptr) {
++CUPY_HIP_EXPORT int cudaFree(void* ptr) {
+     return hipFree(ptr);
+ }
+ 
+-cudaError_t cudaFreeArray(...) {
++CUPY_HIP_EXPORT cudaError_t cudaFreeArray(...) {
+     return hipErrorUnknown;
+ }
+ 
+-cudaError_t cudaFreeHost(void* ptr) {
++CUPY_HIP_EXPORT cudaError_t cudaFreeHost(void* ptr) {
+     return hipHostFree(ptr);
+ }
+ 
+-cudaError_t cudaFreeAsync(...) {
++CUPY_HIP_EXPORT cudaError_t cudaFreeAsync(...) {
+     return hipErrorUnknown;
+ }
+ 
+-int cudaMemGetInfo(size_t* free, size_t* total) {
++CUPY_HIP_EXPORT int cudaMemGetInfo(size_t* free, size_t* total) {
+     return hipMemGetInfo(free, total);
+ }
+ 
+-cudaError_t cudaMemcpy(void* dst, const void* src, size_t sizeBytes,
++CUPY_HIP_EXPORT cudaError_t cudaMemcpy(void* dst, const void* src, size_t sizeBytes,
+                        hipMemcpyKind kind) {
+     return hipMemcpy(dst, src, sizeBytes, kind);
+ }
+ 
+-cudaError_t cudaMemcpyAsync(void* dst, const void* src, size_t sizeBytes,
++CUPY_HIP_EXPORT cudaError_t cudaMemcpyAsync(void* dst, const void* src, size_t sizeBytes,
+                             cudaMemcpyKind kind, cudaStream_t stream) {
+     return hipMemcpyAsync(dst, src, sizeBytes, kind, stream);
+ }
+ 
+-cudaError_t cudaMemcpyPeer(void* dst, int dstDeviceId, const void* src,
++CUPY_HIP_EXPORT cudaError_t cudaMemcpyPeer(void* dst, int dstDeviceId, const void* src,
+                            int srcDeviceId, size_t sizeBytes) {
+     return hipMemcpyPeer(dst, dstDeviceId, src, srcDeviceId, sizeBytes);
+ }
+ 
+-cudaError_t cudaMemcpyPeerAsync(void* dst, int dstDevice, const void* src,
++CUPY_HIP_EXPORT cudaError_t cudaMemcpyPeerAsync(void* dst, int dstDevice, const void* src,
+                                 int srcDevice, size_t sizeBytes,
+                                 cudaStream_t stream) {
+     return hipMemcpyPeerAsync(dst, dstDevice, src, srcDevice, sizeBytes,
+                               stream);
+ }
+ 
+-cudaError_t cudaMemcpy2D(...) {
++CUPY_HIP_EXPORT cudaError_t cudaMemcpy2D(...) {
+     return hipErrorUnknown;
+ }
+ 
+-cudaError_t cudaMemcpy2DAsync(...) {
++CUPY_HIP_EXPORT cudaError_t cudaMemcpy2DAsync(...) {
+     return hipErrorUnknown;
+ }
+ 
+-cudaError_t cudaMemcpy2DFromArray(...) {
++CUPY_HIP_EXPORT cudaError_t cudaMemcpy2DFromArray(...) {
+     return hipErrorUnknown;
+ }
+ 
+-cudaError_t cudaMemcpy2DFromArrayAsync(...) {
++CUPY_HIP_EXPORT cudaError_t cudaMemcpy2DFromArrayAsync(...) {
+     return hipErrorUnknown;
+ }
+ 
+-cudaError_t cudaMemcpy2DToArray(...) {
++CUPY_HIP_EXPORT cudaError_t cudaMemcpy2DToArray(...) {
+     return hipErrorUnknown;
+ }
+ 
+-cudaError_t cudaMemcpy2DToArrayAsync(...) {
++CUPY_HIP_EXPORT cudaError_t cudaMemcpy2DToArrayAsync(...) {
+     return hipErrorUnknown;
+ }
+ 
+-cudaError_t cudaMemcpy3D(...) {
++CUPY_HIP_EXPORT cudaError_t cudaMemcpy3D(...) {
+     return hipErrorUnknown;
+ }
+ 
+-cudaError_t cudaMemcpy3DAsync(...) {
++CUPY_HIP_EXPORT cudaError_t cudaMemcpy3DAsync(...) {
+     return hipErrorUnknown;
+ }
+ 
+-cudaError_t cudaMemset(void* dst, int value, size_t sizeBytes) {
++CUPY_HIP_EXPORT cudaError_t cudaMemset(void* dst, int value, size_t sizeBytes) {
+     return hipMemset(dst, value, sizeBytes);
+ }
+ 
+-cudaError_t cudaMemsetAsync(void* dst, int value, size_t sizeBytes,
++CUPY_HIP_EXPORT cudaError_t cudaMemsetAsync(void* dst, int value, size_t sizeBytes,
+                             cudaStream_t stream) {
+     return hipMemsetAsync(dst, value, sizeBytes, stream);
+ }
+ 
+-cudaError_t cudaMemAdvise(const void *devPtr, size_t count,
++CUPY_HIP_EXPORT cudaError_t cudaMemAdvise(const void *devPtr, size_t count,
+                           cudaMemoryAdvise advice, int device) {
+ #if HIP_VERSION >= 40300000
+     return hipMemAdvise(devPtr, count, advice, device);
+@@ -257,7 +257,7 @@ cudaError_t cudaMemAdvise(const void *devPtr, size_t count,
+ #endif
+ }
+ 
+-cudaError_t cudaMemPrefetchAsync(const void *devPtr, size_t count,
++CUPY_HIP_EXPORT cudaError_t cudaMemPrefetchAsync(const void *devPtr, size_t count,
+ 				 int dstDevice, cudaStream_t stream) {
+ #if HIP_VERSION >= 40300000
+     return hipMemPrefetchAsync(devPtr, count, dstDevice, stream);
+@@ -266,7 +266,7 @@ cudaError_t cudaMemPrefetchAsync(const void *devPtr, size_t count,
+ #endif
+ }
+ 
+-cudaError_t cudaPointerGetAttributes(cudaPointerAttributes *attributes,
++CUPY_HIP_EXPORT cudaError_t cudaPointerGetAttributes(cudaPointerAttributes *attributes,
+                                      const void* ptr) {
+     cudaError_t status = hipPointerGetAttributes(attributes, ptr);
+     if (status == cudaSuccess) {
+@@ -302,43 +302,43 @@ cudaError_t cudaPointerGetAttributes(cudaPointerAttributes *attributes,
+     }
+ }
+ 
+-cudaError_t cudaGetDeviceProperties(cudaDeviceProp *prop, int device) {
++CUPY_HIP_EXPORT cudaError_t cudaGetDeviceProperties(cudaDeviceProp *prop, int device) {
+     return hipGetDeviceProperties(prop, device);
+ }
+ 
+-cudaError_t cudaMallocFromPoolAsync(...) {
++CUPY_HIP_EXPORT cudaError_t cudaMallocFromPoolAsync(...) {
+     return hipErrorUnknown;
+ }
+ 
+-cudaError_t cudaMemPoolCreate(...) {
++CUPY_HIP_EXPORT cudaError_t cudaMemPoolCreate(...) {
+     return hipErrorUnknown;
+ }
+ 
+-cudaError_t cudaMemPoolDestroy(...) {
++CUPY_HIP_EXPORT cudaError_t cudaMemPoolDestroy(...) {
+     return hipErrorUnknown;
+ }
+ 
+-cudaError_t cudaDeviceGetDefaultMemPool(...) {
++CUPY_HIP_EXPORT cudaError_t cudaDeviceGetDefaultMemPool(...) {
+     return hipErrorUnknown;
+ }
+ 
+-cudaError_t cudaDeviceGetMemPool(...) {
++CUPY_HIP_EXPORT cudaError_t cudaDeviceGetMemPool(...) {
+     return hipErrorUnknown;
+ }
+ 
+-cudaError_t cudaDeviceSetMemPool(...) {
++CUPY_HIP_EXPORT cudaError_t cudaDeviceSetMemPool(...) {
+     return hipErrorUnknown;
+ }
+ 
+-cudaError_t cudaMemPoolTrimTo(...) {
++CUPY_HIP_EXPORT cudaError_t cudaMemPoolTrimTo(...) {
+     return hipErrorUnknown;
+ }
+ 
+-cudaError_t cudaMemPoolGetAttribute(...) {
++CUPY_HIP_EXPORT cudaError_t cudaMemPoolGetAttribute(...) {
+     return hipErrorUnknown;
+ }
+ 
+-cudaError_t cudaMemPoolSetAttribute(...) {
++CUPY_HIP_EXPORT cudaError_t cudaMemPoolSetAttribute(...) {
+     return hipErrorUnknown;
+ }
+ 
+@@ -352,82 +352,82 @@ enum cudaStreamCaptureMode {};
+ enum cudaStreamCaptureStatus {};
+ #endif
+ 
+-cudaError_t cudaStreamCreate(cudaStream_t *stream) {
++CUPY_HIP_EXPORT cudaError_t cudaStreamCreate(cudaStream_t *stream) {
+     return hipStreamCreate(stream);
+ }
+ 
+-cudaError_t cudaStreamCreateWithFlags(cudaStream_t *stream,
++CUPY_HIP_EXPORT cudaError_t cudaStreamCreateWithFlags(cudaStream_t *stream,
+                                       unsigned int flags) {
+     return hipStreamCreateWithFlags(stream, flags);
+ }
+ 
+-cudaError_t cudaStreamCreateWithPriority(cudaStream_t *stream,
++CUPY_HIP_EXPORT cudaError_t cudaStreamCreateWithPriority(cudaStream_t *stream,
+                                          unsigned int flags,
+                                          int priority) {
+     return hipStreamCreateWithPriority(stream, flags, priority);
+ }
+ 
+-cudaError_t cudaStreamGetFlags(cudaStream_t stream, unsigned int *flags) {
++CUPY_HIP_EXPORT cudaError_t cudaStreamGetFlags(cudaStream_t stream, unsigned int *flags) {
+     return hipStreamGetFlags(stream, flags);
+ }
+ 
+-cudaError_t cudaStreamGetPriority(cudaStream_t stream, int *priority) {
++CUPY_HIP_EXPORT cudaError_t cudaStreamGetPriority(cudaStream_t stream, int *priority) {
+     return hipStreamGetPriority(stream, priority);
+ }
+ 
+-cudaError_t cudaStreamDestroy(cudaStream_t stream) {
++CUPY_HIP_EXPORT cudaError_t cudaStreamDestroy(cudaStream_t stream) {
+     return hipStreamDestroy(stream);
+ }
+ 
+-cudaError_t cudaStreamSynchronize(cudaStream_t stream) {
++CUPY_HIP_EXPORT cudaError_t cudaStreamSynchronize(cudaStream_t stream) {
+     return hipStreamSynchronize(stream);
+ }
+ 
+-cudaError_t cudaStreamAddCallback(cudaStream_t stream,
++CUPY_HIP_EXPORT cudaError_t cudaStreamAddCallback(cudaStream_t stream,
+                                   cudaStreamCallback_t callback,
+                                   void *userData, unsigned int flags) {
+     return hipStreamAddCallback(stream, callback, userData, flags);
+ }
+ 
+-cudaError_t cudaStreamQuery(cudaStream_t stream) {
++CUPY_HIP_EXPORT cudaError_t cudaStreamQuery(cudaStream_t stream) {
+     return hipStreamQuery(stream);
+ }
+ 
+-cudaError_t cudaStreamWaitEvent(cudaStream_t stream, cudaEvent_t event,
++CUPY_HIP_EXPORT cudaError_t cudaStreamWaitEvent(cudaStream_t stream, cudaEvent_t event,
+                                 unsigned int flags) {
+     return hipStreamWaitEvent(stream, event, flags);
+ }
+ 
+-cudaError_t cudaEventCreate(cudaEvent_t* event) {
++CUPY_HIP_EXPORT cudaError_t cudaEventCreate(cudaEvent_t* event) {
+     return hipEventCreate(event);
+ }
+ 
+-cudaError_t cudaEventCreateWithFlags(cudaEvent_t* event, unsigned flags) {
++CUPY_HIP_EXPORT cudaError_t cudaEventCreateWithFlags(cudaEvent_t* event, unsigned flags) {
+     return hipEventCreateWithFlags(event, flags);
+ }
+ 
+-cudaError_t cudaEventDestroy(cudaEvent_t event) {
++CUPY_HIP_EXPORT cudaError_t cudaEventDestroy(cudaEvent_t event) {
+     return hipEventDestroy(event);
+ }
+ 
+-cudaError_t cudaEventElapsedTime(float *ms, cudaEvent_t start,
++CUPY_HIP_EXPORT cudaError_t cudaEventElapsedTime(float *ms, cudaEvent_t start,
+                                  cudaEvent_t stop){
+     return hipEventElapsedTime(ms, start, stop);
+ }
+ 
+-cudaError_t cudaEventQuery(cudaEvent_t event) {
++CUPY_HIP_EXPORT cudaError_t cudaEventQuery(cudaEvent_t event) {
+     return hipEventQuery(event);
+ }
+ 
+-cudaError_t cudaEventRecord(cudaEvent_t event, cudaStream_t stream) {
++CUPY_HIP_EXPORT cudaError_t cudaEventRecord(cudaEvent_t event, cudaStream_t stream) {
+     return hipEventRecord(event, stream);
+ }
+ 
+-cudaError_t cudaEventSynchronize(cudaEvent_t event) {
++CUPY_HIP_EXPORT cudaError_t cudaEventSynchronize(cudaEvent_t event) {
+     return hipEventSynchronize(event);
+ }
+ 
+-cudaError_t cudaStreamBeginCapture(cudaStream_t stream,
++CUPY_HIP_EXPORT cudaError_t cudaStreamBeginCapture(cudaStream_t stream,
+                                    cudaStreamCaptureMode mode) {
+ #if HIP_VERSION >= 40300000
+     return hipStreamBeginCapture(stream, mode);
+@@ -436,7 +436,7 @@ cudaError_t cudaStreamBeginCapture(cudaStream_t stream,
+ #endif
+ }
+ 
+-cudaError_t cudaStreamEndCapture(cudaStream_t stream, cudaGraph_t* pGraph) {
++CUPY_HIP_EXPORT cudaError_t cudaStreamEndCapture(cudaStream_t stream, cudaGraph_t* pGraph) {
+ #if HIP_VERSION >= 40300000
+     return hipStreamEndCapture(stream, pGraph);
+ #else
+@@ -444,7 +444,7 @@ cudaError_t cudaStreamEndCapture(cudaStream_t stream, cudaGraph_t* pGraph) {
+ #endif
+ }
+ 
+-cudaError_t cudaStreamIsCapturing(cudaStream_t stream,
++CUPY_HIP_EXPORT cudaError_t cudaStreamIsCapturing(cudaStream_t stream,
+                                   cudaStreamCaptureStatus* pCaptureStatus) {
+ #if HIP_VERSION >= 50000000
+     return hipStreamIsCapturing(stream, pCaptureStatus);
+@@ -453,7 +453,7 @@ cudaError_t cudaStreamIsCapturing(cudaStream_t stream,
+ #endif
+ }
+ 
+-cudaError_t cudaLaunchHostFunc(cudaStream_t stream, cudaHostFn_t fn, void* userData) {
++CUPY_HIP_EXPORT cudaError_t cudaLaunchHostFunc(cudaStream_t stream, cudaHostFn_t fn, void* userData) {
+ #if HIP_VERSION >= 50400000
+     return hipLaunchHostFunc(stream, fn, userData);
+ #else
+@@ -461,7 +461,7 @@ cudaError_t cudaLaunchHostFunc(cudaStream_t stream, cudaHostFn_t fn, void* userD
+ #endif
+ }
+ 
+-cudaError_t cudaStreamGetCaptureInfo(cudaStream_t stream,
++CUPY_HIP_EXPORT cudaError_t cudaStreamGetCaptureInfo(cudaStream_t stream,
+                                      cudaStreamCaptureStatus* pCaptureStatus,
+                                      unsigned long long* pId) {
+ #if HIP_VERSION >= 50000000
+@@ -471,7 +471,7 @@ cudaError_t cudaStreamGetCaptureInfo(cudaStream_t stream,
+ #endif
+ }
+ 
+-cudaError_t cudaStreamGetCaptureInfo_v2(cudaStream_t stream,
++CUPY_HIP_EXPORT cudaError_t cudaStreamGetCaptureInfo_v2(cudaStream_t stream,
+                                         cudaStreamCaptureStatus* pCaptureStatus,
+                                         unsigned long long* pId,
+                                         cudaGraph_t* pGraph,
+@@ -485,7 +485,7 @@ cudaError_t cudaStreamGetCaptureInfo_v2(cudaStream_t stream,
+ #endif
+ }
+ 
+-cudaError_t cudaStreamBeginCaptureToGraph(cudaStream_t stream,
++CUPY_HIP_EXPORT cudaError_t cudaStreamBeginCaptureToGraph(cudaStream_t stream,
+                                           cudaGraph_t graph,
+                                           cudaStreamCaptureMode mode) {
+ #if defined(hipStreamBeginCaptureToGraph)
+@@ -497,23 +497,23 @@ cudaError_t cudaStreamBeginCaptureToGraph(cudaStream_t stream,
+ 
+ 
+ // Texture
+-cudaError_t cudaCreateTextureObject(...) {
++CUPY_HIP_EXPORT cudaError_t cudaCreateTextureObject(...) {
+     return cudaSuccess;
+ }
+ 
+-cudaError_t cudaDestroyTextureObject(...) {
++CUPY_HIP_EXPORT cudaError_t cudaDestroyTextureObject(...) {
+     return cudaSuccess;
+ }
+ 
+-cudaError_t cudaGetChannelDesc(...) {
++CUPY_HIP_EXPORT cudaError_t cudaGetChannelDesc(...) {
+     return cudaSuccess;
+ }
+ 
+-cudaError_t cudaGetTextureObjectResourceDesc(...) {
++CUPY_HIP_EXPORT cudaError_t cudaGetTextureObjectResourceDesc(...) {
+     return cudaSuccess;
+ }
+ 
+-cudaError_t cudaGetTextureObjectTextureDesc(...) {
++CUPY_HIP_EXPORT cudaError_t cudaGetTextureObjectTextureDesc(...) {
+     return cudaSuccess;
+ }
+ 
+@@ -533,17 +533,17 @@ cudaPos make_cudaPos(...) {
+ }
+ 
+ // Surface
+-cudaError_t cudaCreateSurfaceObject(cudaSurfaceObject_t* pSurfObject,
++CUPY_HIP_EXPORT cudaError_t cudaCreateSurfaceObject(cudaSurfaceObject_t* pSurfObject,
+                                     const cudaResourceDesc* pResDesc) {
+     return hipCreateSurfaceObject(pSurfObject, pResDesc);
+ }
+ 
+-cudaError_t cudaDestroySurfaceObject(cudaSurfaceObject_t surfObject) {
++CUPY_HIP_EXPORT cudaError_t cudaDestroySurfaceObject(cudaSurfaceObject_t surfObject) {
+     return hipDestroySurfaceObject(surfObject);
+ }
+ 
+ // CUDA Graph
+-cudaError_t cudaGraphInstantiate(
++CUPY_HIP_EXPORT cudaError_t cudaGraphInstantiate(
+ 	cudaGraphExec_t* pGraphExec,
+ 	cudaGraph_t graph,
+ 	cudaGraphNode_t* pErrorNode,
+@@ -556,7 +556,7 @@ cudaError_t cudaGraphInstantiate(
+ #endif
+ }
+ 
+-cudaError_t cudaGraphDestroy(cudaGraph_t graph) {
++CUPY_HIP_EXPORT cudaError_t cudaGraphDestroy(cudaGraph_t graph) {
+ #if HIP_VERSION >= 40300000
+     return hipGraphDestroy(graph);
+ #else
+@@ -564,7 +564,7 @@ cudaError_t cudaGraphDestroy(cudaGraph_t graph) {
+ #endif
+ }
+ 
+-cudaError_t cudaGraphExecDestroy(cudaGraphExec_t graphExec) {
++CUPY_HIP_EXPORT cudaError_t cudaGraphExecDestroy(cudaGraphExec_t graphExec) {
+ #if HIP_VERSION >= 40300000
+     return hipGraphExecDestroy(graphExec);
+ #else
+@@ -572,7 +572,7 @@ cudaError_t cudaGraphExecDestroy(cudaGraphExec_t graphExec) {
+ #endif
+ }
+ 
+-cudaError_t cudaGraphLaunch(cudaGraphExec_t graphExec, cudaStream_t stream) {
++CUPY_HIP_EXPORT cudaError_t cudaGraphLaunch(cudaGraphExec_t graphExec, cudaStream_t stream) {
+ #if HIP_VERSION >= 40300000
+     return hipGraphLaunch(graphExec, stream);
+ #else
+@@ -580,11 +580,11 @@ cudaError_t cudaGraphLaunch(cudaGraphExec_t graphExec, cudaStream_t stream) {
+ #endif
+ }
+ 
+-cudaError_t cudaGraphUpload(...) {
++CUPY_HIP_EXPORT cudaError_t cudaGraphUpload(...) {
+     return hipErrorUnknown;
+ }
+ 
+-cudaError_t cudaGraphDebugDotPrint(cudaGraph_t graph, const char* path, unsigned int flags) {
++CUPY_HIP_EXPORT cudaError_t cudaGraphDebugDotPrint(cudaGraph_t graph, const char* path, unsigned int flags) {
+ #if HIP_VERSION >= 50500000
+     return hipGraphDebugDotPrint(graph, path, flags);
+ #else
+diff --git a/cupy_backends/hip/cupy_hipblas.h b/cupy_backends/hip/cupy_hipblas.h
+index 47bfc99..fe7b14a 100755
+--- a/cupy_backends/hip/cupy_hipblas.h
++++ b/cupy_backends/hip/cupy_hipblas.h
+@@ -5,6 +5,7 @@
+ #include <hipblas.h>
+ #include <hip/hip_version.h>  // for HIP_VERSION
+ #include <stdexcept>  // for gcc 10
++#include <string>  // for std::to_string on Windows
+ 
+ 
+ #if HIP_VERSION >= 70000000  // ROCm 7 renamed hipblas*Complex to hip*Complex
+diff --git a/cupy_backends/hip/cupy_hipsparse.h b/cupy_backends/hip/cupy_hipsparse.h
+index 5a3ec71..9ec4195 100644
+--- a/cupy_backends/hip/cupy_hipsparse.h
++++ b/cupy_backends/hip/cupy_hipsparse.h
+@@ -53,77 +53,77 @@ typedef hipsparseDirection_t cusparseDirection_t;
+ typedef hipsparseSolvePolicy_t cusparseSolvePolicy_t;
+ 
+ // Version
+-cusparseStatus_t cusparseGetVersion(cusparseHandle_t handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseGetVersion(cusparseHandle_t handle,
+                                     int*             version) {
+   return hipsparseGetVersion(handle, version);
+ }
+ 
+ // Error handling
+-const char* cusparseGetErrorName(...) {
++CUPY_HIP_EXPORT const char* cusparseGetErrorName(...) {
+     // Unavailable in hipSparse; this should not be called
+     return "CUPY_HIPSPARSE_BINDING_UNEXPECTED_ERROR";
+ }
+ 
+-const char* cusparseGetErrorString(...) {
++CUPY_HIP_EXPORT const char* cusparseGetErrorString(...) {
+     // Unavailable in hipSparse; this should not be called
+     return "unexpected error in CuPy hipSparse binding";
+ }
+ 
+ // cuSPARSE Helper Function
+-cusparseStatus_t cusparseCreate(cusparseHandle_t* handle) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseCreate(cusparseHandle_t* handle) {
+   return hipsparseCreate(handle);
+ }
+ 
+-cusparseStatus_t cusparseCreateMatDescr(cusparseMatDescr_t* descrA) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseCreateMatDescr(cusparseMatDescr_t* descrA) {
+   return hipsparseCreateMatDescr(descrA);
+ }
+ 
+-cusparseStatus_t cusparseDestroy(cusparseHandle_t handle) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseDestroy(cusparseHandle_t handle) {
+   return hipsparseDestroy(handle);
+ }
+ 
+-cusparseStatus_t cusparseDestroyMatDescr(cusparseMatDescr_t descrA) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseDestroyMatDescr(cusparseMatDescr_t descrA) {
+   return hipsparseDestroyMatDescr(descrA);
+ }
+ 
+-cusparseStatus_t cusparseSetMatIndexBase(cusparseMatDescr_t  descrA,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseSetMatIndexBase(cusparseMatDescr_t  descrA,
+                                          cusparseIndexBase_t base) {
+   return hipsparseSetMatIndexBase(descrA, base);
+ }
+ 
+-cusparseStatus_t cusparseSetMatType(cusparseMatDescr_t   descrA,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseSetMatType(cusparseMatDescr_t   descrA,
+                                     cusparseMatrixType_t type) {
+   return hipsparseSetMatType(descrA, type);
+ }
+ 
+-cusparseStatus_t cusparseSetMatFillMode(cusparseMatDescr_t descrA,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseSetMatFillMode(cusparseMatDescr_t descrA,
+                                         cusparseFillMode_t fillMode) {
+   return hipsparseSetMatFillMode(descrA, fillMode);
+ }
+ 
+-cusparseStatus_t cusparseSetMatDiagType(cusparseMatDescr_t descrA,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseSetMatDiagType(cusparseMatDescr_t descrA,
+                                         cusparseDiagType_t diagType) {
+   return hipsparseSetMatDiagType(descrA, diagType);
+ }
+ 
+-cusparseStatus_t cusparseSetPointerMode(cusparseHandle_t      handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseSetPointerMode(cusparseHandle_t      handle,
+                                         cusparsePointerMode_t mode) {
+   return hipsparseSetPointerMode(handle, mode);
+ }
+ 
+ // Stream
+-cusparseStatus_t cusparseSetStream(cusparseHandle_t handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseSetStream(cusparseHandle_t handle,
+                                    cudaStream_t     streamId) {
+   return hipsparseSetStream(handle, streamId);
+ }
+ 
+-cusparseStatus_t cusparseGetStream(cusparseHandle_t handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseGetStream(cusparseHandle_t handle,
+                                    cudaStream_t*    streamId) {
+   return hipsparseGetStream(handle, streamId);
+ }
+ 
+ // cuSPARSE Level1 Function
+-cusparseStatus_t cusparseSgthr(cusparseHandle_t    handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseSgthr(cusparseHandle_t    handle,
+                                int                 nnz,
+                                const float*        y,
+                                float*              xVal,
+@@ -132,7 +132,7 @@ cusparseStatus_t cusparseSgthr(cusparseHandle_t    handle,
+   return hipsparseSgthr(handle, nnz, y, xVal, xInd, idxBase);
+ }
+ 
+-cusparseStatus_t cusparseDgthr(cusparseHandle_t    handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseDgthr(cusparseHandle_t    handle,
+                                int                 nnz,
+                                const double*       y,
+                                double*             xVal,
+@@ -141,7 +141,7 @@ cusparseStatus_t cusparseDgthr(cusparseHandle_t    handle,
+   return hipsparseDgthr(handle, nnz, y, xVal, xInd, idxBase);
+ }
+ 
+-cusparseStatus_t cusparseCgthr(cusparseHandle_t    handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseCgthr(cusparseHandle_t    handle,
+                                int                 nnz,
+                                const cuComplex*    y,
+                                cuComplex*          xVal,
+@@ -150,7 +150,7 @@ cusparseStatus_t cusparseCgthr(cusparseHandle_t    handle,
+   return hipsparseCgthr(handle, nnz, reinterpret_cast<const hipComplex*>(y), reinterpret_cast<hipComplex*>(xVal), xInd, idxBase);
+ }
+ 
+-cusparseStatus_t cusparseZgthr(cusparseHandle_t       handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseZgthr(cusparseHandle_t       handle,
+                                int                    nnz,
+                                const cuDoubleComplex* y,
+                                cuDoubleComplex*       xVal,
+@@ -160,7 +160,7 @@ cusparseStatus_t cusparseZgthr(cusparseHandle_t       handle,
+ }
+ 
+ // cuSPARSE Level2 Function
+-cusparseStatus_t cusparseScsrmv(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseScsrmv(cusparseHandle_t         handle,
+                                 cusparseOperation_t      transA,
+                                 int                      m,
+                                 int                      n,
+@@ -176,7 +176,7 @@ cusparseStatus_t cusparseScsrmv(cusparseHandle_t         handle,
+   return hipsparseScsrmv(handle, transA, m, n, nnz, alpha, descrA, csrSortedValA, csrSortedRowPtrA, csrSortedColIndA, x, beta, y);
+ }
+ 
+-cusparseStatus_t cusparseDcsrmv(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseDcsrmv(cusparseHandle_t         handle,
+                                 cusparseOperation_t      transA,
+                                 int                      m,
+                                 int                      n,
+@@ -192,7 +192,7 @@ cusparseStatus_t cusparseDcsrmv(cusparseHandle_t         handle,
+   return hipsparseDcsrmv(handle, transA, m, n, nnz, alpha, descrA, csrSortedValA, csrSortedRowPtrA, csrSortedColIndA, x, beta, y);
+ }
+ 
+-cusparseStatus_t cusparseCcsrmv(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseCcsrmv(cusparseHandle_t         handle,
+                                 cusparseOperation_t      transA,
+                                 int                      m,
+                                 int                      n,
+@@ -208,7 +208,7 @@ cusparseStatus_t cusparseCcsrmv(cusparseHandle_t         handle,
+   return hipsparseCcsrmv(handle, transA, m, n, nnz, reinterpret_cast<const hipComplex*>(alpha), descrA, reinterpret_cast<const hipComplex*>(csrSortedValA), csrSortedRowPtrA, csrSortedColIndA, reinterpret_cast<const hipComplex*>(x), reinterpret_cast<const hipComplex*>(beta), reinterpret_cast<hipComplex*>(y));
+ }
+ 
+-cusparseStatus_t cusparseZcsrmv(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseZcsrmv(cusparseHandle_t         handle,
+                                 cusparseOperation_t      transA,
+                                 int                      m,
+                                 int                      n,
+@@ -224,15 +224,15 @@ cusparseStatus_t cusparseZcsrmv(cusparseHandle_t         handle,
+   return hipsparseZcsrmv(handle, transA, m, n, nnz, reinterpret_cast<const hipDoubleComplex*>(alpha), descrA, reinterpret_cast<const hipDoubleComplex*>(csrSortedValA), csrSortedRowPtrA, csrSortedColIndA, reinterpret_cast<const hipDoubleComplex*>(x), reinterpret_cast<const hipDoubleComplex*>(beta), reinterpret_cast<hipDoubleComplex*>(y));
+ }
+ 
+-cusparseStatus_t cusparseCreateCsrsv2Info(csrsv2Info_t* info) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseCreateCsrsv2Info(csrsv2Info_t* info) {
+   return hipsparseCreateCsrsv2Info(info);
+ }
+ 
+-cusparseStatus_t cusparseDestroyCsrsv2Info(csrsv2Info_t info) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseDestroyCsrsv2Info(csrsv2Info_t info) {
+   return hipsparseDestroyCsrsv2Info(info);
+ }
+ 
+-cusparseStatus_t cusparseScsrsv2_bufferSize(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseScsrsv2_bufferSize(cusparseHandle_t         handle,
+                                             cusparseOperation_t      transA,
+                                             int                      m,
+                                             int                      nnz,
+@@ -245,7 +245,7 @@ cusparseStatus_t cusparseScsrsv2_bufferSize(cusparseHandle_t         handle,
+   return hipsparseScsrsv2_bufferSize(handle, transA, m, nnz, descrA, csrSortedValA, csrSortedRowPtrA, csrSortedColIndA, info, pBufferSizeInBytes);
+ }
+ 
+-cusparseStatus_t cusparseDcsrsv2_bufferSize(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseDcsrsv2_bufferSize(cusparseHandle_t         handle,
+                                             cusparseOperation_t      transA,
+                                             int                      m,
+                                             int                      nnz,
+@@ -258,7 +258,7 @@ cusparseStatus_t cusparseDcsrsv2_bufferSize(cusparseHandle_t         handle,
+   return hipsparseDcsrsv2_bufferSize(handle, transA, m, nnz, descrA, csrSortedValA, csrSortedRowPtrA, csrSortedColIndA, info, pBufferSizeInBytes);
+ }
+ 
+-cusparseStatus_t cusparseCcsrsv2_bufferSize(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseCcsrsv2_bufferSize(cusparseHandle_t         handle,
+                                             cusparseOperation_t      transA,
+                                             int                      m,
+                                             int                      nnz,
+@@ -271,7 +271,7 @@ cusparseStatus_t cusparseCcsrsv2_bufferSize(cusparseHandle_t         handle,
+   return hipsparseCcsrsv2_bufferSize(handle, transA, m, nnz, descrA, reinterpret_cast<hipComplex*>(csrSortedValA), csrSortedRowPtrA, csrSortedColIndA, info, pBufferSizeInBytes);
+ }
+ 
+-cusparseStatus_t cusparseZcsrsv2_bufferSize(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseZcsrsv2_bufferSize(cusparseHandle_t         handle,
+                                             cusparseOperation_t      transA,
+                                             int                      m,
+                                             int                      nnz,
+@@ -284,7 +284,7 @@ cusparseStatus_t cusparseZcsrsv2_bufferSize(cusparseHandle_t         handle,
+   return hipsparseZcsrsv2_bufferSize(handle, transA, m, nnz, descrA, reinterpret_cast<hipDoubleComplex*>(csrSortedValA), csrSortedRowPtrA, csrSortedColIndA, info, pBufferSizeInBytes);
+ }
+ 
+-cusparseStatus_t cusparseScsrsv2_analysis(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseScsrsv2_analysis(cusparseHandle_t         handle,
+                                           cusparseOperation_t      transA,
+                                           int                      m,
+                                           int                      nnz,
+@@ -298,7 +298,7 @@ cusparseStatus_t cusparseScsrsv2_analysis(cusparseHandle_t         handle,
+   return hipsparseScsrsv2_analysis(handle, transA, m, nnz, descrA, csrSortedValA, csrSortedRowPtrA, csrSortedColIndA, info, policy, pBuffer);
+ }
+ 
+-cusparseStatus_t cusparseDcsrsv2_analysis(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseDcsrsv2_analysis(cusparseHandle_t         handle,
+                                           cusparseOperation_t      transA,
+                                           int                      m,
+                                           int                      nnz,
+@@ -312,7 +312,7 @@ cusparseStatus_t cusparseDcsrsv2_analysis(cusparseHandle_t         handle,
+   return hipsparseDcsrsv2_analysis(handle, transA, m, nnz, descrA, csrSortedValA, csrSortedRowPtrA, csrSortedColIndA, info, policy, pBuffer);
+ }
+ 
+-cusparseStatus_t cusparseCcsrsv2_analysis(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseCcsrsv2_analysis(cusparseHandle_t         handle,
+                                           cusparseOperation_t      transA,
+                                           int                      m,
+                                           int                      nnz,
+@@ -326,7 +326,7 @@ cusparseStatus_t cusparseCcsrsv2_analysis(cusparseHandle_t         handle,
+   return hipsparseCcsrsv2_analysis(handle, transA, m, nnz, descrA, reinterpret_cast<const hipComplex*>(csrSortedValA), csrSortedRowPtrA, csrSortedColIndA, info, policy, pBuffer);
+ }
+ 
+-cusparseStatus_t cusparseZcsrsv2_analysis(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseZcsrsv2_analysis(cusparseHandle_t         handle,
+                                           cusparseOperation_t      transA,
+                                           int                      m,
+                                           int                      nnz,
+@@ -340,7 +340,7 @@ cusparseStatus_t cusparseZcsrsv2_analysis(cusparseHandle_t         handle,
+   return hipsparseZcsrsv2_analysis(handle, transA, m, nnz, descrA, reinterpret_cast<const hipDoubleComplex*>(csrSortedValA), csrSortedRowPtrA, csrSortedColIndA, info, policy, pBuffer);
+ }
+ 
+-cusparseStatus_t cusparseScsrsv2_solve(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseScsrsv2_solve(cusparseHandle_t         handle,
+                                        cusparseOperation_t      transA,
+                                        int                      m,
+                                        int                      nnz,
+@@ -357,7 +357,7 @@ cusparseStatus_t cusparseScsrsv2_solve(cusparseHandle_t         handle,
+   return hipsparseScsrsv2_solve(handle, transA, m, nnz, alpha, descrA, csrSortedValA, csrSortedRowPtrA, csrSortedColIndA, info, f, x, policy, pBuffer);
+ }
+ 
+-cusparseStatus_t cusparseDcsrsv2_solve(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseDcsrsv2_solve(cusparseHandle_t         handle,
+                                        cusparseOperation_t      transA,
+                                        int                      m,
+                                        int                      nnz,
+@@ -374,7 +374,7 @@ cusparseStatus_t cusparseDcsrsv2_solve(cusparseHandle_t         handle,
+   return hipsparseDcsrsv2_solve(handle, transA, m, nnz, alpha, descrA, csrSortedValA, csrSortedRowPtrA, csrSortedColIndA, info, f, x, policy, pBuffer);
+ }
+ 
+-cusparseStatus_t cusparseCcsrsv2_solve(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseCcsrsv2_solve(cusparseHandle_t         handle,
+                                        cusparseOperation_t      transA,
+                                        int                      m,
+                                        int                      nnz,
+@@ -391,7 +391,7 @@ cusparseStatus_t cusparseCcsrsv2_solve(cusparseHandle_t         handle,
+   return hipsparseCcsrsv2_solve(handle, transA, m, nnz, reinterpret_cast<const hipComplex*>(alpha), descrA, reinterpret_cast<const hipComplex*>(csrSortedValA), csrSortedRowPtrA, csrSortedColIndA, info, reinterpret_cast<const hipComplex*>(f), reinterpret_cast<hipComplex*>(x), policy, pBuffer);
+ }
+ 
+-cusparseStatus_t cusparseZcsrsv2_solve(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseZcsrsv2_solve(cusparseHandle_t         handle,
+                                        cusparseOperation_t      transA,
+                                        int                      m,
+                                        int                      nnz,
+@@ -408,14 +408,14 @@ cusparseStatus_t cusparseZcsrsv2_solve(cusparseHandle_t         handle,
+   return hipsparseZcsrsv2_solve(handle, transA, m, nnz, reinterpret_cast<const hipDoubleComplex*>(alpha), descrA, reinterpret_cast<const hipDoubleComplex*>(csrSortedValA), csrSortedRowPtrA, csrSortedColIndA, info, reinterpret_cast<const hipDoubleComplex*>(f), reinterpret_cast<hipDoubleComplex*>(x), policy, pBuffer);
+ }
+ 
+-cusparseStatus_t cusparseXcsrsv2_zeroPivot(cusparseHandle_t handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseXcsrsv2_zeroPivot(cusparseHandle_t handle,
+                                            csrsv2Info_t     info,
+                                            int*             position) {
+   return hipsparseXcsrsv2_zeroPivot(handle, info, position);
+ }
+ 
+ // cuSPARSE Level3 Function
+-cusparseStatus_t cusparseScsrmm(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseScsrmm(cusparseHandle_t         handle,
+                                 cusparseOperation_t      transA,
+                                 int                      m,
+                                 int                      n,
+@@ -434,7 +434,7 @@ cusparseStatus_t cusparseScsrmm(cusparseHandle_t         handle,
+   return hipsparseScsrmm(handle, transA, m, n, k, nnz, alpha, descrA, csrSortedValA, csrSortedRowPtrA, csrSortedColIndA, B, ldb, beta, C, ldc);
+ }
+ 
+-cusparseStatus_t cusparseDcsrmm(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseDcsrmm(cusparseHandle_t         handle,
+                                 cusparseOperation_t      transA,
+                                 int                      m,
+                                 int                      n,
+@@ -453,7 +453,7 @@ cusparseStatus_t cusparseDcsrmm(cusparseHandle_t         handle,
+   return hipsparseDcsrmm(handle, transA, m, n, k, nnz, alpha, descrA, csrSortedValA, csrSortedRowPtrA, csrSortedColIndA, B, ldb, beta, C, ldc);
+ }
+ 
+-cusparseStatus_t cusparseCcsrmm(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseCcsrmm(cusparseHandle_t         handle,
+                                 cusparseOperation_t      transA,
+                                 int                      m,
+                                 int                      n,
+@@ -472,7 +472,7 @@ cusparseStatus_t cusparseCcsrmm(cusparseHandle_t         handle,
+   return hipsparseCcsrmm(handle, transA, m, n, k, nnz, reinterpret_cast<const hipComplex*>(alpha), descrA, reinterpret_cast<const hipComplex*>(csrSortedValA), csrSortedRowPtrA, csrSortedColIndA, reinterpret_cast<const hipComplex*>(B), ldb, reinterpret_cast<const hipComplex*>(beta), reinterpret_cast<hipComplex*>(C), ldc);
+ }
+ 
+-cusparseStatus_t cusparseZcsrmm(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseZcsrmm(cusparseHandle_t         handle,
+                                 cusparseOperation_t      transA,
+                                 int                      m,
+                                 int                      n,
+@@ -491,7 +491,7 @@ cusparseStatus_t cusparseZcsrmm(cusparseHandle_t         handle,
+   return hipsparseZcsrmm(handle, transA, m, n, k, nnz, reinterpret_cast<const hipDoubleComplex*>(alpha), descrA, reinterpret_cast<const hipDoubleComplex*>(csrSortedValA), csrSortedRowPtrA, csrSortedColIndA, reinterpret_cast<const hipDoubleComplex*>(B), ldb, reinterpret_cast<const hipDoubleComplex*>(beta), reinterpret_cast<hipDoubleComplex*>(C), ldc);
+ }
+ 
+-cusparseStatus_t cusparseScsrmm2(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseScsrmm2(cusparseHandle_t         handle,
+                                  cusparseOperation_t      transA,
+                                  cusparseOperation_t      transB,
+                                  int                      m,
+@@ -511,7 +511,7 @@ cusparseStatus_t cusparseScsrmm2(cusparseHandle_t         handle,
+   return hipsparseScsrmm2(handle, transA, transB, m, n, k, nnz, alpha, descrA, csrSortedValA, csrSortedRowPtrA, csrSortedColIndA, B, ldb, beta, C, ldc);
+ }
+ 
+-cusparseStatus_t cusparseDcsrmm2(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseDcsrmm2(cusparseHandle_t         handle,
+                                  cusparseOperation_t      transA,
+                                  cusparseOperation_t      transB,
+                                  int                      m,
+@@ -531,7 +531,7 @@ cusparseStatus_t cusparseDcsrmm2(cusparseHandle_t         handle,
+   return hipsparseDcsrmm2(handle, transA, transB, m, n, k, nnz, alpha, descrA, csrSortedValA, csrSortedRowPtrA, csrSortedColIndA, B, ldb, beta, C, ldc);
+ }
+ 
+-cusparseStatus_t cusparseCcsrmm2(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseCcsrmm2(cusparseHandle_t         handle,
+                                  cusparseOperation_t      transA,
+                                  cusparseOperation_t      transB,
+                                  int                      m,
+@@ -551,7 +551,7 @@ cusparseStatus_t cusparseCcsrmm2(cusparseHandle_t         handle,
+   return hipsparseCcsrmm2(handle, transA, transB, m, n, k, nnz, reinterpret_cast<const hipComplex*>(alpha), descrA, reinterpret_cast<const hipComplex*>(csrSortedValA), csrSortedRowPtrA, csrSortedColIndA, reinterpret_cast<const hipComplex*>(B), ldb, reinterpret_cast<const hipComplex*>(beta), reinterpret_cast<hipComplex*>(C), ldc);
+ }
+ 
+-cusparseStatus_t cusparseZcsrmm2(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseZcsrmm2(cusparseHandle_t         handle,
+                                  cusparseOperation_t      transA,
+                                  cusparseOperation_t      transB,
+                                  int                      m,
+@@ -571,14 +571,14 @@ cusparseStatus_t cusparseZcsrmm2(cusparseHandle_t         handle,
+   return hipsparseZcsrmm2(handle, transA, transB, m, n, k, nnz, reinterpret_cast<const hipDoubleComplex*>(alpha), descrA, reinterpret_cast<const hipDoubleComplex*>(csrSortedValA), csrSortedRowPtrA, csrSortedColIndA, reinterpret_cast<const hipDoubleComplex*>(B), ldb, reinterpret_cast<const hipDoubleComplex*>(beta), reinterpret_cast<hipDoubleComplex*>(C), ldc);
+ }
+ 
+-cusparseStatus_t cusparseCreateCsrsm2Info(csrsm2Info_t* info) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseCreateCsrsm2Info(csrsm2Info_t* info) {
+   return hipsparseCreateCsrsm2Info(info);
+ }
+-cusparseStatus_t cusparseDestroyCsrsm2Info(csrsm2Info_t info) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseDestroyCsrsm2Info(csrsm2Info_t info) {
+   return hipsparseDestroyCsrsm2Info(info);
+ }
+ 
+-cusparseStatus_t cusparseScsrsm2_bufferSizeExt(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseScsrsm2_bufferSizeExt(cusparseHandle_t         handle,
+                                                int                      algo,
+                                                cusparseOperation_t      transA,
+                                                cusparseOperation_t      transB,
+@@ -597,7 +597,7 @@ cusparseStatus_t cusparseScsrsm2_bufferSizeExt(cusparseHandle_t         handle,
+                                                size_t*                  pBufferSize) {
+   return hipsparseScsrsm2_bufferSizeExt(handle, algo, transA, transB, m, nrhs, nnz, alpha, descrA, csrSortedValA, csrSortedRowPtrA, csrSortedColIndA, B, ldb, info, policy, pBufferSize);
+ }
+-cusparseStatus_t cusparseDcsrsm2_bufferSizeExt(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseDcsrsm2_bufferSizeExt(cusparseHandle_t         handle,
+                                                int                      algo,
+                                                cusparseOperation_t      transA,
+                                                cusparseOperation_t      transB,
+@@ -616,7 +616,7 @@ cusparseStatus_t cusparseDcsrsm2_bufferSizeExt(cusparseHandle_t         handle,
+                                                size_t*                  pBufferSize) {
+   return hipsparseDcsrsm2_bufferSizeExt(handle, algo, transA, transB, m, nrhs, nnz, alpha, descrA, csrSortedValA, csrSortedRowPtrA, csrSortedColIndA, B, ldb, info, policy, pBufferSize);
+ }
+-cusparseStatus_t cusparseCcsrsm2_bufferSizeExt(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseCcsrsm2_bufferSizeExt(cusparseHandle_t         handle,
+                                                int                      algo,
+                                                cusparseOperation_t      transA,
+                                                cusparseOperation_t      transB,
+@@ -635,7 +635,7 @@ cusparseStatus_t cusparseCcsrsm2_bufferSizeExt(cusparseHandle_t         handle,
+                                                size_t*                  pBufferSize) {
+   return hipsparseCcsrsm2_bufferSizeExt(handle, algo, transA, transB, m, nrhs, nnz, reinterpret_cast<const hipComplex*>(alpha), descrA, reinterpret_cast<const hipComplex*>(csrSortedValA), csrSortedRowPtrA, csrSortedColIndA, reinterpret_cast<const hipComplex*>(B), ldb, info, policy, pBufferSize);
+ }
+-cusparseStatus_t cusparseZcsrsm2_bufferSizeExt(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseZcsrsm2_bufferSizeExt(cusparseHandle_t         handle,
+                                                int                      algo,
+                                                cusparseOperation_t      transA,
+                                                cusparseOperation_t      transB,
+@@ -655,7 +655,7 @@ cusparseStatus_t cusparseZcsrsm2_bufferSizeExt(cusparseHandle_t         handle,
+   return hipsparseZcsrsm2_bufferSizeExt(handle, algo, transA, transB, m, nrhs, nnz, reinterpret_cast<const hipDoubleComplex*>(alpha), descrA, reinterpret_cast<const hipDoubleComplex*>(csrSortedValA), csrSortedRowPtrA, csrSortedColIndA, reinterpret_cast<const hipDoubleComplex*>(B), ldb, info, policy, pBufferSize);
+ }
+ 
+-cusparseStatus_t cusparseScsrsm2_analysis(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseScsrsm2_analysis(cusparseHandle_t         handle,
+                                           int                      algo,
+                                           cusparseOperation_t      transA,
+                                           cusparseOperation_t      transB,
+@@ -674,7 +674,7 @@ cusparseStatus_t cusparseScsrsm2_analysis(cusparseHandle_t         handle,
+                                           void*                    pBuffer) {
+   return hipsparseScsrsm2_analysis(handle, algo, transA, transB, m, nrhs, nnz, alpha, descrA, csrSortedValA, csrSortedRowPtrA, csrSortedColIndA, B, ldb, info, policy, pBuffer);
+ }
+-cusparseStatus_t cusparseDcsrsm2_analysis(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseDcsrsm2_analysis(cusparseHandle_t         handle,
+                                           int                      algo,
+                                           cusparseOperation_t      transA,
+                                           cusparseOperation_t      transB,
+@@ -693,7 +693,7 @@ cusparseStatus_t cusparseDcsrsm2_analysis(cusparseHandle_t         handle,
+                                           void*                    pBuffer) {
+   return hipsparseDcsrsm2_analysis(handle, algo, transA, transB, m, nrhs, nnz, alpha, descrA, csrSortedValA, csrSortedRowPtrA, csrSortedColIndA, B, ldb, info, policy, pBuffer);
+ }
+-cusparseStatus_t cusparseCcsrsm2_analysis(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseCcsrsm2_analysis(cusparseHandle_t         handle,
+                                           int                      algo,
+                                           cusparseOperation_t      transA,
+                                           cusparseOperation_t      transB,
+@@ -712,7 +712,7 @@ cusparseStatus_t cusparseCcsrsm2_analysis(cusparseHandle_t         handle,
+                                           void*                    pBuffer) {
+   return hipsparseCcsrsm2_analysis(handle, algo, transA, transB, m, nrhs, nnz, reinterpret_cast<const hipComplex*>(alpha), descrA, reinterpret_cast<const hipComplex*>(csrSortedValA), csrSortedRowPtrA, csrSortedColIndA, reinterpret_cast<const hipComplex*>(B), ldb, info, policy, pBuffer);
+ }
+-cusparseStatus_t cusparseZcsrsm2_analysis(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseZcsrsm2_analysis(cusparseHandle_t         handle,
+                                           int                      algo,
+                                           cusparseOperation_t      transA,
+                                           cusparseOperation_t      transB,
+@@ -732,7 +732,7 @@ cusparseStatus_t cusparseZcsrsm2_analysis(cusparseHandle_t         handle,
+   return hipsparseZcsrsm2_analysis(handle, algo, transA, transB, m, nrhs, nnz, reinterpret_cast<const hipDoubleComplex*>(alpha), descrA, reinterpret_cast<const hipDoubleComplex*>(csrSortedValA), csrSortedRowPtrA, csrSortedColIndA, reinterpret_cast<const hipDoubleComplex*>(B), ldb, info, policy, pBuffer);
+ }
+ 
+-cusparseStatus_t cusparseScsrsm2_solve(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseScsrsm2_solve(cusparseHandle_t         handle,
+                                        int                      algo,
+                                        cusparseOperation_t      transA,
+                                        cusparseOperation_t      transB,
+@@ -751,7 +751,7 @@ cusparseStatus_t cusparseScsrsm2_solve(cusparseHandle_t         handle,
+                                        void*                    pBuffer) {
+   return hipsparseScsrsm2_solve(handle, algo, transA, transB, m, nrhs, nnz, alpha, descrA, csrSortedValA, csrSortedRowPtrA, csrSortedColIndA, B, ldb, info, policy, pBuffer);
+ }
+-cusparseStatus_t cusparseDcsrsm2_solve(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseDcsrsm2_solve(cusparseHandle_t         handle,
+                                        int                      algo,
+                                        cusparseOperation_t      transA,
+                                        cusparseOperation_t      transB,
+@@ -770,7 +770,7 @@ cusparseStatus_t cusparseDcsrsm2_solve(cusparseHandle_t         handle,
+                                        void*                    pBuffer) {
+   return hipsparseDcsrsm2_solve(handle, algo, transA, transB, m, nrhs, nnz, alpha, descrA, csrSortedValA, csrSortedRowPtrA, csrSortedColIndA, B, ldb, info, policy, pBuffer);
+ }
+-cusparseStatus_t cusparseCcsrsm2_solve(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseCcsrsm2_solve(cusparseHandle_t         handle,
+                                        int                      algo,
+                                        cusparseOperation_t      transA,
+                                        cusparseOperation_t      transB,
+@@ -789,7 +789,7 @@ cusparseStatus_t cusparseCcsrsm2_solve(cusparseHandle_t         handle,
+                                        void*                    pBuffer) {
+   return hipsparseCcsrsm2_solve(handle, algo, transA, transB, m, nrhs, nnz, reinterpret_cast<const hipComplex*>(alpha), descrA, reinterpret_cast<const hipComplex*>(csrSortedValA), csrSortedRowPtrA, csrSortedColIndA, reinterpret_cast<hipComplex*>(B), ldb, info, policy, pBuffer);
+ }
+-cusparseStatus_t cusparseZcsrsm2_solve(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseZcsrsm2_solve(cusparseHandle_t         handle,
+                                        int                      algo,
+                                        cusparseOperation_t      transA,
+                                        cusparseOperation_t      transB,
+@@ -809,14 +809,14 @@ cusparseStatus_t cusparseZcsrsm2_solve(cusparseHandle_t         handle,
+   return hipsparseZcsrsm2_solve(handle, algo, transA, transB, m, nrhs, nnz, reinterpret_cast<const hipDoubleComplex*>(alpha), descrA, reinterpret_cast<const hipDoubleComplex*>(csrSortedValA), csrSortedRowPtrA, csrSortedColIndA, reinterpret_cast<hipDoubleComplex*>(B), ldb, info, policy, pBuffer);
+ }
+ 
+-cusparseStatus_t cusparseXcsrsm2_zeroPivot(cusparseHandle_t handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseXcsrsm2_zeroPivot(cusparseHandle_t handle,
+                                            csrsm2Info_t     info,
+                                            int* position) {
+   return hipsparseXcsrsm2_zeroPivot(handle, info, position);
+ }
+ 
+ // cuSPARSE Extra Function
+-cusparseStatus_t cusparseXcsrgeamNnz(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseXcsrgeamNnz(cusparseHandle_t         handle,
+                                      int                      m,
+                                      int                      n,
+                                      const cusparseMatDescr_t descrA,
+@@ -833,7 +833,7 @@ cusparseStatus_t cusparseXcsrgeamNnz(cusparseHandle_t         handle,
+   return hipsparseXcsrgeamNnz(handle, m, n, descrA, nnzA, csrSortedRowPtrA, csrSortedColIndA, descrB, nnzB, csrSortedRowPtrB, csrSortedColIndB, descrC, csrSortedRowPtrC, nnzTotalDevHostPtr);
+ }
+ 
+-cusparseStatus_t cusparseScsrgeam(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseScsrgeam(cusparseHandle_t         handle,
+                                   int                      m,
+                                   int                      n,
+                                   const float*             alpha,
+@@ -855,7 +855,7 @@ cusparseStatus_t cusparseScsrgeam(cusparseHandle_t         handle,
+   return hipsparseScsrgeam(handle, m, n, alpha, descrA, nnzA, csrSortedValA, csrSortedRowPtrA, csrSortedColIndA, beta, descrB, nnzB, csrSortedValB, csrSortedRowPtrB, csrSortedColIndB, descrC, csrSortedValC, csrSortedRowPtrC, csrSortedColIndC);
+ }
+ 
+-cusparseStatus_t cusparseDcsrgeam(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseDcsrgeam(cusparseHandle_t         handle,
+                                   int                      m,
+                                   int                      n,
+                                   const double*            alpha,
+@@ -877,7 +877,7 @@ cusparseStatus_t cusparseDcsrgeam(cusparseHandle_t         handle,
+   return hipsparseDcsrgeam(handle, m, n, alpha, descrA, nnzA, csrSortedValA, csrSortedRowPtrA, csrSortedColIndA, beta, descrB, nnzB, csrSortedValB, csrSortedRowPtrB, csrSortedColIndB, descrC, csrSortedValC, csrSortedRowPtrC, csrSortedColIndC);
+ }
+ 
+-cusparseStatus_t cusparseCcsrgeam(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseCcsrgeam(cusparseHandle_t         handle,
+                                   int                      m,
+                                   int                      n,
+                                   const cuComplex*         alpha,
+@@ -899,7 +899,7 @@ cusparseStatus_t cusparseCcsrgeam(cusparseHandle_t         handle,
+   return hipsparseCcsrgeam(handle, m, n, reinterpret_cast<const hipComplex*>(alpha), descrA, nnzA, reinterpret_cast<const hipComplex*>(csrSortedValA), csrSortedRowPtrA, csrSortedColIndA, reinterpret_cast<const hipComplex*>(beta), descrB, nnzB, reinterpret_cast<const hipComplex*>(csrSortedValB), csrSortedRowPtrB, csrSortedColIndB, descrC, reinterpret_cast<hipComplex*>(csrSortedValC), csrSortedRowPtrC, csrSortedColIndC);
+ }
+ 
+-cusparseStatus_t cusparseZcsrgeam(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseZcsrgeam(cusparseHandle_t         handle,
+                                   int                      m,
+                                   int                      n,
+                                   const cuDoubleComplex*   alpha,
+@@ -921,7 +921,7 @@ cusparseStatus_t cusparseZcsrgeam(cusparseHandle_t         handle,
+   return hipsparseZcsrgeam(handle, m, n, reinterpret_cast<const hipDoubleComplex*>(alpha), descrA, nnzA, reinterpret_cast<const hipDoubleComplex*>(csrSortedValA), csrSortedRowPtrA, csrSortedColIndA, reinterpret_cast<const hipDoubleComplex*>(beta), descrB, nnzB, reinterpret_cast<const hipDoubleComplex*>(csrSortedValB), csrSortedRowPtrB, csrSortedColIndB, descrC, reinterpret_cast<hipDoubleComplex*>(csrSortedValC), csrSortedRowPtrC, csrSortedColIndC);
+ }
+ 
+-cusparseStatus_t cusparseScsrgeam2_bufferSizeExt(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseScsrgeam2_bufferSizeExt(cusparseHandle_t         handle,
+                                                  int                      m,
+                                                  int                      n,
+                                                  const float*             alpha,
+@@ -944,7 +944,7 @@ cusparseStatus_t cusparseScsrgeam2_bufferSizeExt(cusparseHandle_t         handle
+   return hipsparseScsrgeam2_bufferSizeExt(handle, m, n, alpha, descrA, nnzA, csrSortedValA, csrSortedRowPtrA, csrSortedColIndA, beta, descrB, nnzB, csrSortedValB, csrSortedRowPtrB, csrSortedColIndB, descrC, csrSortedValC, csrSortedRowPtrC, csrSortedColIndC, pBufferSizeInBytes);
+ }
+ 
+-cusparseStatus_t cusparseDcsrgeam2_bufferSizeExt(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseDcsrgeam2_bufferSizeExt(cusparseHandle_t         handle,
+                                                  int                      m,
+                                                  int                      n,
+                                                  const double*            alpha,
+@@ -967,7 +967,7 @@ cusparseStatus_t cusparseDcsrgeam2_bufferSizeExt(cusparseHandle_t         handle
+   return hipsparseDcsrgeam2_bufferSizeExt(handle, m, n, alpha, descrA, nnzA, csrSortedValA, csrSortedRowPtrA, csrSortedColIndA, beta, descrB, nnzB, csrSortedValB, csrSortedRowPtrB, csrSortedColIndB, descrC, csrSortedValC, csrSortedRowPtrC, csrSortedColIndC, pBufferSizeInBytes);
+ }
+ 
+-cusparseStatus_t cusparseCcsrgeam2_bufferSizeExt(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseCcsrgeam2_bufferSizeExt(cusparseHandle_t         handle,
+                                                  int                      m,
+                                                  int                      n,
+                                                  const cuComplex*         alpha,
+@@ -990,7 +990,7 @@ cusparseStatus_t cusparseCcsrgeam2_bufferSizeExt(cusparseHandle_t         handle
+   return hipsparseCcsrgeam2_bufferSizeExt(handle, m, n, reinterpret_cast<const hipComplex*>(alpha), descrA, nnzA, reinterpret_cast<const hipComplex*>(csrSortedValA), csrSortedRowPtrA, csrSortedColIndA, reinterpret_cast<const hipComplex*>(beta), descrB, nnzB, reinterpret_cast<const hipComplex*>(csrSortedValB), csrSortedRowPtrB, csrSortedColIndB, descrC, reinterpret_cast<const hipComplex*>(csrSortedValC), csrSortedRowPtrC, csrSortedColIndC, pBufferSizeInBytes);
+ }
+ 
+-cusparseStatus_t cusparseZcsrgeam2_bufferSizeExt(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseZcsrgeam2_bufferSizeExt(cusparseHandle_t         handle,
+                                                  int                      m,
+                                                  int                      n,
+                                                  const cuDoubleComplex*   alpha,
+@@ -1013,7 +1013,7 @@ cusparseStatus_t cusparseZcsrgeam2_bufferSizeExt(cusparseHandle_t         handle
+   return hipsparseZcsrgeam2_bufferSizeExt(handle, m, n, reinterpret_cast<const hipDoubleComplex*>(alpha), descrA, nnzA, reinterpret_cast<const hipDoubleComplex*>(csrSortedValA), csrSortedRowPtrA, csrSortedColIndA, reinterpret_cast<const hipDoubleComplex*>(beta), descrB, nnzB, reinterpret_cast<const hipDoubleComplex*>(csrSortedValB), csrSortedRowPtrB, csrSortedColIndB, descrC, reinterpret_cast<const hipDoubleComplex*>(csrSortedValC), csrSortedRowPtrC, csrSortedColIndC, pBufferSizeInBytes);
+ }
+ 
+-cusparseStatus_t cusparseXcsrgeam2Nnz(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseXcsrgeam2Nnz(cusparseHandle_t         handle,
+                                       int                      m,
+                                       int                      n,
+                                       const cusparseMatDescr_t descrA,
+@@ -1031,7 +1031,7 @@ cusparseStatus_t cusparseXcsrgeam2Nnz(cusparseHandle_t         handle,
+   return hipsparseXcsrgeam2Nnz(handle, m, n, descrA, nnzA, csrSortedRowPtrA, csrSortedColIndA, descrB, nnzB, csrSortedRowPtrB, csrSortedColIndB, descrC, csrSortedRowPtrC, nnzTotalDevHostPtr, workspace);
+ }
+ 
+-cusparseStatus_t cusparseScsrgeam2(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseScsrgeam2(cusparseHandle_t         handle,
+                                    int                      m,
+                                    int                      n,
+                                    const float*             alpha,
+@@ -1054,7 +1054,7 @@ cusparseStatus_t cusparseScsrgeam2(cusparseHandle_t         handle,
+   return hipsparseScsrgeam2(handle, m, n, alpha, descrA, nnzA, csrSortedValA, csrSortedRowPtrA, csrSortedColIndA, beta, descrB, nnzB, csrSortedValB, csrSortedRowPtrB, csrSortedColIndB, descrC, csrSortedValC, csrSortedRowPtrC, csrSortedColIndC, pBuffer);
+ }
+ 
+-cusparseStatus_t cusparseDcsrgeam2(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseDcsrgeam2(cusparseHandle_t         handle,
+                                    int                      m,
+                                    int                      n,
+                                    const double*            alpha,
+@@ -1077,7 +1077,7 @@ cusparseStatus_t cusparseDcsrgeam2(cusparseHandle_t         handle,
+   return hipsparseDcsrgeam2(handle, m, n, alpha, descrA, nnzA, csrSortedValA, csrSortedRowPtrA, csrSortedColIndA, beta, descrB, nnzB, csrSortedValB, csrSortedRowPtrB, csrSortedColIndB, descrC, csrSortedValC, csrSortedRowPtrC, csrSortedColIndC, pBuffer);
+ }
+ 
+-cusparseStatus_t cusparseCcsrgeam2(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseCcsrgeam2(cusparseHandle_t         handle,
+                                    int                      m,
+                                    int                      n,
+                                    const cuComplex*         alpha,
+@@ -1100,7 +1100,7 @@ cusparseStatus_t cusparseCcsrgeam2(cusparseHandle_t         handle,
+   return hipsparseCcsrgeam2(handle, m, n, reinterpret_cast<const hipComplex*>(alpha), descrA, nnzA, reinterpret_cast<const hipComplex*>(csrSortedValA), csrSortedRowPtrA, csrSortedColIndA, reinterpret_cast<const hipComplex*>(beta), descrB, nnzB, reinterpret_cast<const hipComplex*>(csrSortedValB), csrSortedRowPtrB, csrSortedColIndB, descrC, reinterpret_cast<hipComplex*>(csrSortedValC), csrSortedRowPtrC, csrSortedColIndC, pBuffer);
+ }
+ 
+-cusparseStatus_t cusparseZcsrgeam2(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseZcsrgeam2(cusparseHandle_t         handle,
+                                    int                      m,
+                                    int                      n,
+                                    const cuDoubleComplex*   alpha,
+@@ -1123,7 +1123,7 @@ cusparseStatus_t cusparseZcsrgeam2(cusparseHandle_t         handle,
+   return hipsparseZcsrgeam2(handle, m, n, reinterpret_cast<const hipDoubleComplex*>(alpha), descrA, nnzA, reinterpret_cast<const hipDoubleComplex*>(csrSortedValA), csrSortedRowPtrA, csrSortedColIndA, reinterpret_cast<const hipDoubleComplex*>(beta), descrB, nnzB, reinterpret_cast<const hipDoubleComplex*>(csrSortedValB), csrSortedRowPtrB, csrSortedColIndB, descrC, reinterpret_cast<hipDoubleComplex*>(csrSortedValC), csrSortedRowPtrC, csrSortedColIndC, pBuffer);
+ }
+ 
+-cusparseStatus_t cusparseXcsrgemmNnz(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseXcsrgemmNnz(cusparseHandle_t         handle,
+                                      cusparseOperation_t      transA,
+                                      cusparseOperation_t      transB,
+                                      int                      m,
+@@ -1143,7 +1143,7 @@ cusparseStatus_t cusparseXcsrgemmNnz(cusparseHandle_t         handle,
+   return hipsparseXcsrgemmNnz(handle, transA, transB, m, n, k, descrA, nnzA, csrSortedRowPtrA, csrSortedColIndA, descrB, nnzB, csrSortedRowPtrB, csrSortedColIndB, descrC, csrSortedRowPtrC, nnzTotalDevHostPtr);
+ }
+ 
+-cusparseStatus_t cusparseScsrgemm(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseScsrgemm(cusparseHandle_t         handle,
+                                   cusparseOperation_t      transA,
+                                   cusparseOperation_t      transB,
+                                   int                      m,
+@@ -1166,7 +1166,7 @@ cusparseStatus_t cusparseScsrgemm(cusparseHandle_t         handle,
+   return hipsparseScsrgemm(handle, transA, transB, m, n, k, descrA, nnzA, csrSortedValA, csrSortedRowPtrA, csrSortedColIndA, descrB, nnzB, csrSortedValB, csrSortedRowPtrB, csrSortedColIndB, descrC, csrSortedValC, csrSortedRowPtrC, csrSortedColIndC);
+ }
+ 
+-cusparseStatus_t cusparseDcsrgemm(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseDcsrgemm(cusparseHandle_t         handle,
+                                   cusparseOperation_t      transA,
+                                   cusparseOperation_t      transB,
+                                   int                      m,
+@@ -1189,7 +1189,7 @@ cusparseStatus_t cusparseDcsrgemm(cusparseHandle_t         handle,
+   return hipsparseDcsrgemm(handle, transA, transB, m, n, k, descrA, nnzA, csrSortedValA, csrSortedRowPtrA, csrSortedColIndA, descrB, nnzB, csrSortedValB, csrSortedRowPtrB, csrSortedColIndB, descrC, csrSortedValC, csrSortedRowPtrC, csrSortedColIndC);
+ }
+ 
+-cusparseStatus_t cusparseCcsrgemm(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseCcsrgemm(cusparseHandle_t         handle,
+                                   cusparseOperation_t      transA,
+                                   cusparseOperation_t      transB,
+                                   int                      m,
+@@ -1212,7 +1212,7 @@ cusparseStatus_t cusparseCcsrgemm(cusparseHandle_t         handle,
+   return hipsparseCcsrgemm(handle, transA, transB, m, n, k, descrA, nnzA, reinterpret_cast<const hipComplex*>(csrSortedValA), csrSortedRowPtrA, csrSortedColIndA, descrB, nnzB, reinterpret_cast<const hipComplex*>(csrSortedValB), csrSortedRowPtrB, csrSortedColIndB, descrC, reinterpret_cast<hipComplex*>(csrSortedValC), csrSortedRowPtrC, csrSortedColIndC);
+ }
+ 
+-cusparseStatus_t cusparseZcsrgemm(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseZcsrgemm(cusparseHandle_t         handle,
+                                   cusparseOperation_t      transA,
+                                   cusparseOperation_t      transB,
+                                   int                      m,
+@@ -1235,15 +1235,15 @@ cusparseStatus_t cusparseZcsrgemm(cusparseHandle_t         handle,
+   return hipsparseZcsrgemm(handle, transA, transB, m, n, k, descrA, nnzA, reinterpret_cast<const hipDoubleComplex*>(csrSortedValA), csrSortedRowPtrA, csrSortedColIndA, descrB, nnzB, reinterpret_cast<const hipDoubleComplex*>(csrSortedValB), csrSortedRowPtrB, csrSortedColIndB, descrC, reinterpret_cast<hipDoubleComplex*>(csrSortedValC), csrSortedRowPtrC, csrSortedColIndC);
+ }
+ 
+-cusparseStatus_t cusparseCreateCsrgemm2Info(csrgemm2Info_t* info) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseCreateCsrgemm2Info(csrgemm2Info_t* info) {
+   return hipsparseCreateCsrgemm2Info(info);
+ }
+ 
+-cusparseStatus_t cusparseDestroyCsrgemm2Info(csrgemm2Info_t info) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseDestroyCsrgemm2Info(csrgemm2Info_t info) {
+   return hipsparseDestroyCsrgemm2Info(info);
+ }
+ 
+-cusparseStatus_t cusparseScsrgemm2_bufferSizeExt(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseScsrgemm2_bufferSizeExt(cusparseHandle_t         handle,
+                                                  int                      m,
+                                                  int                      n,
+                                                  int                      k,
+@@ -1266,7 +1266,7 @@ cusparseStatus_t cusparseScsrgemm2_bufferSizeExt(cusparseHandle_t         handle
+   return hipsparseScsrgemm2_bufferSizeExt(handle, m, n, k, alpha, descrA, nnzA, csrSortedRowPtrA, csrSortedColIndA, descrB, nnzB, csrSortedRowPtrB, csrSortedColIndB, beta, descrD, nnzD, csrSortedRowPtrD, csrSortedColIndD, info, pBufferSizeInBytes);
+ }
+ 
+-cusparseStatus_t cusparseDcsrgemm2_bufferSizeExt(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseDcsrgemm2_bufferSizeExt(cusparseHandle_t         handle,
+                                                  int                      m,
+                                                  int                      n,
+                                                  int                      k,
+@@ -1289,7 +1289,7 @@ cusparseStatus_t cusparseDcsrgemm2_bufferSizeExt(cusparseHandle_t         handle
+   return hipsparseDcsrgemm2_bufferSizeExt(handle, m, n, k, alpha, descrA, nnzA, csrSortedRowPtrA, csrSortedColIndA, descrB, nnzB, csrSortedRowPtrB, csrSortedColIndB, beta, descrD, nnzD, csrSortedRowPtrD, csrSortedColIndD, info, pBufferSizeInBytes);
+ }
+ 
+-cusparseStatus_t cusparseCcsrgemm2_bufferSizeExt(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseCcsrgemm2_bufferSizeExt(cusparseHandle_t         handle,
+                                                  int                      m,
+                                                  int                      n,
+                                                  int                      k,
+@@ -1312,7 +1312,7 @@ cusparseStatus_t cusparseCcsrgemm2_bufferSizeExt(cusparseHandle_t         handle
+   return hipsparseCcsrgemm2_bufferSizeExt(handle, m, n, k, reinterpret_cast<const hipComplex*>(alpha), descrA, nnzA, csrSortedRowPtrA, csrSortedColIndA, descrB, nnzB, csrSortedRowPtrB, csrSortedColIndB, reinterpret_cast<const hipComplex*>(beta), descrD, nnzD, csrSortedRowPtrD, csrSortedColIndD, info, pBufferSizeInBytes);
+ }
+ 
+-cusparseStatus_t cusparseZcsrgemm2_bufferSizeExt(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseZcsrgemm2_bufferSizeExt(cusparseHandle_t         handle,
+                                                  int                      m,
+                                                  int                      n,
+                                                  int                      k,
+@@ -1335,7 +1335,7 @@ cusparseStatus_t cusparseZcsrgemm2_bufferSizeExt(cusparseHandle_t         handle
+   return hipsparseZcsrgemm2_bufferSizeExt(handle, m, n, k, reinterpret_cast<const hipDoubleComplex*>(alpha), descrA, nnzA, csrSortedRowPtrA, csrSortedColIndA, descrB, nnzB, csrSortedRowPtrB, csrSortedColIndB, reinterpret_cast<const hipDoubleComplex*>(beta), descrD, nnzD, csrSortedRowPtrD, csrSortedColIndD, info, pBufferSizeInBytes);
+ }
+ 
+-cusparseStatus_t cusparseXcsrgemm2Nnz(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseXcsrgemm2Nnz(cusparseHandle_t         handle,
+                                       int                      m,
+                                       int                      n,
+                                       int                      k,
+@@ -1359,7 +1359,7 @@ cusparseStatus_t cusparseXcsrgemm2Nnz(cusparseHandle_t         handle,
+   return hipsparseXcsrgemm2Nnz(handle, m, n, k, descrA, nnzA, csrSortedRowPtrA, csrSortedColIndA, descrB, nnzB, csrSortedRowPtrB, csrSortedColIndB, descrD, nnzD, csrSortedRowPtrD, csrSortedColIndD, descrC, csrSortedRowPtrC, nnzTotalDevHostPtr, info, pBuffer);
+ }
+ 
+-cusparseStatus_t cusparseScsrgemm2(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseScsrgemm2(cusparseHandle_t         handle,
+                                    int                      m,
+                                    int                      n,
+                                    int                      k,
+@@ -1389,7 +1389,7 @@ cusparseStatus_t cusparseScsrgemm2(cusparseHandle_t         handle,
+   return hipsparseScsrgemm2(handle, m, n, k, alpha, descrA, nnzA, csrSortedValA, csrSortedRowPtrA, csrSortedColIndA, descrB, nnzB, csrSortedValB, csrSortedRowPtrB, csrSortedColIndB, beta, descrD, nnzD, csrSortedValD, csrSortedRowPtrD, csrSortedColIndD, descrC, csrSortedValC, csrSortedRowPtrC, csrSortedColIndC, info, pBuffer);
+ }
+ 
+-cusparseStatus_t cusparseDcsrgemm2(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseDcsrgemm2(cusparseHandle_t         handle,
+                                    int                      m,
+                                    int                      n,
+                                    int                      k,
+@@ -1419,7 +1419,7 @@ cusparseStatus_t cusparseDcsrgemm2(cusparseHandle_t         handle,
+   return hipsparseDcsrgemm2(handle, m, n, k, alpha, descrA, nnzA, csrSortedValA, csrSortedRowPtrA, csrSortedColIndA, descrB, nnzB, csrSortedValB, csrSortedRowPtrB, csrSortedColIndB, beta, descrD, nnzD, csrSortedValD, csrSortedRowPtrD, csrSortedColIndD, descrC, csrSortedValC, csrSortedRowPtrC, csrSortedColIndC, info, pBuffer);
+ }
+ 
+-cusparseStatus_t cusparseCcsrgemm2(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseCcsrgemm2(cusparseHandle_t         handle,
+                                   int                      m,
+                                   int                      n,
+                                   int                      k,
+@@ -1449,7 +1449,7 @@ cusparseStatus_t cusparseCcsrgemm2(cusparseHandle_t         handle,
+   return hipsparseCcsrgemm2(handle, m, n, k, reinterpret_cast<const hipComplex*>(alpha), descrA, nnzA, reinterpret_cast<const hipComplex*>(csrSortedValA), csrSortedRowPtrA, csrSortedColIndA, descrB, nnzB, reinterpret_cast<const hipComplex*>(csrSortedValB), csrSortedRowPtrB, csrSortedColIndB, reinterpret_cast<const hipComplex*>(beta), descrD, nnzD, reinterpret_cast<const hipComplex*>(csrSortedValD), csrSortedRowPtrD, csrSortedColIndD, descrC, reinterpret_cast<hipComplex*>(csrSortedValC), csrSortedRowPtrC, csrSortedColIndC, info, pBuffer);
+ }
+ 
+-cusparseStatus_t cusparseZcsrgemm2(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseZcsrgemm2(cusparseHandle_t         handle,
+                                    int                      m,
+                                    int                      n,
+                                    int                      k,
+@@ -1480,7 +1480,7 @@ cusparseStatus_t cusparseZcsrgemm2(cusparseHandle_t         handle,
+ }
+ 
+ // cuSPARSE Format Convrsion
+-cusparseStatus_t cusparseXcoo2csr(cusparseHandle_t    handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseXcoo2csr(cusparseHandle_t    handle,
+                                   const int*          cooRowInd,
+                                   int                 nnz,
+                                   int                 m,
+@@ -1489,7 +1489,7 @@ cusparseStatus_t cusparseXcoo2csr(cusparseHandle_t    handle,
+   return hipsparseXcoo2csr(handle, cooRowInd, nnz, m, csrSortedRowPtr, idxBase);
+ }
+ 
+-cusparseStatus_t cusparseScsc2dense(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseScsc2dense(cusparseHandle_t         handle,
+                                     int                      m,
+                                     int                      n,
+                                     const cusparseMatDescr_t descrA,
+@@ -1501,7 +1501,7 @@ cusparseStatus_t cusparseScsc2dense(cusparseHandle_t         handle,
+   return hipsparseScsc2dense(handle, m, n, descrA, cscSortedValA, cscSortedRowIndA, cscSortedColPtrA, A, lda);
+ }
+ 
+-cusparseStatus_t cusparseDcsc2dense(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseDcsc2dense(cusparseHandle_t         handle,
+                                     int                      m,
+                                     int                      n,
+                                     const cusparseMatDescr_t descrA,
+@@ -1513,7 +1513,7 @@ cusparseStatus_t cusparseDcsc2dense(cusparseHandle_t         handle,
+   return hipsparseDcsc2dense(handle, m, n, descrA, cscSortedValA, cscSortedRowIndA, cscSortedColPtrA, A, lda);
+ }
+ 
+-cusparseStatus_t cusparseCcsc2dense(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseCcsc2dense(cusparseHandle_t         handle,
+                                     int                      m,
+                                     int                      n,
+                                     const cusparseMatDescr_t descrA,
+@@ -1525,7 +1525,7 @@ cusparseStatus_t cusparseCcsc2dense(cusparseHandle_t         handle,
+   return hipsparseCcsc2dense(handle, m, n, descrA, reinterpret_cast<const hipComplex*>(cscSortedValA), cscSortedRowIndA, cscSortedColPtrA, reinterpret_cast<hipComplex*>(A), lda);
+ }
+ 
+-cusparseStatus_t cusparseZcsc2dense(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseZcsc2dense(cusparseHandle_t         handle,
+                                     int                      m,
+                                     int                      n,
+                                     const cusparseMatDescr_t descrA,
+@@ -1537,7 +1537,7 @@ cusparseStatus_t cusparseZcsc2dense(cusparseHandle_t         handle,
+   return hipsparseZcsc2dense(handle, m, n, descrA, reinterpret_cast<const hipDoubleComplex*>(cscSortedValA), cscSortedRowIndA, cscSortedColPtrA, reinterpret_cast<hipDoubleComplex*>(A), lda);
+ }
+ 
+-cusparseStatus_t cusparseXcsr2coo(cusparseHandle_t    handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseXcsr2coo(cusparseHandle_t    handle,
+                                   const int*          csrSortedRowPtr,
+                                   int                 nnz,
+                                   int                 m,
+@@ -1546,7 +1546,7 @@ cusparseStatus_t cusparseXcsr2coo(cusparseHandle_t    handle,
+   return hipsparseXcsr2coo(handle, csrSortedRowPtr, nnz, m, cooRowInd, idxBase);
+ }
+ 
+-cusparseStatus_t cusparseScsr2csc(cusparseHandle_t    handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseScsr2csc(cusparseHandle_t    handle,
+                                   int                 m,
+                                   int                 n,
+                                   int                 nnz,
+@@ -1561,7 +1561,7 @@ cusparseStatus_t cusparseScsr2csc(cusparseHandle_t    handle,
+   return hipsparseScsr2csc(handle, m, n, nnz, csrSortedVal, csrSortedRowPtr, csrSortedColInd, cscSortedVal, cscSortedRowInd, cscSortedColPtr, copyValues, idxBase);
+ }
+ 
+-cusparseStatus_t cusparseDcsr2csc(cusparseHandle_t    handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseDcsr2csc(cusparseHandle_t    handle,
+                                   int                 m,
+                                   int                 n,
+                                   int                 nnz,
+@@ -1576,7 +1576,7 @@ cusparseStatus_t cusparseDcsr2csc(cusparseHandle_t    handle,
+   return hipsparseDcsr2csc(handle, m, n, nnz, csrSortedVal, csrSortedRowPtr, csrSortedColInd, cscSortedVal, cscSortedRowInd, cscSortedColPtr, copyValues, idxBase);
+ }
+ 
+-cusparseStatus_t cusparseCcsr2csc(cusparseHandle_t    handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseCcsr2csc(cusparseHandle_t    handle,
+                                   int                 m,
+                                   int                 n,
+                                   int                 nnz,
+@@ -1591,7 +1591,7 @@ cusparseStatus_t cusparseCcsr2csc(cusparseHandle_t    handle,
+   return hipsparseCcsr2csc(handle, m, n, nnz, reinterpret_cast<const hipComplex*>(csrSortedVal), csrSortedRowPtr, csrSortedColInd, reinterpret_cast<hipComplex*>(cscSortedVal), cscSortedRowInd, cscSortedColPtr, copyValues, idxBase);
+ }
+ 
+-cusparseStatus_t cusparseZcsr2csc(cusparseHandle_t       handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseZcsr2csc(cusparseHandle_t       handle,
+                                   int                    m,
+                                   int                    n,
+                                   int                    nnz,
+@@ -1607,7 +1607,7 @@ cusparseStatus_t cusparseZcsr2csc(cusparseHandle_t       handle,
+ }
+ 
+ 
+-cusparseStatus_t cusparseScsr2dense(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseScsr2dense(cusparseHandle_t         handle,
+                                     int                      m,
+                                     int                      n,
+                                     const cusparseMatDescr_t descrA,
+@@ -1619,7 +1619,7 @@ cusparseStatus_t cusparseScsr2dense(cusparseHandle_t         handle,
+   return hipsparseScsr2dense(handle, m, n, descrA, csrSortedValA, csrSortedRowPtrA, csrSortedColIndA, A, lda);
+ }
+ 
+-cusparseStatus_t cusparseDcsr2dense(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseDcsr2dense(cusparseHandle_t         handle,
+                                     int                      m,
+                                     int                      n,
+                                     const cusparseMatDescr_t descrA,
+@@ -1631,7 +1631,7 @@ cusparseStatus_t cusparseDcsr2dense(cusparseHandle_t         handle,
+   return hipsparseDcsr2dense(handle, m, n, descrA, csrSortedValA, csrSortedRowPtrA, csrSortedColIndA, A, lda);
+ }
+ 
+-cusparseStatus_t cusparseCcsr2dense(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseCcsr2dense(cusparseHandle_t         handle,
+                                     int                      m,
+                                     int                      n,
+                                     const cusparseMatDescr_t descrA,
+@@ -1643,7 +1643,7 @@ cusparseStatus_t cusparseCcsr2dense(cusparseHandle_t         handle,
+   return hipsparseCcsr2dense(handle, m, n, descrA, reinterpret_cast<const hipComplex*>(csrSortedValA), csrSortedRowPtrA, csrSortedColIndA, reinterpret_cast<hipComplex*>(A), lda);
+ }
+ 
+-cusparseStatus_t cusparseZcsr2dense(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseZcsr2dense(cusparseHandle_t         handle,
+                                  int                      m,
+                                  int                      n,
+                                  const cusparseMatDescr_t descrA,
+@@ -1655,7 +1655,7 @@ cusparseStatus_t cusparseZcsr2dense(cusparseHandle_t         handle,
+   return hipsparseZcsr2dense(handle, m, n, descrA, reinterpret_cast<const hipDoubleComplex*>(csrSortedValA), csrSortedRowPtrA, csrSortedColIndA, reinterpret_cast<hipDoubleComplex*>(A), lda);
+ }
+ 
+-cusparseStatus_t cusparseSdense2csc(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseSdense2csc(cusparseHandle_t         handle,
+                                     int                      m,
+                                     int                      n,
+                                     const cusparseMatDescr_t descrA,
+@@ -1668,7 +1668,7 @@ cusparseStatus_t cusparseSdense2csc(cusparseHandle_t         handle,
+   return hipsparseSdense2csc(handle, m, n, descrA, A, lda, nnzPerCol, cscSortedValA, cscSortedRowIndA, cscSortedColPtrA);
+ }
+ 
+-cusparseStatus_t cusparseDdense2csc(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseDdense2csc(cusparseHandle_t         handle,
+                                     int                      m,
+                                     int                      n,
+                                     const cusparseMatDescr_t descrA,
+@@ -1681,7 +1681,7 @@ cusparseStatus_t cusparseDdense2csc(cusparseHandle_t         handle,
+   return hipsparseDdense2csc(handle, m, n, descrA, A, lda, nnzPerCol, cscSortedValA, cscSortedRowIndA, cscSortedColPtrA);
+ }
+ 
+-cusparseStatus_t cusparseCdense2csc(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseCdense2csc(cusparseHandle_t         handle,
+                                     int                      m,
+                                     int                      n,
+                                     const cusparseMatDescr_t descrA,
+@@ -1694,7 +1694,7 @@ cusparseStatus_t cusparseCdense2csc(cusparseHandle_t         handle,
+   return hipsparseCdense2csc(handle, m, n, descrA, reinterpret_cast<const hipComplex*>(A), lda, nnzPerCol, reinterpret_cast<hipComplex*>(cscSortedValA), cscSortedRowIndA, cscSortedColPtrA);
+ }
+ 
+-cusparseStatus_t cusparseZdense2csc(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseZdense2csc(cusparseHandle_t         handle,
+                                     int                      m,
+                                     int                      n,
+                                     const cusparseMatDescr_t descrA,
+@@ -1707,7 +1707,7 @@ cusparseStatus_t cusparseZdense2csc(cusparseHandle_t         handle,
+   return hipsparseZdense2csc(handle, m, n, descrA, reinterpret_cast<const hipDoubleComplex*>(A), lda, nnzPerCol, reinterpret_cast<hipDoubleComplex*>(cscSortedValA), cscSortedRowIndA, cscSortedColPtrA);
+ }
+ 
+-cusparseStatus_t cusparseSdense2csr(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseSdense2csr(cusparseHandle_t         handle,
+                                     int                      m,
+                                     int                      n,
+                                     const cusparseMatDescr_t descrA,
+@@ -1720,7 +1720,7 @@ cusparseStatus_t cusparseSdense2csr(cusparseHandle_t         handle,
+   return hipsparseSdense2csr(handle, m, n, descrA, A, lda, nnzPerRow, csrSortedValA, csrSortedRowPtrA, csrSortedColIndA);
+ }
+ 
+-cusparseStatus_t cusparseDdense2csr(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseDdense2csr(cusparseHandle_t         handle,
+                                     int                      m,
+                                     int                      n,
+                                     const cusparseMatDescr_t descrA,
+@@ -1733,7 +1733,7 @@ cusparseStatus_t cusparseDdense2csr(cusparseHandle_t         handle,
+   return hipsparseDdense2csr(handle, m, n, descrA, A, lda, nnzPerRow, csrSortedValA, csrSortedRowPtrA, csrSortedColIndA);
+ }
+ 
+-cusparseStatus_t cusparseCdense2csr(cusparseHandle_t           handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseCdense2csr(cusparseHandle_t           handle,
+                                       int                      m,
+                                       int                      n,
+                                       const cusparseMatDescr_t descrA,
+@@ -1746,7 +1746,7 @@ cusparseStatus_t cusparseCdense2csr(cusparseHandle_t           handle,
+   return hipsparseCdense2csr(handle, m, n, descrA, reinterpret_cast<const hipComplex*>(A), lda, nnzPerRow, reinterpret_cast<hipComplex*>(csrSortedValA), csrSortedRowPtrA, csrSortedColIndA);
+ }
+ 
+-cusparseStatus_t cusparseZdense2csr(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseZdense2csr(cusparseHandle_t         handle,
+                                     int                      m,
+                                     int                      n,
+                                     const cusparseMatDescr_t descrA,
+@@ -1759,7 +1759,7 @@ cusparseStatus_t cusparseZdense2csr(cusparseHandle_t         handle,
+   return hipsparseZdense2csr(handle, m, n, descrA, reinterpret_cast<const hipDoubleComplex*>(A), lda, nnzPerRow, reinterpret_cast<hipDoubleComplex*>(csrSortedValA), csrSortedRowPtrA, csrSortedColIndA);
+ }
+ 
+-cusparseStatus_t cusparseSnnz(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseSnnz(cusparseHandle_t         handle,
+                               cusparseDirection_t      dirA,
+                               int                      m,
+                               int                      n,
+@@ -1771,7 +1771,7 @@ cusparseStatus_t cusparseSnnz(cusparseHandle_t         handle,
+   return hipsparseSnnz(handle, dirA, m, n, descrA, A, lda, nnzPerRowCol, nnzTotalDevHostPtr);
+ }
+ 
+-cusparseStatus_t cusparseDnnz(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseDnnz(cusparseHandle_t         handle,
+                               cusparseDirection_t      dirA,
+                               int                      m,
+                               int                      n,
+@@ -1783,7 +1783,7 @@ cusparseStatus_t cusparseDnnz(cusparseHandle_t         handle,
+   return hipsparseDnnz(handle, dirA, m, n, descrA, A, lda, nnzPerRowCol, nnzTotalDevHostPtr);
+ }
+ 
+-cusparseStatus_t cusparseCnnz(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseCnnz(cusparseHandle_t         handle,
+                               cusparseDirection_t      dirA,
+                               int                      m,
+                               int                      n,
+@@ -1795,7 +1795,7 @@ cusparseStatus_t cusparseCnnz(cusparseHandle_t         handle,
+   return hipsparseCnnz(handle, dirA, m, n, descrA, reinterpret_cast<const hipComplex*>(A), lda, nnzPerRowCol, nnzTotalDevHostPtr);
+ }
+ 
+-cusparseStatus_t cusparseZnnz(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseZnnz(cusparseHandle_t         handle,
+                               cusparseDirection_t      dirA,
+                               int                      m,
+                               int                      n,
+@@ -1807,13 +1807,13 @@ cusparseStatus_t cusparseZnnz(cusparseHandle_t         handle,
+   return hipsparseZnnz(handle, dirA, m, n, descrA, reinterpret_cast<const hipDoubleComplex*>(A), lda, nnzPerRowCol, nnzTotalDevHostPtr);
+ }
+ 
+-cusparseStatus_t cusparseCreateIdentityPermutation(cusparseHandle_t handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseCreateIdentityPermutation(cusparseHandle_t handle,
+                                                    int              n,
+                                                    int*             p) {
+   return hipsparseCreateIdentityPermutation(handle, n, p);
+ }
+ 
+-cusparseStatus_t cusparseXcoosort_bufferSizeExt(cusparseHandle_t handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseXcoosort_bufferSizeExt(cusparseHandle_t handle,
+                                                 int              m,
+                                                 int              n,
+                                                 int              nnz,
+@@ -1823,7 +1823,7 @@ cusparseStatus_t cusparseXcoosort_bufferSizeExt(cusparseHandle_t handle,
+   return hipsparseXcoosort_bufferSizeExt(handle, m, n, nnz, cooRowsA, cooColsA, pBufferSizeInBytes);
+ }
+ 
+-cusparseStatus_t cusparseXcoosortByRow(cusparseHandle_t handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseXcoosortByRow(cusparseHandle_t handle,
+                                        int              m,
+                                        int              n,
+                                        int              nnz,
+@@ -1834,7 +1834,7 @@ cusparseStatus_t cusparseXcoosortByRow(cusparseHandle_t handle,
+   return hipsparseXcoosortByRow(handle, m, n, nnz, cooRowsA, cooColsA, P, pBuffer);
+ }
+ 
+-cusparseStatus_t cusparseXcoosortByColumn(cusparseHandle_t handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseXcoosortByColumn(cusparseHandle_t handle,
+                                           int              m,
+                                           int              n,
+                                           int              nnz,
+@@ -1845,7 +1845,7 @@ cusparseStatus_t cusparseXcoosortByColumn(cusparseHandle_t handle,
+   return hipsparseXcoosortByColumn(handle, m, n, nnz, cooRowsA, cooColsA, P, pBuffer);
+ }
+ 
+-cusparseStatus_t cusparseXcsrsort_bufferSizeExt(cusparseHandle_t handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseXcsrsort_bufferSizeExt(cusparseHandle_t handle,
+                                                 int              m,
+                                                 int              n,
+                                                 int              nnz,
+@@ -1855,7 +1855,7 @@ cusparseStatus_t cusparseXcsrsort_bufferSizeExt(cusparseHandle_t handle,
+   return hipsparseXcsrsort_bufferSizeExt(handle, m, n, nnz, csrRowPtrA, csrColIndA, pBufferSizeInBytes);
+ }
+ 
+-cusparseStatus_t cusparseXcsrsort(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseXcsrsort(cusparseHandle_t         handle,
+                                   int                      m,
+                                   int                      n,
+                                   int                      nnz,
+@@ -1867,7 +1867,7 @@ cusparseStatus_t cusparseXcsrsort(cusparseHandle_t         handle,
+   return hipsparseXcsrsort(handle, m, n, nnz, descrA, csrRowPtrA, csrColIndA, P, pBuffer);
+ }
+ 
+-cusparseStatus_t cusparseXcscsort_bufferSizeExt(cusparseHandle_t handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseXcscsort_bufferSizeExt(cusparseHandle_t handle,
+                                                 int              m,
+                                                 int              n,
+                                                 int              nnz,
+@@ -1877,7 +1877,7 @@ cusparseStatus_t cusparseXcscsort_bufferSizeExt(cusparseHandle_t handle,
+   return hipsparseXcscsort_bufferSizeExt(handle, m, n, nnz, cscColPtrA, cscRowIndA, pBufferSizeInBytes);
+ }
+ 
+-cusparseStatus_t cusparseXcscsort(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseXcscsort(cusparseHandle_t         handle,
+                                   int                      m,
+                                   int                      n,
+                                   int                      nnz,
+@@ -1891,15 +1891,15 @@ cusparseStatus_t cusparseXcscsort(cusparseHandle_t         handle,
+ 
+ // cuSPARSE PRECONDITIONERS
+ 
+-cusparseStatus_t cusparseCreateCsrilu02Info(csrilu02Info_t* info) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseCreateCsrilu02Info(csrilu02Info_t* info) {
+   return hipsparseCreateCsrilu02Info(info);
+ }
+ 
+-cusparseStatus_t cusparseDestroyCsrilu02Info(csrilu02Info_t info) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseDestroyCsrilu02Info(csrilu02Info_t info) {
+   return hipsparseDestroyCsrilu02Info(info);
+ }
+ 
+-cusparseStatus_t cusparseCreateBsrilu02Info(bsrilu02Info_t* info) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseCreateBsrilu02Info(bsrilu02Info_t* info) {
+ #if HIP_VERSION >= 309
+   return hipsparseCreateBsrilu02Info(info);
+ #else
+@@ -1907,7 +1907,7 @@ cusparseStatus_t cusparseCreateBsrilu02Info(bsrilu02Info_t* info) {
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseDestroyBsrilu02Info(bsrilu02Info_t info) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseDestroyBsrilu02Info(bsrilu02Info_t info) {
+ #if HIP_VERSION >= 309
+   return hipsparseDestroyBsrilu02Info(info);
+ #else
+@@ -1915,15 +1915,15 @@ cusparseStatus_t cusparseDestroyBsrilu02Info(bsrilu02Info_t info) {
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseCreateCsric02Info(csric02Info_t* info) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseCreateCsric02Info(csric02Info_t* info) {
+   return hipsparseCreateCsric02Info(info);
+ }
+ 
+-cusparseStatus_t cusparseDestroyCsric02Info(csric02Info_t info) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseDestroyCsric02Info(csric02Info_t info) {
+   return hipsparseDestroyCsric02Info(info);
+ }
+ 
+-cusparseStatus_t cusparseCreateBsric02Info(bsric02Info_t* info) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseCreateBsric02Info(bsric02Info_t* info) {
+ #if HIP_VERSION >= 308
+   return hipsparseCreateBsric02Info(info);
+ #else
+@@ -1931,7 +1931,7 @@ cusparseStatus_t cusparseCreateBsric02Info(bsric02Info_t* info) {
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseDestroyBsric02Info(bsric02Info_t info) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseDestroyBsric02Info(bsric02Info_t info) {
+ #if HIP_VERSION >= 308
+   return hipsparseDestroyBsric02Info(info);
+ #else
+@@ -1939,7 +1939,7 @@ cusparseStatus_t cusparseDestroyBsric02Info(bsric02Info_t info) {
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseScsrilu02_numericBoost(cusparseHandle_t handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseScsrilu02_numericBoost(cusparseHandle_t handle,
+                                                 csrilu02Info_t   info,
+                                                 int              enable_boost,
+                                                 double*          tol,
+@@ -1951,7 +1951,7 @@ cusparseStatus_t cusparseScsrilu02_numericBoost(cusparseHandle_t handle,
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseDcsrilu02_numericBoost(cusparseHandle_t handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseDcsrilu02_numericBoost(cusparseHandle_t handle,
+                                                 csrilu02Info_t   info,
+                                                 int              enable_boost,
+                                                 double*          tol,
+@@ -1963,7 +1963,7 @@ cusparseStatus_t cusparseDcsrilu02_numericBoost(cusparseHandle_t handle,
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseCcsrilu02_numericBoost(cusparseHandle_t handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseCcsrilu02_numericBoost(cusparseHandle_t handle,
+                                                 csrilu02Info_t   info,
+                                                 int              enable_boost,
+                                                 double*          tol,
+@@ -1975,7 +1975,7 @@ cusparseStatus_t cusparseCcsrilu02_numericBoost(cusparseHandle_t handle,
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseZcsrilu02_numericBoost(cusparseHandle_t handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseZcsrilu02_numericBoost(cusparseHandle_t handle,
+                                                 csrilu02Info_t   info,
+                                                 int              enable_boost,
+                                                 double*          tol,
+@@ -1987,13 +1987,13 @@ cusparseStatus_t cusparseZcsrilu02_numericBoost(cusparseHandle_t handle,
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseXcsrilu02_zeroPivot(cusparseHandle_t handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseXcsrilu02_zeroPivot(cusparseHandle_t handle,
+                                              csrilu02Info_t   info,
+                                              int*             position) {
+   return hipsparseXcsrilu02_zeroPivot(handle, info, position);
+ }
+ 
+-cusparseStatus_t cusparseScsrilu02_bufferSize(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseScsrilu02_bufferSize(cusparseHandle_t         handle,
+                                               int                      m,
+                                               int                      nnz,
+                                               const cusparseMatDescr_t descrA,
+@@ -2005,7 +2005,7 @@ cusparseStatus_t cusparseScsrilu02_bufferSize(cusparseHandle_t         handle,
+   return hipsparseScsrilu02_bufferSize(handle, m, nnz, descrA, csrSortedValA, csrSortedRowPtrA, csrSortedColIndA, info, pBufferSizeInBytes);
+ }
+ 
+-cusparseStatus_t cusparseDcsrilu02_bufferSize(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseDcsrilu02_bufferSize(cusparseHandle_t         handle,
+                                               int                      m,
+                                               int                      nnz,
+                                               const cusparseMatDescr_t descrA,
+@@ -2017,7 +2017,7 @@ cusparseStatus_t cusparseDcsrilu02_bufferSize(cusparseHandle_t         handle,
+   return hipsparseDcsrilu02_bufferSize(handle, m, nnz, descrA, csrSortedValA, csrSortedRowPtrA, csrSortedColIndA, info, pBufferSizeInBytes);
+ }
+ 
+-cusparseStatus_t cusparseCcsrilu02_bufferSize(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseCcsrilu02_bufferSize(cusparseHandle_t         handle,
+                                               int                      m,
+                                               int                      nnz,
+                                               const cusparseMatDescr_t descrA,
+@@ -2029,7 +2029,7 @@ cusparseStatus_t cusparseCcsrilu02_bufferSize(cusparseHandle_t         handle,
+   return hipsparseCcsrilu02_bufferSize(handle, m, nnz, descrA, reinterpret_cast<hipComplex*>(csrSortedValA), csrSortedRowPtrA, csrSortedColIndA, info, pBufferSizeInBytes);
+ }
+ 
+-cusparseStatus_t cusparseZcsrilu02_bufferSize(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseZcsrilu02_bufferSize(cusparseHandle_t         handle,
+                                               int                      m,
+                                               int                      nnz,
+                                               const cusparseMatDescr_t descrA,
+@@ -2041,7 +2041,7 @@ cusparseStatus_t cusparseZcsrilu02_bufferSize(cusparseHandle_t         handle,
+   return hipsparseZcsrilu02_bufferSize(handle, m, nnz, descrA, reinterpret_cast<hipDoubleComplex*>(csrSortedValA), csrSortedRowPtrA, csrSortedColIndA, info, pBufferSizeInBytes);
+ }
+ 
+-cusparseStatus_t cusparseScsrilu02_analysis(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseScsrilu02_analysis(cusparseHandle_t         handle,
+                                             int                      m,
+                                             int                      nnz,
+                                             const cusparseMatDescr_t descrA,
+@@ -2054,7 +2054,7 @@ cusparseStatus_t cusparseScsrilu02_analysis(cusparseHandle_t         handle,
+   return hipsparseScsrilu02_analysis(handle, m, nnz, descrA, csrSortedValA, csrSortedRowPtrA, csrSortedColIndA, info, policy, pBuffer);
+ }
+ 
+-cusparseStatus_t cusparseDcsrilu02_analysis(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseDcsrilu02_analysis(cusparseHandle_t         handle,
+                                             int                      m,
+                                             int                      nnz,
+                                             const cusparseMatDescr_t descrA,
+@@ -2067,7 +2067,7 @@ cusparseStatus_t cusparseDcsrilu02_analysis(cusparseHandle_t         handle,
+   return hipsparseDcsrilu02_analysis(handle, m, nnz, descrA, csrSortedValA, csrSortedRowPtrA, csrSortedColIndA, info, policy, pBuffer);
+ }
+ 
+-cusparseStatus_t cusparseCcsrilu02_analysis(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseCcsrilu02_analysis(cusparseHandle_t         handle,
+                                             int                      m,
+                                             int                      nnz,
+                                             const cusparseMatDescr_t descrA,
+@@ -2080,7 +2080,7 @@ cusparseStatus_t cusparseCcsrilu02_analysis(cusparseHandle_t         handle,
+   return hipsparseCcsrilu02_analysis(handle, m, nnz, descrA, reinterpret_cast<const hipComplex*>(csrSortedValA), csrSortedRowPtrA, csrSortedColIndA, info, policy, pBuffer);
+ }
+ 
+-cusparseStatus_t cusparseZcsrilu02_analysis(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseZcsrilu02_analysis(cusparseHandle_t         handle,
+                                             int                      m,
+                                             int                      nnz,
+                                             const cusparseMatDescr_t descrA,
+@@ -2093,7 +2093,7 @@ cusparseStatus_t cusparseZcsrilu02_analysis(cusparseHandle_t         handle,
+   return hipsparseZcsrilu02_analysis(handle, m, nnz, descrA, reinterpret_cast<const hipDoubleComplex*>(csrSortedValA), csrSortedRowPtrA, csrSortedColIndA, info, policy, pBuffer);
+ }
+ 
+-cusparseStatus_t cusparseScsrilu02(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseScsrilu02(cusparseHandle_t         handle,
+                                    int                      m,
+                                    int                      nnz,
+                                    const cusparseMatDescr_t descrA,
+@@ -2106,7 +2106,7 @@ cusparseStatus_t cusparseScsrilu02(cusparseHandle_t         handle,
+   return hipsparseScsrilu02(handle, m, nnz, descrA, csrSortedValA_valM, csrSortedRowPtrA, csrSortedColIndA, info, policy, pBuffer);
+ }
+ 
+-cusparseStatus_t cusparseDcsrilu02(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseDcsrilu02(cusparseHandle_t         handle,
+                                    int                      m,
+                                    int                      nnz,
+                                    const cusparseMatDescr_t descrA,
+@@ -2119,7 +2119,7 @@ cusparseStatus_t cusparseDcsrilu02(cusparseHandle_t         handle,
+   return hipsparseDcsrilu02(handle, m, nnz, descrA, csrSortedValA_valM, csrSortedRowPtrA, csrSortedColIndA, info, policy, pBuffer);
+ }
+ 
+-cusparseStatus_t cusparseCcsrilu02(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseCcsrilu02(cusparseHandle_t         handle,
+                                    int                      m,
+                                    int                      nnz,
+                                    const cusparseMatDescr_t descrA,
+@@ -2132,7 +2132,7 @@ cusparseStatus_t cusparseCcsrilu02(cusparseHandle_t         handle,
+   return hipsparseCcsrilu02(handle, m, nnz, descrA, reinterpret_cast<hipComplex*>(csrSortedValA_valM), csrSortedRowPtrA, csrSortedColIndA, info, policy, pBuffer);
+ }
+ 
+-cusparseStatus_t cusparseZcsrilu02(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseZcsrilu02(cusparseHandle_t         handle,
+                                    int                      m,
+                                    int                      nnz,
+                                    const cusparseMatDescr_t descrA,
+@@ -2145,7 +2145,7 @@ cusparseStatus_t cusparseZcsrilu02(cusparseHandle_t         handle,
+   return hipsparseZcsrilu02(handle, m, nnz, descrA, reinterpret_cast<hipDoubleComplex*>(csrSortedValA_valM), csrSortedRowPtrA, csrSortedColIndA, info, policy, pBuffer);
+ }
+ 
+-cusparseStatus_t cusparseSbsrilu02_numericBoost(cusparseHandle_t handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseSbsrilu02_numericBoost(cusparseHandle_t handle,
+                                                 bsrilu02Info_t   info,
+                                                 int              enable_boost,
+                                                 double*          tol,
+@@ -2157,7 +2157,7 @@ cusparseStatus_t cusparseSbsrilu02_numericBoost(cusparseHandle_t handle,
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseDbsrilu02_numericBoost(cusparseHandle_t handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseDbsrilu02_numericBoost(cusparseHandle_t handle,
+                                                 bsrilu02Info_t   info,
+                                                 int              enable_boost,
+                                                 double*          tol,
+@@ -2169,7 +2169,7 @@ cusparseStatus_t cusparseDbsrilu02_numericBoost(cusparseHandle_t handle,
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseCbsrilu02_numericBoost(cusparseHandle_t handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseCbsrilu02_numericBoost(cusparseHandle_t handle,
+                                                 bsrilu02Info_t   info,
+                                                 int              enable_boost,
+                                                 double*          tol,
+@@ -2181,7 +2181,7 @@ cusparseStatus_t cusparseCbsrilu02_numericBoost(cusparseHandle_t handle,
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseZbsrilu02_numericBoost(cusparseHandle_t handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseZbsrilu02_numericBoost(cusparseHandle_t handle,
+                                                 bsrilu02Info_t   info,
+                                                 int              enable_boost,
+                                                 double*          tol,
+@@ -2193,7 +2193,7 @@ cusparseStatus_t cusparseZbsrilu02_numericBoost(cusparseHandle_t handle,
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseXbsrilu02_zeroPivot(cusparseHandle_t handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseXbsrilu02_zeroPivot(cusparseHandle_t handle,
+                                              bsrilu02Info_t   info,
+                                              int*             position) {
+ #if HIP_VERSION >= 309
+@@ -2203,7 +2203,7 @@ cusparseStatus_t cusparseXbsrilu02_zeroPivot(cusparseHandle_t handle,
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseSbsrilu02_bufferSize(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseSbsrilu02_bufferSize(cusparseHandle_t         handle,
+                                               cusparseDirection_t      dirA,
+                                               int                      mb,
+                                               int                      nnzb,
+@@ -2221,7 +2221,7 @@ cusparseStatus_t cusparseSbsrilu02_bufferSize(cusparseHandle_t         handle,
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseDbsrilu02_bufferSize(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseDbsrilu02_bufferSize(cusparseHandle_t         handle,
+                                               cusparseDirection_t      dirA,
+                                               int                      mb,
+                                               int                      nnzb,
+@@ -2239,7 +2239,7 @@ cusparseStatus_t cusparseDbsrilu02_bufferSize(cusparseHandle_t         handle,
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseCbsrilu02_bufferSize(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseCbsrilu02_bufferSize(cusparseHandle_t         handle,
+                                               cusparseDirection_t      dirA,
+                                               int                      mb,
+                                               int                      nnzb,
+@@ -2257,7 +2257,7 @@ cusparseStatus_t cusparseCbsrilu02_bufferSize(cusparseHandle_t         handle,
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseZbsrilu02_bufferSize(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseZbsrilu02_bufferSize(cusparseHandle_t         handle,
+                                               cusparseDirection_t      dirA,
+                                               int                      mb,
+                                               int                      nnzb,
+@@ -2275,7 +2275,7 @@ cusparseStatus_t cusparseZbsrilu02_bufferSize(cusparseHandle_t         handle,
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseSbsrilu02_analysis(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseSbsrilu02_analysis(cusparseHandle_t         handle,
+                                             cusparseDirection_t      dirA,
+                                             int                      mb,
+                                             int                      nnzb,
+@@ -2294,7 +2294,7 @@ cusparseStatus_t cusparseSbsrilu02_analysis(cusparseHandle_t         handle,
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseDbsrilu02_analysis(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseDbsrilu02_analysis(cusparseHandle_t         handle,
+                                             cusparseDirection_t      dirA,
+                                             int                      mb,
+                                             int                      nnzb,
+@@ -2313,7 +2313,7 @@ cusparseStatus_t cusparseDbsrilu02_analysis(cusparseHandle_t         handle,
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseCbsrilu02_analysis(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseCbsrilu02_analysis(cusparseHandle_t         handle,
+                                             cusparseDirection_t      dirA,
+                                             int                      mb,
+                                             int                      nnzb,
+@@ -2332,7 +2332,7 @@ cusparseStatus_t cusparseCbsrilu02_analysis(cusparseHandle_t         handle,
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseZbsrilu02_analysis(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseZbsrilu02_analysis(cusparseHandle_t         handle,
+                                             cusparseDirection_t      dirA,
+                                             int                      mb,
+                                             int                      nnzb,
+@@ -2351,7 +2351,7 @@ cusparseStatus_t cusparseZbsrilu02_analysis(cusparseHandle_t         handle,
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseSbsrilu02(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseSbsrilu02(cusparseHandle_t         handle,
+                                    cusparseDirection_t      dirA,
+                                    int                      mb,
+                                    int                      nnzb,
+@@ -2370,7 +2370,7 @@ cusparseStatus_t cusparseSbsrilu02(cusparseHandle_t         handle,
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseDbsrilu02(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseDbsrilu02(cusparseHandle_t         handle,
+                                    cusparseDirection_t      dirA,
+                                    int                      mb,
+                                    int                      nnzb,
+@@ -2389,7 +2389,7 @@ cusparseStatus_t cusparseDbsrilu02(cusparseHandle_t         handle,
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseCbsrilu02(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseCbsrilu02(cusparseHandle_t         handle,
+                                    cusparseDirection_t      dirA,
+                                    int                      mb,
+                                    int                      nnzb,
+@@ -2408,7 +2408,7 @@ cusparseStatus_t cusparseCbsrilu02(cusparseHandle_t         handle,
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseZbsrilu02(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseZbsrilu02(cusparseHandle_t         handle,
+                                    cusparseDirection_t      dirA,
+                                    int                      mb,
+                                    int                      nnzb,
+@@ -2427,13 +2427,13 @@ cusparseStatus_t cusparseZbsrilu02(cusparseHandle_t         handle,
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseXcsric02_zeroPivot(cusparseHandle_t handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseXcsric02_zeroPivot(cusparseHandle_t handle,
+                                             csric02Info_t    info,
+                                             int*             position) {
+   return hipsparseXcsric02_zeroPivot(handle, info, position);
+ }
+ 
+-cusparseStatus_t cusparseScsric02_bufferSize(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseScsric02_bufferSize(cusparseHandle_t         handle,
+                                              int                      m,
+                                              int                      nnz,
+                                              const cusparseMatDescr_t descrA,
+@@ -2445,7 +2445,7 @@ cusparseStatus_t cusparseScsric02_bufferSize(cusparseHandle_t         handle,
+   return hipsparseScsric02_bufferSize(handle, m, nnz, descrA, csrSortedValA, csrSortedRowPtrA, csrSortedColIndA, info, pBufferSizeInBytes);
+ }
+ 
+-cusparseStatus_t cusparseDcsric02_bufferSize(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseDcsric02_bufferSize(cusparseHandle_t         handle,
+                                              int                      m,
+                                              int                      nnz,
+                                              const cusparseMatDescr_t descrA,
+@@ -2457,7 +2457,7 @@ cusparseStatus_t cusparseDcsric02_bufferSize(cusparseHandle_t         handle,
+   return hipsparseDcsric02_bufferSize(handle, m, nnz, descrA, csrSortedValA, csrSortedRowPtrA, csrSortedColIndA, info, pBufferSizeInBytes);
+ }
+ 
+-cusparseStatus_t cusparseCcsric02_bufferSize(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseCcsric02_bufferSize(cusparseHandle_t         handle,
+                                              int                      m,
+                                              int                      nnz,
+                                              const cusparseMatDescr_t descrA,
+@@ -2469,7 +2469,7 @@ cusparseStatus_t cusparseCcsric02_bufferSize(cusparseHandle_t         handle,
+   return hipsparseCcsric02_bufferSize(handle, m, nnz, descrA, reinterpret_cast<hipComplex*>(csrSortedValA), csrSortedRowPtrA, csrSortedColIndA, info, pBufferSizeInBytes);
+ }
+ 
+-cusparseStatus_t cusparseZcsric02_bufferSize(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseZcsric02_bufferSize(cusparseHandle_t         handle,
+                                              int                      m,
+                                              int                      nnz,
+                                              const cusparseMatDescr_t descrA,
+@@ -2481,7 +2481,7 @@ cusparseStatus_t cusparseZcsric02_bufferSize(cusparseHandle_t         handle,
+   return hipsparseZcsric02_bufferSize(handle, m, nnz, descrA, reinterpret_cast<hipDoubleComplex*>(csrSortedValA), csrSortedRowPtrA, csrSortedColIndA, info, pBufferSizeInBytes);
+ }
+ 
+-cusparseStatus_t cusparseScsric02_analysis(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseScsric02_analysis(cusparseHandle_t         handle,
+                                            int                      m,
+                                            int                      nnz,
+                                            const cusparseMatDescr_t descrA,
+@@ -2494,7 +2494,7 @@ cusparseStatus_t cusparseScsric02_analysis(cusparseHandle_t         handle,
+   return hipsparseScsric02_analysis(handle, m, nnz, descrA, csrSortedValA, csrSortedRowPtrA, csrSortedColIndA, info, policy, pBuffer);
+ }
+ 
+-cusparseStatus_t cusparseDcsric02_analysis(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseDcsric02_analysis(cusparseHandle_t         handle,
+                                            int                      m,
+                                            int                      nnz,
+                                            const cusparseMatDescr_t descrA,
+@@ -2507,7 +2507,7 @@ cusparseStatus_t cusparseDcsric02_analysis(cusparseHandle_t         handle,
+   return hipsparseDcsric02_analysis(handle, m, nnz, descrA, csrSortedValA, csrSortedRowPtrA, csrSortedColIndA, info, policy, pBuffer);
+ }
+ 
+-cusparseStatus_t cusparseCcsric02_analysis(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseCcsric02_analysis(cusparseHandle_t         handle,
+                                            int                      m,
+                                            int                      nnz,
+                                            const cusparseMatDescr_t descrA,
+@@ -2520,7 +2520,7 @@ cusparseStatus_t cusparseCcsric02_analysis(cusparseHandle_t         handle,
+   return hipsparseCcsric02_analysis(handle, m, nnz, descrA, reinterpret_cast<const hipComplex*>(csrSortedValA), csrSortedRowPtrA, csrSortedColIndA, info, policy, pBuffer);
+ }
+ 
+-cusparseStatus_t cusparseZcsric02_analysis(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseZcsric02_analysis(cusparseHandle_t         handle,
+                                            int                      m,
+                                            int                      nnz,
+                                            const cusparseMatDescr_t descrA,
+@@ -2533,7 +2533,7 @@ cusparseStatus_t cusparseZcsric02_analysis(cusparseHandle_t         handle,
+   return hipsparseZcsric02_analysis(handle, m, nnz, descrA, reinterpret_cast<const hipDoubleComplex*>(csrSortedValA), csrSortedRowPtrA, csrSortedColIndA, info, policy, pBuffer);
+ }
+ 
+-cusparseStatus_t cusparseScsric02(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseScsric02(cusparseHandle_t         handle,
+                                   int                      m,
+                                   int                      nnz,
+                                   const cusparseMatDescr_t descrA,
+@@ -2546,7 +2546,7 @@ cusparseStatus_t cusparseScsric02(cusparseHandle_t         handle,
+   return hipsparseScsric02(handle, m, nnz, descrA, csrSortedValA_valM, csrSortedRowPtrA, csrSortedColIndA, info, policy, pBuffer);
+ }
+ 
+-cusparseStatus_t cusparseDcsric02(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseDcsric02(cusparseHandle_t         handle,
+                                   int                      m,
+                                   int                      nnz,
+                                   const cusparseMatDescr_t descrA,
+@@ -2559,7 +2559,7 @@ cusparseStatus_t cusparseDcsric02(cusparseHandle_t         handle,
+   return hipsparseDcsric02(handle, m, nnz, descrA, csrSortedValA_valM, csrSortedRowPtrA, csrSortedColIndA, info, policy, pBuffer);
+ }
+ 
+-cusparseStatus_t cusparseCcsric02(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseCcsric02(cusparseHandle_t         handle,
+                                   int                      m,
+                                   int                      nnz,
+                                   const cusparseMatDescr_t descrA,
+@@ -2572,7 +2572,7 @@ cusparseStatus_t cusparseCcsric02(cusparseHandle_t         handle,
+   return hipsparseCcsric02(handle, m, nnz, descrA, reinterpret_cast<hipComplex*>(csrSortedValA_valM), csrSortedRowPtrA, csrSortedColIndA, info, policy, pBuffer);
+ }
+ 
+-cusparseStatus_t cusparseZcsric02(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseZcsric02(cusparseHandle_t         handle,
+                                   int                      m,
+                                   int                      nnz,
+                                   const cusparseMatDescr_t descrA,
+@@ -2585,7 +2585,7 @@ cusparseStatus_t cusparseZcsric02(cusparseHandle_t         handle,
+   return hipsparseZcsric02(handle, m, nnz, descrA, reinterpret_cast<hipDoubleComplex*>(csrSortedValA_valM), csrSortedRowPtrA, csrSortedColIndA, info, policy, pBuffer);
+ }
+ 
+-cusparseStatus_t cusparseXbsric02_zeroPivot(cusparseHandle_t handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseXbsric02_zeroPivot(cusparseHandle_t handle,
+                                             bsric02Info_t    info,
+                                             int*             position) {
+ #if HIP_VERSION >= 308
+@@ -2595,7 +2595,7 @@ cusparseStatus_t cusparseXbsric02_zeroPivot(cusparseHandle_t handle,
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseSbsric02_bufferSize(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseSbsric02_bufferSize(cusparseHandle_t         handle,
+                                              cusparseDirection_t      dirA,
+                                              int                      mb,
+                                              int                      nnzb,
+@@ -2613,7 +2613,7 @@ cusparseStatus_t cusparseSbsric02_bufferSize(cusparseHandle_t         handle,
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseDbsric02_bufferSize(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseDbsric02_bufferSize(cusparseHandle_t         handle,
+                                              cusparseDirection_t      dirA,
+                                              int                      mb,
+                                              int                      nnzb,
+@@ -2631,7 +2631,7 @@ cusparseStatus_t cusparseDbsric02_bufferSize(cusparseHandle_t         handle,
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseCbsric02_bufferSize(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseCbsric02_bufferSize(cusparseHandle_t         handle,
+                                              cusparseDirection_t      dirA,
+                                              int                      mb,
+                                              int                      nnzb,
+@@ -2649,7 +2649,7 @@ cusparseStatus_t cusparseCbsric02_bufferSize(cusparseHandle_t         handle,
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseZbsric02_bufferSize(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseZbsric02_bufferSize(cusparseHandle_t         handle,
+                                              cusparseDirection_t      dirA,
+                                              int                      mb,
+                                              int                      nnzb,
+@@ -2667,7 +2667,7 @@ cusparseStatus_t cusparseZbsric02_bufferSize(cusparseHandle_t         handle,
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseSbsric02_analysis(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseSbsric02_analysis(cusparseHandle_t         handle,
+                                            cusparseDirection_t      dirA,
+                                            int                      mb,
+                                            int                      nnzb,
+@@ -2686,7 +2686,7 @@ cusparseStatus_t cusparseSbsric02_analysis(cusparseHandle_t         handle,
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseDbsric02_analysis(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseDbsric02_analysis(cusparseHandle_t         handle,
+                                            cusparseDirection_t      dirA,
+                                            int                      mb,
+                                            int                      nnzb,
+@@ -2705,7 +2705,7 @@ cusparseStatus_t cusparseDbsric02_analysis(cusparseHandle_t         handle,
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseCbsric02_analysis(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseCbsric02_analysis(cusparseHandle_t         handle,
+                                            cusparseDirection_t      dirA,
+                                            int                      mb,
+                                            int                      nnzb,
+@@ -2724,7 +2724,7 @@ cusparseStatus_t cusparseCbsric02_analysis(cusparseHandle_t         handle,
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseZbsric02_analysis(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseZbsric02_analysis(cusparseHandle_t         handle,
+                                            cusparseDirection_t      dirA,
+                                            int                      mb,
+                                            int                      nnzb,
+@@ -2743,7 +2743,7 @@ cusparseStatus_t cusparseZbsric02_analysis(cusparseHandle_t         handle,
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseSbsric02(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseSbsric02(cusparseHandle_t         handle,
+                                   cusparseDirection_t      dirA,
+                                   int                      mb,
+                                   int                      nnzb,
+@@ -2762,7 +2762,7 @@ cusparseStatus_t cusparseSbsric02(cusparseHandle_t         handle,
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseDbsric02(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseDbsric02(cusparseHandle_t         handle,
+                                   cusparseDirection_t      dirA,
+                                   int                      mb,
+                                   int                      nnzb,
+@@ -2781,7 +2781,7 @@ cusparseStatus_t cusparseDbsric02(cusparseHandle_t         handle,
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseCbsric02(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseCbsric02(cusparseHandle_t         handle,
+                                   cusparseDirection_t      dirA,
+                                   int                      mb,
+                                   int                      nnzb,
+@@ -2801,7 +2801,7 @@ cusparseStatus_t cusparseCbsric02(cusparseHandle_t         handle,
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseZbsric02(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseZbsric02(cusparseHandle_t         handle,
+                                   cusparseDirection_t      dirA,
+                                   int                      mb,
+                                   int                      nnzb,
+@@ -2820,163 +2820,163 @@ cusparseStatus_t cusparseZbsric02(cusparseHandle_t         handle,
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseSgtsv2_bufferSizeExt(...) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseSgtsv2_bufferSizeExt(...) {
+   return HIPSPARSE_STATUS_NOT_SUPPORTED;
+ }
+ 
+-cusparseStatus_t cusparseDgtsv2_bufferSizeExt(...) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseDgtsv2_bufferSizeExt(...) {
+   return HIPSPARSE_STATUS_NOT_SUPPORTED;
+ }
+ 
+-cusparseStatus_t cusparseCgtsv2_bufferSizeExt(...) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseCgtsv2_bufferSizeExt(...) {
+   return HIPSPARSE_STATUS_NOT_SUPPORTED;
+ }
+ 
+-cusparseStatus_t cusparseZgtsv2_bufferSizeExt(...) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseZgtsv2_bufferSizeExt(...) {
+   return HIPSPARSE_STATUS_NOT_SUPPORTED;
+ }
+ 
+-cusparseStatus_t cusparseSgtsv2(...) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseSgtsv2(...) {
+   return HIPSPARSE_STATUS_NOT_SUPPORTED;
+ }
+ 
+-cusparseStatus_t cusparseDgtsv2(...) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseDgtsv2(...) {
+   return HIPSPARSE_STATUS_NOT_SUPPORTED;
+ }
+ 
+-cusparseStatus_t cusparseCgtsv2(...) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseCgtsv2(...) {
+   return HIPSPARSE_STATUS_NOT_SUPPORTED;
+ }
+ 
+-cusparseStatus_t cusparseZgtsv2(...) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseZgtsv2(...) {
+   return HIPSPARSE_STATUS_NOT_SUPPORTED;
+ }
+ 
+-cusparseStatus_t cusparseSgtsv2_nopivot_bufferSizeExt(...) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseSgtsv2_nopivot_bufferSizeExt(...) {
+   return HIPSPARSE_STATUS_NOT_SUPPORTED;
+ }
+ 
+-cusparseStatus_t cusparseDgtsv2_nopivot_bufferSizeExt(...) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseDgtsv2_nopivot_bufferSizeExt(...) {
+   return HIPSPARSE_STATUS_NOT_SUPPORTED;
+ }
+ 
+-cusparseStatus_t cusparseCgtsv2_nopivot_bufferSizeExt(...) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseCgtsv2_nopivot_bufferSizeExt(...) {
+   return HIPSPARSE_STATUS_NOT_SUPPORTED;
+ }
+ 
+-cusparseStatus_t cusparseZgtsv2_nopivot_bufferSizeExt(...) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseZgtsv2_nopivot_bufferSizeExt(...) {
+   return HIPSPARSE_STATUS_NOT_SUPPORTED;
+ }
+ 
+-cusparseStatus_t cusparseSgtsv2_nopivot(...) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseSgtsv2_nopivot(...) {
+   return HIPSPARSE_STATUS_NOT_SUPPORTED;
+ }
+ 
+-cusparseStatus_t cusparseDgtsv2_nopivot(...) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseDgtsv2_nopivot(...) {
+   return HIPSPARSE_STATUS_NOT_SUPPORTED;
+ }
+ 
+-cusparseStatus_t cusparseCgtsv2_nopivot(...) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseCgtsv2_nopivot(...) {
+   return HIPSPARSE_STATUS_NOT_SUPPORTED;
+ }
+ 
+-cusparseStatus_t cusparseZgtsv2_nopivot(...) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseZgtsv2_nopivot(...) {
+   return HIPSPARSE_STATUS_NOT_SUPPORTED;
+ }
+ 
+-cusparseStatus_t cusparseSgtsv2StridedBatch_bufferSizeExt(...) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseSgtsv2StridedBatch_bufferSizeExt(...) {
+   return HIPSPARSE_STATUS_NOT_SUPPORTED;
+ }
+ 
+-cusparseStatus_t cusparseDgtsv2StridedBatch_bufferSizeExt(...) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseDgtsv2StridedBatch_bufferSizeExt(...) {
+   return HIPSPARSE_STATUS_NOT_SUPPORTED;
+ }
+ 
+-cusparseStatus_t cusparseCgtsv2StridedBatch_bufferSizeExt(...) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseCgtsv2StridedBatch_bufferSizeExt(...) {
+   return HIPSPARSE_STATUS_NOT_SUPPORTED;
+ }
+ 
+-cusparseStatus_t cusparseZgtsv2StridedBatch_bufferSizeExt(...) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseZgtsv2StridedBatch_bufferSizeExt(...) {
+   return HIPSPARSE_STATUS_NOT_SUPPORTED;
+ }
+ 
+-cusparseStatus_t cusparseSgtsv2StridedBatch(...) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseSgtsv2StridedBatch(...) {
+   return HIPSPARSE_STATUS_NOT_SUPPORTED;
+ }
+ 
+-cusparseStatus_t cusparseDgtsv2StridedBatch(...) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseDgtsv2StridedBatch(...) {
+   return HIPSPARSE_STATUS_NOT_SUPPORTED;
+ }
+ 
+-cusparseStatus_t cusparseCgtsv2StridedBatch(...) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseCgtsv2StridedBatch(...) {
+   return HIPSPARSE_STATUS_NOT_SUPPORTED;
+ }
+ 
+-cusparseStatus_t cusparseZgtsv2StridedBatch(...) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseZgtsv2StridedBatch(...) {
+   return HIPSPARSE_STATUS_NOT_SUPPORTED;
+ }
+ 
+-cusparseStatus_t cusparseSgtsvInterleavedBatch_bufferSizeExt(...) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseSgtsvInterleavedBatch_bufferSizeExt(...) {
+   return HIPSPARSE_STATUS_NOT_SUPPORTED;
+ }
+ 
+-cusparseStatus_t cusparseDgtsvInterleavedBatch_bufferSizeExt(...) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseDgtsvInterleavedBatch_bufferSizeExt(...) {
+   return HIPSPARSE_STATUS_NOT_SUPPORTED;
+ }
+ 
+-cusparseStatus_t cusparseCgtsvInterleavedBatch_bufferSizeExt(...) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseCgtsvInterleavedBatch_bufferSizeExt(...) {
+   return HIPSPARSE_STATUS_NOT_SUPPORTED;
+ }
+ 
+-cusparseStatus_t cusparseZgtsvInterleavedBatch_bufferSizeExt(...) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseZgtsvInterleavedBatch_bufferSizeExt(...) {
+   return HIPSPARSE_STATUS_NOT_SUPPORTED;
+ }
+ 
+-cusparseStatus_t cusparseSgtsvInterleavedBatch(...) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseSgtsvInterleavedBatch(...) {
+   return HIPSPARSE_STATUS_NOT_SUPPORTED;
+ }
+ 
+-cusparseStatus_t cusparseDgtsvInterleavedBatch(...) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseDgtsvInterleavedBatch(...) {
+   return HIPSPARSE_STATUS_NOT_SUPPORTED;
+ }
+ 
+-cusparseStatus_t cusparseCgtsvInterleavedBatch(...) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseCgtsvInterleavedBatch(...) {
+   return HIPSPARSE_STATUS_NOT_SUPPORTED;
+ }
+ 
+-cusparseStatus_t cusparseZgtsvInterleavedBatch(...) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseZgtsvInterleavedBatch(...) {
+   return HIPSPARSE_STATUS_NOT_SUPPORTED;
+ }
+ 
+-cusparseStatus_t cusparseSgpsvInterleavedBatch_bufferSizeExt(...) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseSgpsvInterleavedBatch_bufferSizeExt(...) {
+   return HIPSPARSE_STATUS_NOT_SUPPORTED;
+ }
+ 
+-cusparseStatus_t cusparseDgpsvInterleavedBatch_bufferSizeExt(...) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseDgpsvInterleavedBatch_bufferSizeExt(...) {
+   return HIPSPARSE_STATUS_NOT_SUPPORTED;
+ }
+ 
+-cusparseStatus_t cusparseCgpsvInterleavedBatch_bufferSizeExt(...) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseCgpsvInterleavedBatch_bufferSizeExt(...) {
+   return HIPSPARSE_STATUS_NOT_SUPPORTED;
+ }
+ 
+-cusparseStatus_t cusparseZgpsvInterleavedBatch_bufferSizeExt(...) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseZgpsvInterleavedBatch_bufferSizeExt(...) {
+   return HIPSPARSE_STATUS_NOT_SUPPORTED;
+ }
+ 
+-cusparseStatus_t cusparseSgpsvInterleavedBatch(...) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseSgpsvInterleavedBatch(...) {
+   return HIPSPARSE_STATUS_NOT_SUPPORTED;
+ }
+ 
+-cusparseStatus_t cusparseDgpsvInterleavedBatch(...) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseDgpsvInterleavedBatch(...) {
+   return HIPSPARSE_STATUS_NOT_SUPPORTED;
+ }
+ 
+-cusparseStatus_t cusparseCgpsvInterleavedBatch(...) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseCgpsvInterleavedBatch(...) {
+   return HIPSPARSE_STATUS_NOT_SUPPORTED;
+ }
+ 
+-cusparseStatus_t cusparseZgpsvInterleavedBatch(...) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseZgpsvInterleavedBatch(...) {
+   return HIPSPARSE_STATUS_NOT_SUPPORTED;
+ }
+ 
+@@ -3071,7 +3071,7 @@ typedef enum {} cusparseDenseToSparseAlg_t;
+ #endif
+ 
+ 
+-cusparseStatus_t cusparseCreateSpVec(cusparseSpVecDescr_t* spVecDescr,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseCreateSpVec(cusparseSpVecDescr_t* spVecDescr,
+                                      int64_t               size,
+                                      int64_t               nnz,
+                                      void*                 indices,
+@@ -3087,7 +3087,7 @@ cusparseStatus_t cusparseCreateSpVec(cusparseSpVecDescr_t* spVecDescr,
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseDestroySpVec(cusparseSpVecDescr_t spVecDescr) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseDestroySpVec(cusparseSpVecDescr_t spVecDescr) {
+ #if HIP_VERSION >= 402
+   return hipsparseDestroySpVec(spVecDescr);
+ #else
+@@ -3095,7 +3095,7 @@ cusparseStatus_t cusparseDestroySpVec(cusparseSpVecDescr_t spVecDescr) {
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseSpVecGet(cusparseSpVecDescr_t spVecDescr,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseSpVecGet(cusparseSpVecDescr_t spVecDescr,
+                                   int64_t*             size,
+                                   int64_t*             nnz,
+                                   void**               indices,
+@@ -3110,7 +3110,7 @@ cusparseStatus_t cusparseSpVecGet(cusparseSpVecDescr_t spVecDescr,
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseSpVecGetIndexBase(cusparseSpVecDescr_t spVecDescr,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseSpVecGetIndexBase(cusparseSpVecDescr_t spVecDescr,
+                                            cusparseIndexBase_t* idxBase) {
+ #if HIP_VERSION >= 402
+   return hipsparseSpVecGetIndexBase(spVecDescr, idxBase);
+@@ -3119,7 +3119,7 @@ cusparseStatus_t cusparseSpVecGetIndexBase(cusparseSpVecDescr_t spVecDescr,
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseSpVecGetValues(cusparseSpVecDescr_t spVecDescr,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseSpVecGetValues(cusparseSpVecDescr_t spVecDescr,
+                                         void**               values) {
+ #if HIP_VERSION >= 402
+   return hipsparseSpVecGetValues(spVecDescr, values);
+@@ -3128,7 +3128,7 @@ cusparseStatus_t cusparseSpVecGetValues(cusparseSpVecDescr_t spVecDescr,
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseSpVecSetValues(cusparseSpVecDescr_t spVecDescr,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseSpVecSetValues(cusparseSpVecDescr_t spVecDescr,
+                                         void*                values) {
+ #if HIP_VERSION >= 402
+   return hipsparseSpVecSetValues(spVecDescr, values);
+@@ -3137,7 +3137,7 @@ cusparseStatus_t cusparseSpVecSetValues(cusparseSpVecDescr_t spVecDescr,
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseCreateCoo(cusparseSpMatDescr_t* spMatDescr,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseCreateCoo(cusparseSpMatDescr_t* spMatDescr,
+                                    int64_t               rows,
+                                    int64_t               cols,
+                                    int64_t               nnz,
+@@ -3155,7 +3155,7 @@ cusparseStatus_t cusparseCreateCoo(cusparseSpMatDescr_t* spMatDescr,
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseCreateCooAoS(cusparseSpMatDescr_t* spMatDescr,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseCreateCooAoS(cusparseSpMatDescr_t* spMatDescr,
+                                       int64_t               rows,
+                                       int64_t               cols,
+                                       int64_t               nnz,
+@@ -3172,7 +3172,7 @@ cusparseStatus_t cusparseCreateCooAoS(cusparseSpMatDescr_t* spMatDescr,
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseCreateCsr(cusparseSpMatDescr_t* spMatDescr,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseCreateCsr(cusparseSpMatDescr_t* spMatDescr,
+                                    int64_t               rows,
+                                    int64_t               cols,
+                                    int64_t               nnz,
+@@ -3191,7 +3191,7 @@ cusparseStatus_t cusparseCreateCsr(cusparseSpMatDescr_t* spMatDescr,
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseCreateCsc(cusparseSpMatDescr_t* spMatDescr,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseCreateCsc(cusparseSpMatDescr_t* spMatDescr,
+                                    int64_t               rows,
+                                    int64_t               cols,
+                                    int64_t               nnz,
+@@ -3210,7 +3210,7 @@ cusparseStatus_t cusparseCreateCsc(cusparseSpMatDescr_t* spMatDescr,
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseDestroySpMat(cusparseSpMatDescr_t spMatDescr) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseDestroySpMat(cusparseSpMatDescr_t spMatDescr) {
+ #if HIP_VERSION >= 402
+   return hipsparseDestroySpMat(spMatDescr);
+ #else
+@@ -3218,7 +3218,7 @@ cusparseStatus_t cusparseDestroySpMat(cusparseSpMatDescr_t spMatDescr) {
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseCooGet(cusparseSpMatDescr_t spMatDescr,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseCooGet(cusparseSpMatDescr_t spMatDescr,
+                                 int64_t*             rows,
+                                 int64_t*             cols,
+                                 int64_t*             nnz,
+@@ -3235,7 +3235,7 @@ cusparseStatus_t cusparseCooGet(cusparseSpMatDescr_t spMatDescr,
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseCooAoSGet(cusparseSpMatDescr_t spMatDescr,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseCooAoSGet(cusparseSpMatDescr_t spMatDescr,
+                                    int64_t*             rows,
+                                    int64_t*             cols,
+                                    int64_t*             nnz,
+@@ -3251,7 +3251,7 @@ cusparseStatus_t cusparseCooAoSGet(cusparseSpMatDescr_t spMatDescr,
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseCsrGet(cusparseSpMatDescr_t spMatDescr,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseCsrGet(cusparseSpMatDescr_t spMatDescr,
+                                 int64_t*             rows,
+                                 int64_t*             cols,
+                                 int64_t*             nnz,
+@@ -3269,7 +3269,7 @@ cusparseStatus_t cusparseCsrGet(cusparseSpMatDescr_t spMatDescr,
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseCsrSetPointers(cusparseSpMatDescr_t spMatDescr,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseCsrSetPointers(cusparseSpMatDescr_t spMatDescr,
+                                         void*                csrRowOffsets,
+                                         void*                csrColInd,
+                                         void*                csrValues) {
+@@ -3280,7 +3280,7 @@ cusparseStatus_t cusparseCsrSetPointers(cusparseSpMatDescr_t spMatDescr,
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseSpMatGetSize(cusparseSpMatDescr_t spMatDescr,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseSpMatGetSize(cusparseSpMatDescr_t spMatDescr,
+                                       int64_t*             rows,
+                                       int64_t*             cols,
+                                       int64_t*             nnz) {
+@@ -3291,7 +3291,7 @@ cusparseStatus_t cusparseSpMatGetSize(cusparseSpMatDescr_t spMatDescr,
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseSpMatGetFormat(cusparseSpMatDescr_t spMatDescr,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseSpMatGetFormat(cusparseSpMatDescr_t spMatDescr,
+                                         cusparseFormat_t*    format) {
+ #if HIP_VERSION >= 402
+   return hipsparseSpMatGetFormat(spMatDescr, format);
+@@ -3300,7 +3300,7 @@ cusparseStatus_t cusparseSpMatGetFormat(cusparseSpMatDescr_t spMatDescr,
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseSpMatGetIndexBase(cusparseSpMatDescr_t spMatDescr,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseSpMatGetIndexBase(cusparseSpMatDescr_t spMatDescr,
+                                            cusparseIndexBase_t* idxBase) {
+ #if HIP_VERSION >= 402
+   return hipsparseSpMatGetIndexBase(spMatDescr, idxBase);
+@@ -3309,7 +3309,7 @@ cusparseStatus_t cusparseSpMatGetIndexBase(cusparseSpMatDescr_t spMatDescr,
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseSpMatGetValues(cusparseSpMatDescr_t spMatDescr,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseSpMatGetValues(cusparseSpMatDescr_t spMatDescr,
+                                         void**               values) {
+ #if HIP_VERSION >= 402
+   return hipsparseSpMatGetValues(spMatDescr, values);
+@@ -3318,7 +3318,7 @@ cusparseStatus_t cusparseSpMatGetValues(cusparseSpMatDescr_t spMatDescr,
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseSpMatSetValues(cusparseSpMatDescr_t spMatDescr,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseSpMatSetValues(cusparseSpMatDescr_t spMatDescr,
+                                         void*                values) {
+ #if HIP_VERSION >= 402
+   return hipsparseSpMatSetValues(spMatDescr, values);
+@@ -3327,11 +3327,11 @@ cusparseStatus_t cusparseSpMatSetValues(cusparseSpMatDescr_t spMatDescr,
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseSpMatGetStridedBatch(...) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseSpMatGetStridedBatch(...) {
+   return HIPSPARSE_STATUS_NOT_SUPPORTED;
+ }
+ 
+-cusparseStatus_t cusparseSpMatSetAttribute(cusparseSpMatDescr_t     spMatDescr,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseSpMatSetAttribute(cusparseSpMatDescr_t     spMatDescr,
+                                            cusparseSpMatAttribute_t attribute,
+                                            void*                    data,
+                                            size_t                   dataSize) {
+@@ -3342,7 +3342,7 @@ cusparseStatus_t cusparseSpMatSetAttribute(cusparseSpMatDescr_t     spMatDescr,
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseCreateDnVec(cusparseDnVecDescr_t* dnVecDescr,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseCreateDnVec(cusparseDnVecDescr_t* dnVecDescr,
+                                      int64_t               size,
+                                      void*                 values,
+                                      cudaDataType          valueType) {
+@@ -3354,7 +3354,7 @@ cusparseStatus_t cusparseCreateDnVec(cusparseDnVecDescr_t* dnVecDescr,
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseDestroyDnVec(cusparseDnVecDescr_t dnVecDescr) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseDestroyDnVec(cusparseDnVecDescr_t dnVecDescr) {
+ #if HIP_VERSION >= 402
+   return hipsparseDestroyDnVec(dnVecDescr);
+ #else
+@@ -3362,7 +3362,7 @@ cusparseStatus_t cusparseDestroyDnVec(cusparseDnVecDescr_t dnVecDescr) {
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseDnVecGet(cusparseDnVecDescr_t dnVecDescr,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseDnVecGet(cusparseDnVecDescr_t dnVecDescr,
+                                   int64_t*             size,
+                                   void**               values,
+                                   cudaDataType*        valueType) {
+@@ -3373,7 +3373,7 @@ cusparseStatus_t cusparseDnVecGet(cusparseDnVecDescr_t dnVecDescr,
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseDnVecGetValues(cusparseDnVecDescr_t dnVecDescr,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseDnVecGetValues(cusparseDnVecDescr_t dnVecDescr,
+                                         void**               values) {
+ #if HIP_VERSION >= 402
+   return hipsparseDnVecGetValues(dnVecDescr, values);
+@@ -3382,7 +3382,7 @@ cusparseStatus_t cusparseDnVecGetValues(cusparseDnVecDescr_t dnVecDescr,
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseDnVecSetValues(cusparseDnVecDescr_t dnVecDescr,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseDnVecSetValues(cusparseDnVecDescr_t dnVecDescr,
+                                         void*                values) {
+ #if HIP_VERSION >= 402
+   return hipsparseDnVecSetValues(dnVecDescr, values);
+@@ -3391,7 +3391,7 @@ cusparseStatus_t cusparseDnVecSetValues(cusparseDnVecDescr_t dnVecDescr,
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseCreateDnMat(cusparseDnMatDescr_t* dnMatDescr,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseCreateDnMat(cusparseDnMatDescr_t* dnMatDescr,
+                                      int64_t               rows,
+                                      int64_t               cols,
+                                      int64_t               ld,
+@@ -3407,7 +3407,7 @@ cusparseStatus_t cusparseCreateDnMat(cusparseDnMatDescr_t* dnMatDescr,
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseDestroyDnMat(cusparseDnMatDescr_t dnMatDescr) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseDestroyDnMat(cusparseDnMatDescr_t dnMatDescr) {
+ #if HIP_VERSION >= 402
+   return hipsparseDestroyDnMat(dnMatDescr);
+ #else
+@@ -3415,7 +3415,7 @@ cusparseStatus_t cusparseDestroyDnMat(cusparseDnMatDescr_t dnMatDescr) {
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseDnMatGet(cusparseDnMatDescr_t dnMatDescr,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseDnMatGet(cusparseDnMatDescr_t dnMatDescr,
+                                   int64_t*             rows,
+                                   int64_t*             cols,
+                                   int64_t*             ld,
+@@ -3430,7 +3430,7 @@ cusparseStatus_t cusparseDnMatGet(cusparseDnMatDescr_t dnMatDescr,
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseDnMatGetValues(cusparseDnMatDescr_t dnMatDescr,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseDnMatGetValues(cusparseDnMatDescr_t dnMatDescr,
+                                         void**               values) {
+ #if HIP_VERSION >= 402
+   return hipsparseDnMatGetValues(dnMatDescr, values);
+@@ -3439,7 +3439,7 @@ cusparseStatus_t cusparseDnMatGetValues(cusparseDnMatDescr_t dnMatDescr,
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseDnMatSetValues(cusparseDnMatDescr_t dnMatDescr,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseDnMatSetValues(cusparseDnMatDescr_t dnMatDescr,
+                                         void*                values) {
+ #if HIP_VERSION >= 402
+   return hipsparseDnMatSetValues(dnMatDescr, values);
+@@ -3448,15 +3448,15 @@ cusparseStatus_t cusparseDnMatSetValues(cusparseDnMatDescr_t dnMatDescr,
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseDnMatGetStridedBatch(...) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseDnMatGetStridedBatch(...) {
+   return HIPSPARSE_STATUS_NOT_SUPPORTED;
+ }
+ 
+-cusparseStatus_t cusparseDnMatSetStridedBatch(...) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseDnMatSetStridedBatch(...) {
+   return HIPSPARSE_STATUS_NOT_SUPPORTED;
+ }
+ 
+-cusparseStatus_t cusparseSpVV_bufferSize(cusparseHandle_t     handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseSpVV_bufferSize(cusparseHandle_t     handle,
+                                          cusparseOperation_t  opX,
+                                          cusparseSpVecDescr_t vecX,
+                                          cusparseDnVecDescr_t vecY,
+@@ -3471,7 +3471,7 @@ cusparseStatus_t cusparseSpVV_bufferSize(cusparseHandle_t     handle,
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseSpVV(cusparseHandle_t     handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseSpVV(cusparseHandle_t     handle,
+                               cusparseOperation_t  opX,
+                               cusparseSpVecDescr_t vecX,
+                               cusparseDnVecDescr_t vecY,
+@@ -3486,7 +3486,7 @@ cusparseStatus_t cusparseSpVV(cusparseHandle_t     handle,
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseSpMV_bufferSize(cusparseHandle_t    handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseSpMV_bufferSize(cusparseHandle_t    handle,
+                                          cusparseOperation_t opA,
+                                          const void*         alpha,
+                                          cusparseSpMatDescr_t matA,
+@@ -3504,7 +3504,7 @@ cusparseStatus_t cusparseSpMV_bufferSize(cusparseHandle_t    handle,
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseSpMV(cusparseHandle_t     handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseSpMV(cusparseHandle_t     handle,
+                               cusparseOperation_t  opA,
+                               const void*          alpha,
+                               cusparseSpMatDescr_t matA,
+@@ -3522,7 +3522,7 @@ cusparseStatus_t cusparseSpMV(cusparseHandle_t     handle,
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseSpSM_createDescr(cusparseSpSMDescr_t* descr) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseSpSM_createDescr(cusparseSpSMDescr_t* descr) {
+ #if HIP_VERSION >= 50000000
+   return hipsparseSpSM_createDescr(descr);
+ #else
+@@ -3530,7 +3530,7 @@ cusparseStatus_t cusparseSpSM_createDescr(cusparseSpSMDescr_t* descr) {
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseSpSM_destroyDescr(cusparseSpSMDescr_t descr) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseSpSM_destroyDescr(cusparseSpSMDescr_t descr) {
+ #if HIP_VERSION >= 50000000
+   return hipsparseSpSM_destroyDescr(descr);
+ #else
+@@ -3538,7 +3538,7 @@ cusparseStatus_t cusparseSpSM_destroyDescr(cusparseSpSMDescr_t descr) {
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseSpSM_bufferSize(cusparseHandle_t     handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseSpSM_bufferSize(cusparseHandle_t     handle,
+                                          cusparseOperation_t  opA,
+                                          cusparseOperation_t  opB,
+                                          const void*          alpha,
+@@ -3557,7 +3557,7 @@ cusparseStatus_t cusparseSpSM_bufferSize(cusparseHandle_t     handle,
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseSpSM_analysis(cusparseHandle_t     handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseSpSM_analysis(cusparseHandle_t     handle,
+                                        cusparseOperation_t  opA,
+                                        cusparseOperation_t  opB,
+                                        const void*          alpha,
+@@ -3577,7 +3577,7 @@ cusparseStatus_t cusparseSpSM_analysis(cusparseHandle_t     handle,
+ }
+ 
+ // See cusparse.pyx for a comment
+-cusparseStatus_t cusparseSpSM_solve(cusparseHandle_t     handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseSpSM_solve(cusparseHandle_t     handle,
+                                     cusparseOperation_t  opA,
+                                     cusparseOperation_t  opB,
+                                     const void*          alpha,
+@@ -3596,7 +3596,7 @@ cusparseStatus_t cusparseSpSM_solve(cusparseHandle_t     handle,
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseSpMM_bufferSize(cusparseHandle_t     handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseSpMM_bufferSize(cusparseHandle_t     handle,
+                                          cusparseOperation_t  opA,
+                                          cusparseOperation_t  opB,
+                                          const void*          alpha,
+@@ -3615,7 +3615,7 @@ cusparseStatus_t cusparseSpMM_bufferSize(cusparseHandle_t     handle,
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseSpMM(cusparseHandle_t     handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseSpMM(cusparseHandle_t     handle,
+                               cusparseOperation_t  opA,
+                               cusparseOperation_t  opB,
+                               const void*          alpha,
+@@ -3634,7 +3634,7 @@ cusparseStatus_t cusparseSpMM(cusparseHandle_t     handle,
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseSparseToDense_bufferSize(cusparseHandle_t           handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseSparseToDense_bufferSize(cusparseHandle_t           handle,
+                                                   cusparseSpMatDescr_t       matA,
+                                                   cusparseDnMatDescr_t       matB,
+                                                   cusparseSparseToDenseAlg_t alg,
+@@ -3646,7 +3646,7 @@ cusparseStatus_t cusparseSparseToDense_bufferSize(cusparseHandle_t           han
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseSparseToDense(cusparseHandle_t           handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseSparseToDense(cusparseHandle_t           handle,
+                                        cusparseSpMatDescr_t       matA,
+                                        cusparseDnMatDescr_t       matB,
+                                        cusparseSparseToDenseAlg_t alg,
+@@ -3658,7 +3658,7 @@ cusparseStatus_t cusparseSparseToDense(cusparseHandle_t           handle,
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseDenseToSparse_bufferSize(cusparseHandle_t           handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseDenseToSparse_bufferSize(cusparseHandle_t           handle,
+                                                   cusparseDnMatDescr_t       matA,
+                                                   cusparseSpMatDescr_t       matB,
+                                                   cusparseDenseToSparseAlg_t alg,
+@@ -3670,7 +3670,7 @@ cusparseStatus_t cusparseDenseToSparse_bufferSize(cusparseHandle_t           han
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseDenseToSparse_analysis(cusparseHandle_t           handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseDenseToSparse_analysis(cusparseHandle_t           handle,
+                                                 cusparseDnMatDescr_t       matA,
+                                                 cusparseSpMatDescr_t       matB,
+                                                 cusparseDenseToSparseAlg_t alg,
+@@ -3682,7 +3682,7 @@ cusparseStatus_t cusparseDenseToSparse_analysis(cusparseHandle_t           handl
+ #endif
+ }
+ 
+-cusparseStatus_t cusparseDenseToSparse_convert(cusparseHandle_t           handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseDenseToSparse_convert(cusparseHandle_t           handle,
+                                                cusparseDnMatDescr_t       matA,
+                                                cusparseSpMatDescr_t       matB,
+                                                cusparseDenseToSparseAlg_t alg,
+@@ -3696,38 +3696,38 @@ cusparseStatus_t cusparseDenseToSparse_convert(cusparseHandle_t           handle
+ 
+ typedef enum {} cusparseCsr2CscAlg_t;
+ 
+-cusparseStatus_t cusparseCsr2cscEx2_bufferSize(...) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseCsr2cscEx2_bufferSize(...) {
+   return HIPSPARSE_STATUS_NOT_SUPPORTED;
+ }
+ 
+-cusparseStatus_t cusparseCsr2cscEx2(...) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseCsr2cscEx2(...) {
+   return HIPSPARSE_STATUS_NOT_SUPPORTED;
+ }
+ 
+ typedef void* cusparseSpGEMMDescr_t;
+ typedef enum {} cusparseSpGEMMAlg_t;
+ 
+-cusparseStatus_t cusparseSpGEMM_createDescr(...) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseSpGEMM_createDescr(...) {
+   return HIPSPARSE_STATUS_NOT_SUPPORTED;
+ }
+ 
+-cusparseStatus_t cusparseSpGEMM_destroyDescr(...) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseSpGEMM_destroyDescr(...) {
+   return HIPSPARSE_STATUS_NOT_SUPPORTED;
+ }
+ 
+-cusparseStatus_t cusparseSpGEMM_workEstimation(...) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseSpGEMM_workEstimation(...) {
+   return HIPSPARSE_STATUS_NOT_SUPPORTED;
+ }
+ 
+-cusparseStatus_t cusparseSpGEMM_compute(...) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseSpGEMM_compute(...) {
+   return HIPSPARSE_STATUS_NOT_SUPPORTED;
+ }
+ 
+-cusparseStatus_t cusparseSpGEMM_copy(...) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseSpGEMM_copy(...) {
+   return HIPSPARSE_STATUS_NOT_SUPPORTED;
+ }
+ 
+-cusparseStatus_t cusparseGather(...) {
++CUPY_HIP_EXPORT cusparseStatus_t cusparseGather(...) {
+   return HIPSPARSE_STATUS_NOT_SUPPORTED;
+ }
+ 
+@@ -3735,7 +3735,7 @@ cusparseStatus_t cusparseGather(...) {
+ // Definitions are for compatibility
+ ///////////////////////////////////////////////////////////////////////////////
+ 
+-cusparseStatus_t cusparseSnnz_compress(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseSnnz_compress(cusparseHandle_t         handle,
+                                        int                      m,
+                                        const cusparseMatDescr_t descr,
+                                        const float*             csrSortedValA,
+@@ -3746,7 +3746,7 @@ cusparseStatus_t cusparseSnnz_compress(cusparseHandle_t         handle,
+   return hipsparseSnnz_compress(handle, m, descr, csrSortedValA, csrSortedRowPtrA, nnzPerRow, nnzC, tol);
+ }
+ 
+-cusparseStatus_t cusparseDnnz_compress(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseDnnz_compress(cusparseHandle_t         handle,
+                                        int                      m,
+                                        const cusparseMatDescr_t descr,
+                                        const double*            csrSortedValA,
+@@ -3757,7 +3757,7 @@ cusparseStatus_t cusparseDnnz_compress(cusparseHandle_t         handle,
+   return hipsparseDnnz_compress(handle, m, descr, csrSortedValA, csrSortedRowPtrA, nnzPerRow, nnzC, tol);
+ }
+ 
+-cusparseStatus_t cusparseCnnz_compress(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseCnnz_compress(cusparseHandle_t         handle,
+                                        int                      m,
+                                        const cusparseMatDescr_t descr,
+                                        const cuComplex*         csrSortedValA,
+@@ -3771,7 +3771,7 @@ cusparseStatus_t cusparseCnnz_compress(cusparseHandle_t         handle,
+   return hipsparseCnnz_compress(handle, m, descr, reinterpret_cast<const hipComplex*>(csrSortedValA), csrSortedRowPtrA, nnzPerRow, nnzC, blah);
+ }
+ 
+-cusparseStatus_t cusparseZnnz_compress(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseZnnz_compress(cusparseHandle_t         handle,
+                                        int                      m,
+                                        const cusparseMatDescr_t descr,
+                                        const cuDoubleComplex*   csrSortedValA,
+@@ -3785,7 +3785,7 @@ cusparseStatus_t cusparseZnnz_compress(cusparseHandle_t         handle,
+   return hipsparseZnnz_compress(handle, m, descr, reinterpret_cast<const hipDoubleComplex*>(csrSortedValA), csrSortedRowPtrA, nnzPerRow, nnzC, blah);
+ }
+ 
+-cusparseStatus_t cusparseScsr2csr_compress(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseScsr2csr_compress(cusparseHandle_t         handle,
+                                            int                      m,
+                                            int                      n,
+                                            const cusparseMatDescr_t descrA,
+@@ -3801,7 +3801,7 @@ cusparseStatus_t cusparseScsr2csr_compress(cusparseHandle_t         handle,
+   return hipsparseScsr2csr_compress(handle, m, n, descrA, csrSortedValA, csrSortedColIndA, csrSortedRowPtrA, nnzA, nnzPerRow, csrSortedValC, csrSortedColIndC, csrSortedRowPtrC, tol);
+ }
+ 
+-cusparseStatus_t cusparseDcsr2csr_compress(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseDcsr2csr_compress(cusparseHandle_t         handle,
+                                            int                      m,
+                                            int                      n,
+                                            const cusparseMatDescr_t descrA,
+@@ -3817,7 +3817,7 @@ cusparseStatus_t cusparseDcsr2csr_compress(cusparseHandle_t         handle,
+   return hipsparseDcsr2csr_compress(handle, m, n, descrA, csrSortedValA, csrSortedColIndA, csrSortedRowPtrA, nnzA, nnzPerRow, csrSortedValC, csrSortedColIndC, csrSortedRowPtrC, tol);
+ }
+ 
+-cusparseStatus_t cusparseCcsr2csr_compress(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseCcsr2csr_compress(cusparseHandle_t         handle,
+                                            int                      m,
+                                            int                      n,
+                                            const cusparseMatDescr_t descrA,
+@@ -3836,7 +3836,7 @@ cusparseStatus_t cusparseCcsr2csr_compress(cusparseHandle_t         handle,
+   return hipsparseCcsr2csr_compress(handle, m, n, descrA, reinterpret_cast<const hipComplex*>(csrSortedValA), csrSortedColIndA, csrSortedRowPtrA, nnzA, nnzPerRow, reinterpret_cast<hipComplex*>(csrSortedValC), csrSortedColIndC, csrSortedRowPtrC, blah);
+ }
+ 
+-cusparseStatus_t cusparseZcsr2csr_compress(cusparseHandle_t         handle,
++CUPY_HIP_EXPORT cusparseStatus_t cusparseZcsr2csr_compress(cusparseHandle_t         handle,
+                                            int                      m,
+                                            int                      n,
+                                            const cusparseMatDescr_t descrA,
+diff --git a/cupy_backends/hip/cupy_profiler.h b/cupy_backends/hip/cupy_profiler.h
+index 51522c2..b86ab90 100644
+--- a/cupy_backends/hip/cupy_profiler.h
++++ b/cupy_backends/hip/cupy_profiler.h
+@@ -5,7 +5,13 @@
+ // roctracer_start / _stop replace deprecated hipProfilerStart / _Stop
+ // (libroctracer64 added to the HIP_cuda_nvtx_cusolver link
+ // group in install/cupy_builder/_features.py.
++#ifdef _WIN32
++// AMD's Windows toolchain has no roctracer: profiler start and stop do nothing.
++static inline void roctracer_start() {}
++static inline void roctracer_stop() {}
++#else
+ #include <roctracer/roctracer_ext.h>
++#endif
+ 
+ extern "C" {
+ 
+diff --git a/cupy_backends/hip/cupy_roctx.h b/cupy_backends/hip/cupy_roctx.h
+index 6a6e63a..cf31cbb 100644
+--- a/cupy_backends/hip/cupy_roctx.h
++++ b/cupy_backends/hip/cupy_roctx.h
+@@ -1,12 +1,20 @@
+ #ifndef INCLUDE_GUARD_HIP_CUPY_ROCTX_H
+ #define INCLUDE_GUARD_HIP_CUPY_ROCTX_H
+ 
++#ifdef _WIN32
++// AMD's Windows toolchain has no roctx: profiling marks do nothing.
++#define NVTX_VERSION 100
++static inline void roctxMarkA(const char*) {}
++static inline int roctxRangePushA(const char*) { return 0; }
++static inline int roctxRangePop() { return 0; }
++#else
+ #ifndef CUPY_NO_NVTX
+ #include <roctx.h>
+ #endif // #ifndef CUPY_NO_NVTX
+ 
+ // this is to ensure we use non-"Ex" APIs like roctxMarkA etc
+ #define NVTX_VERSION (100 * ROCTX_VERSION_MAJOR + 10 * ROCTX_VERSION_MINOR)
++#endif // #ifdef _WIN32
+ 
+ extern "C" {
+ 
+diff --git a/install/cupy_builder/_command.py b/install/cupy_builder/_command.py
+index 1701043..01ecf98 100644
+--- a/install/cupy_builder/_command.py
++++ b/install/cupy_builder/_command.py
+@@ -174,6 +174,12 @@ class custom_build_ext(setuptools.command.build_ext.build_ext):
+                 cc = self.compiler.cc
+                 print(f'Detected host compiler: {cc}')
+                 ctx.win32_cl_exe_path = cc
++                # AMD's HIP headers use GNU vector attributes that cl.exe rejects.
++                if ctx.use_hip:
++                    self.compiler.cc = os.path.join(
++                        os.environ['ROCM_HOME'], 'lib', 'llvm', 'bin',
++                        'clang-cl.exe')
++                    print(f'HIP build compiler: {self.compiler.cc}')
+ 
+         # Compile "*.pyx" files into "*.cpp" files.
+         print('Cythonizing...')
+diff --git a/install/cupy_builder/_compiler.py b/install/cupy_builder/_compiler.py
+index 55b6105..1b4ad60 100644
+--- a/install/cupy_builder/_compiler.py
++++ b/install/cupy_builder/_compiler.py
+@@ -214,7 +214,8 @@ class DeviceCompilerWin32(DeviceCompilerBase):
+ 
+     def compile(self, obj: str, src: str, ext: Extension) -> None:
+         if self._context.use_hip:
+-            raise RuntimeError('ROCm is not supported on Windows')
++            self._compile_win32_hipcc(obj, src, ext)
++            return
+ 
+         compiler_so = build.get_nvcc_path()
+         cc_args = self._get_preprocess_options(ext) + ['-c']
+@@ -240,6 +241,22 @@ class DeviceCompilerWin32(DeviceCompilerBase):
+         print('NVCC options:', postargs)
+         self.spawn(compiler_so + cc_args + [src, '-o', obj] + postargs)
+ 
++    def _compile_win32_hipcc(self, obj: str, src: str, ext: Extension) -> None:
++        rocm_path = build.get_rocm_path()
++        clang = os.path.join(rocm_path, 'lib', 'llvm', 'bin', 'clang++.exe')
++        device_libs = os.path.join(rocm_path, 'lib', 'llvm', 'amdgcn', 'bitcode')
++        # hipcc.exe re-parses arguments through a shell, which splits defines holding spaces.
++        cc_args = [arg for arg in self._get_preprocess_options(ext)
++                   if not arg.startswith('-DCYTHON_EXTERN_C')] + ['-c']
++        targets = os.environ.get('CUPY_HIP_OFFLOAD_ARCH', 'gfx1100')
++        postargs = ['-O2', f'--offload-arch={targets}',
++                    f'--rocm-path={rocm_path}', f'--hip-path={rocm_path}',
++                    f'--rocm-device-lib-path={device_libs}',
++                    '-include', 'hip/hip_runtime.h', '-std=c++17',
++                    '-D_USE_MATH_DEFINES', '-Wno-everything', '-fms-runtime-lib=dll']
++        print('HIP clang options:', postargs)
++        self.spawn([clang, '-x', 'hip'] + cc_args + [src, '-o', obj] + postargs)
++
+     def _find_host_compiler_path(self) -> str | None:
+         # c.f. cupy.cuda.compiler._get_extra_path_for_msvc
+         cl_exe = shutil.which('cl.exe')
+diff --git a/install/cupy_builder/_features.py b/install/cupy_builder/_features.py
+index 71cd36f..680a17e 100644
+--- a/install/cupy_builder/_features.py
++++ b/install/cupy_builder/_features.py
+@@ -175,18 +175,16 @@ def get_features(ctx: Context) -> dict[str, Feature]:
+             'hiprand/hiprand.h',
+             'hipsparse.h',
+             'hipfft.h',
+-            'roctx.h',
+             'rocsolver.h',
+         ],
+         'libraries': [
+             'amdhip64',  # was hiprtc and hip_hcc before ROCm 3.8.0
++            'hiprtc',  # a separate library on Windows
+             'hipblas',
+             ('hipfft', lambda hip_version: hip_version >= 401),
+             'hiprand',
+             'hipsparse',
+             'rocfft',
+-            'roctracer64',  # cudaProfilerStart/Stop -> roctracer_start/stop
+-            'roctx64',
+             'rocblas',
+             'rocsolver',
+             'rocsparse',
+diff --git a/install/cupy_builder/install_build.py b/install/cupy_builder/install_build.py
+index aa5928e..cf6bec4 100644
+--- a/install/cupy_builder/install_build.py
++++ b/install/cupy_builder/install_build.py
+@@ -173,7 +173,9 @@ def get_compiler_setting(ctx: Context, use_hip):
+         include_dirs.append(os.path.join(rocm_path, 'include', 'rccl'))
+         library_dirs.append(os.path.join(rocm_path, 'lib'))
+ 
+-    if use_hip:
++    if use_hip and PLATFORM_WIN32:
++        extra_compile_args.append('/std:c++17')
++    elif use_hip:
+         # ROCm 5.3 and above requires c++14
+         extra_compile_args.append('-std=c++14')
+     else:

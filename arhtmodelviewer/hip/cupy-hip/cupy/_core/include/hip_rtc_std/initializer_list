@@ -1,0 +1,24 @@
+// hiprtc has no C++ standard library on Windows; CuPy's kernel headers need only this much of it.
+#pragma once
+namespace std {
+template <class E>
+class initializer_list {
+public:
+    typedef E value_type;
+    typedef const E& reference;
+    typedef const E& const_reference;
+    typedef __SIZE_TYPE__ size_type;
+    typedef const E* iterator;
+    typedef const E* const_iterator;
+    constexpr initializer_list() noexcept : array_(nullptr), length_(0) {}
+    constexpr size_type size() const noexcept { return length_; }
+    constexpr const E* begin() const noexcept { return array_; }
+    constexpr const E* end() const noexcept { return array_ + length_; }
+private:
+    constexpr initializer_list(const E* array, size_type length) : array_(array), length_(length) {}
+    const E* array_;
+    size_type length_;
+};
+template <class E> constexpr const E* begin(initializer_list<E> list) noexcept { return list.begin(); }
+template <class E> constexpr const E* end(initializer_list<E> list) noexcept { return list.end(); }
+}
