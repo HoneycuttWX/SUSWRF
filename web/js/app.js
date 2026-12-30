@@ -752,10 +752,10 @@ function showHeatHint() {
   $('heatHint').classList.toggle('hidden', !(s && s.surface && !$('optSteady').checked && +$('heatHours').value > 0));
 }
 
-// the grid's motion is not the user's to set with surface physics (sim.py) or a domain kept still
+// a domain kept still has no motion to set; with surface physics the motion chosen moves the domain, not the grid (sim.py)
 function lockGridMotion() {
   const s = (S.suites || []).find(x => x.id === $('physSuite').value), still = domainStill();
-  $('gridMotion').disabled = still || !!(s && s.surface);
+  $('gridMotion').disabled = still;
   $('gridLockHint').classList.toggle('hidden', still || !(s && s.surface));
 }
 

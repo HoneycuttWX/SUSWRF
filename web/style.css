@@ -153,6 +153,7 @@ select {
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%238b8b91' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   background-repeat: no-repeat; background-position: right 10px center;
 }
+select:disabled { opacity: .5; cursor: default; }
 select option, select optgroup { background: var(--panel2); color: var(--text); }
 select[size] { height: auto; padding: var(--s1); background-image: none; border-radius: var(--r); }
 select[size] option { padding: 4px 6px; border-radius: var(--r-sm); }
@@ -290,6 +291,25 @@ canvas#map.crosshair { cursor: crosshair; }
 #fieldMenu button { justify-content: flex-start; gap: var(--s3); height: 32px; flex-shrink: 0; padding: 0 var(--s2); border-color: transparent; background: none; font-weight: 400; }
 #fieldMenu button[aria-pressed=true] { background: var(--panel3); font-weight: 500; }
 #fieldMenu canvas { width: 40px; height: 8px; border-radius: 2px; flex-shrink: 0; }
+/* the map and speed menus move as the Layers menu does: the arrow turns over, the box lights up, the rows follow at its pace */
+@supports (appearance: base-select) {
+  :is(#basemap, #liveSpeed) { position: relative; background-image: none; }
+  :is(#basemap, #liveSpeed)::picker-icon {
+    display: block; content: ""; position: absolute; right: 6px; top: calc(50% - 8px); width: 16px; height: 16px; background: currentColor;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4.5 6.5 8 10l3.5-3.5' fill='none' stroke='%23000' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 16px;
+    transition: rotate .3s var(--ease);
+  }
+  :is(#basemap, #liveSpeed):open::picker-icon { rotate: 180deg; }
+  :is(#basemap, #liveSpeed):open { background-color: var(--panel3); }
+  #mapbar #basemap:open { border-color: transparent; background-color: var(--panel3); }
+  :is(#basemap, #liveSpeed):open option { animation-delay: calc(min(sibling-index(), 14) * 16ms); }
+  /* the speed menu opens upward: it unrolls from its button too */
+  #liveSpeed:not([size])::picker(select) { clip-path: inset(100% -20px -20px -20px); }
+  #liveSpeed:not([size]):open::picker(select) { clip-path: inset(-20px -20px -30px -20px); }
+  @starting-style { #liveSpeed:not([size]):open::picker(select) { clip-path: inset(100% -20px -20px -20px); } }
+  #liveSpeed:open option { animation-name: rowInUp; animation-delay: calc(min(sibling-count() - sibling-index() + 1, 14) * 16ms); }
+}
+@keyframes rowInUp { from { opacity: 0; transform: translateY(8px); } }
 /* the drop-down panels */
 .pop { position: relative; }
 #mapbar .pop.open > .pop-btn { background: var(--panel3); }
