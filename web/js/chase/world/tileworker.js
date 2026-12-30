@@ -318,12 +318,12 @@ function getVectorLayers(template, x, y) {
 // Heights for the tile plus MM pixels on every side (pixel-corner convention). The default margin M is the
 // terrain grid; road profiles use a wider one (ME) so tiles can agree on roads that cross their borders.
 const ME = 100, GE = 257 + 2 * ME;
+// the elevation tiles round a tile and its own (row by row, [4] its own)
+const neighbourDems = (tx, ty) => Promise.all([-1, 0, 1].flatMap(dy => [-1, 0, 1].map(dx => getDem(tx + dx, ty + dy))));
 async function assembleHeights(tx, ty, MM = M, centreOnly = false) {
   const GG = 257 + 2 * MM;
-  const jobs = [];
   // coarse far tiles only need their own heights (the margin is clamped; skirts hide the seams)
-  for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) jobs.push(centreOnly && (dx || dy) ? Promise.resolve(null) : getDem(tx + dx, ty + dy));
-  const t = await Promise.all(jobs), center = t[4];
+  const t = centreOnly ? [,,,, await getDem(tx, ty)] : await neighbourDems(tx, ty), center = t[4];
   if (!center) throw new Error('elevation tile failed');       // (the page asks again: it used to be built at sea level for good)
   const H = new Float32Array(GG * GG);
   for (let gj = 0; gj < GG; gj++) {
@@ -344,6 +344,20 @@ function cropHeights(HE) {
   const H = new Float32Array(G * G), d = ME - M;
   for (let gj = 0; gj < G; gj++) H.set(HE.subarray((gj + d) * GE + d, (gj + d) * GE + d + G), gj * G);
   return H;
+}
+/** Ground height at any point of the 3x3 tiles: the wide grid, and past its edge the neighbours' own elevation. */
+function groundSampler(HE, dems, c) {
+  const at = (px, py) => {
+    const ox = px < 0 ? -1 : px >= 256 ? 1 : 0, oy = py < 0 ? -1 : py >= 256 ? 1 : 0, t = dems[(oy + 1) * 3 + ox + 1];
+    return t ? t[Math.min(255, Math.max(0, py - oy * 256)) * 256 + Math.min(255, Math.max(0, px - ox * 256))] : NaN;
+  };
+  return (x, z) => {
+    const gx = x / c, gz = z / c, lo = -ME, hi = 256 + ME;
+    if (gx >= lo && gx <= hi && gz >= lo && gz <= hi) return sampleWide(HE, x, z, c);
+    const i = Math.floor(gx), j = Math.floor(gz), fx = gx - i, fz = gz - j;
+    const h = (at(i, j) * (1 - fx) + at(i + 1, j) * fx) * (1 - fz) + (at(i, j + 1) * (1 - fx) + at(i + 1, j + 1) * fx) * fz;
+    return Number.isNaN(h) ? sampleWide(HE, x, z, c) : h;      // (a neighbour's elevation did not load)
+  };
 }
 function sampleWide(H, x, z, c) {
   const gx = Math.min(GE - 1.0001, Math.max(0, x / c + ME)), gz = Math.min(GE - 1.0001, Math.max(0, z / c + ME));
@@ -437,7 +451,8 @@ function gatherRoadLines(vts, S, W) {
       if (q === undefined || ends[q].pair === undefined) break;
       const o = ends[ends[q].pair]; ci = o.i; ce = o.e;
     }
-    for (const l of clipLine(pts, -W, -W, S + W, S + W)) out.push({ props: lines[si].props, parts: [l] });
+    const w = lines[si].props.brunnel === 'bridge' ? S : W;   // (a deck's height hangs on both its ends: levelBridges)
+    for (const l of clipLine(pts, -w, -w, S + w, S + w)) out.push({ props: lines[si].props, parts: [l] });
   }
   return out;
 }
@@ -520,7 +535,7 @@ function normalAt(H, x, z, c) {
 }
 
 // ------------------------------------------------ roads
-function extractRoads(feats, tileSize, HE, c, lms, W) {
+function extractRoads(feats, tileSize, ground, lms, W) {
   // distance to the nearest landmark pad edge-ish (centre distance minus its size), tile-local metres
   const lmNear = (x, z) => { let d = Infinity; for (const L of lms || []) if (!L.bridge) d = Math.min(d, Math.hypot(x - L.x, z - L.z) - Math.max(L.pax || L.hx, L.paz || L.hz)); return d; };
   const k = 1, lo = -W, hi = tileSize + W;
@@ -577,13 +592,13 @@ function extractRoads(feats, tileSize, HE, c, lms, W) {
       const RW = cls === 'rail' ? 15 : cls === 'motorway' || cls === 'trunk' ? 12 : cls === 'primary' || cls === 'secondary' ? 8 : 5;
       const closed = np > 4 && Math.hypot(pts[0] - pts[2 * np - 2], pts[1] - pts[2 * np - 1]) < 1.5;
       const E = RW, rawX = new Float64Array(np + 2 * E);
-      for (let i = 0; i < np; i++) rawX[E + i] = sampleWide(HE, pts[2 * i], pts[2 * i + 1], c);
+      for (let i = 0; i < np; i++) rawX[E + i] = ground(pts[2 * i], pts[2 * i + 1]);
       {
         const sdx = pts[0] - pts[2], sdz = pts[1] - pts[3], sl = Math.hypot(sdx, sdz) || 1;
         const edx = pts[2 * np - 2] - pts[2 * np - 4], edz = pts[2 * np - 1] - pts[2 * np - 3], el = Math.hypot(edx, edz) || 1;
         for (let q = 1; q <= E; q++) {
-          rawX[E - q] = closed ? rawX[E + ((np - 1 - q) % np + np) % np] : sampleWide(HE, pts[0] + sdx / sl * q * RESAMPLE, pts[1] + sdz / sl * q * RESAMPLE, c);
-          rawX[E + np - 1 + q] = closed ? rawX[E + (q % np)] : sampleWide(HE, pts[2 * np - 2] + edx / el * q * RESAMPLE, pts[2 * np - 1] + edz / el * q * RESAMPLE, c);
+          rawX[E - q] = closed ? rawX[E + ((np - 1 - q) % np + np) % np] : ground(pts[0] + sdx / sl * q * RESAMPLE, pts[1] + sdz / sl * q * RESAMPLE);
+          rawX[E + np - 1 + q] = closed ? rawX[E + (q % np)] : ground(pts[2 * np - 2] + edx / el * q * RESAMPLE, pts[2 * np - 1] + edz / el * q * RESAMPLE);
         }
       }
       const pre = new Float64Array(rawX.length + 1);
@@ -616,7 +631,7 @@ function extractRoads(feats, tileSize, HE, c, lms, W) {
                    cls: CLASS_LIST.indexOf(cls), fade: new Float32Array(np).fill(1) });
     }
   }
-  levelBridges(roads, tileSize, W);
+  levelBridges(roads, tileSize, ground);
   return roads;
 }
 
@@ -624,20 +639,33 @@ function extractRoads(feats, tileSize, HE, c, lms, W) {
 // Sampling the DEM where two pieces meet puts that joint on the valley floor and the deck dips into the gorge.
 // Instead: join the pieces into a graph, pin the real abutments (free ends on solid ground) to the terrain,
 // and solve the joints as length-weighted averages - for a simple chain that is one straight deck end to end.
-function levelBridges(roads, tileSize, W = 0) {
+// Every tile must find the same deck, or the road steps where they meet. A bridge no longer than a tile lies whole
+// inside the 3x3 tiles of every tile it touches. One longer than that is cut by them, each tile elsewhere: it is held
+// at the ground where it crosses a tile border (over water gradeSeparate then lifts it clear), which both sides know.
+function levelBridges(roads, S, ground) {
   const br = roads.filter(r => r.bridge);
   if (!br.length) return;
+  const onBorder = v => Math.abs(v - Math.round(v / S) * S) < 0.05;
   const nodes = [], nodeAt = (x, z, h) => {
     for (let i = 0; i < nodes.length; i++) if (Math.abs(nodes[i].x - x) < 1.5 && Math.abs(nodes[i].z - z) < 1.5) return i;
     nodes.push({ x, z, raw: h, edges: [], h, fixed: false });
     return nodes.length - 1;
   };
-  const pieces = br.map(r => {
-    const n = r.pts.length / 2, a = nodeAt(r.pts[0], r.pts[1], r.h[0]), b = nodeAt(r.pts[2 * n - 2], r.pts[2 * n - 1], r.h[n - 1]);
-    const L = r.len[n - 1] || 1;
-    nodes[a].edges.push([b, L]); nodes[b].edges.push([a, L]);
-    return { r, a, b };
-  });
+  // pieces between nodes: a way's ends, and where it crosses a tile border (a joined way has a vertex there)
+  const pieces = [];
+  for (const r of br) {
+    const n = r.pts.length / 2;
+    let i0 = 0, a = nodeAt(r.pts[0], r.pts[1], r.h[0]);
+    for (let i = 1; i < n; i++) {
+      if (i < n - 1 && !onBorder(r.pts[2 * i]) && !onBorder(r.pts[2 * i + 1])) continue;
+      const b = nodeAt(r.pts[2 * i], r.pts[2 * i + 1], r.h[i]);
+      if (b === a && i < n - 1) continue;
+      const L = r.len[i] - r.len[i0] || 1;
+      nodes[a].edges.push([b, L]); nodes[b].edges.push([a, L]);
+      pieces.push({ r, a, b, i0, i1: i });
+      i0 = i; a = b;
+    }
+  }
   // connected groups
   const grp = new Int32Array(nodes.length).fill(-1);
   let ng = 0;
@@ -647,15 +675,20 @@ function levelBridges(roads, tileSize, W = 0) {
     while (st.length) { const k = st.pop(); for (const [q] of nodes[k].edges) if (grp[q] < 0) { grp[q] = ng; st.push(q); } }
     ng++;
   }
-  const clipped = nd => nd.x < -W + 1 || nd.z < -W + 1 || nd.x > tileSize + W - 1 || nd.z > tileSize + W - 1;
+  const clipped = nd => nd.x < -S + 1 || nd.z < -S + 1 || nd.x > 2 * S - 1 || nd.z > 2 * S - 1;
   for (let gi = 0; gi < ng; gi++) {
-    const ns = nodes.filter((_, i) => grp[i] === gi), ends = ns.filter(nd => nd.edges.length === 1);
+    const ns = nodes.filter((_, i) => grp[i] === gi);
+    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+    for (const nd of ns) { x0 = Math.min(x0, nd.x); x1 = Math.max(x1, nd.x); z0 = Math.min(z0, nd.z); z1 = Math.max(z1, nd.z); }
+    if (x1 - x0 > S || z1 - z0 > S) for (const nd of ns) if (onBorder(nd.x) || onBorder(nd.z)) {
+      let h = 0; for (const [dx, dz] of [[0, 0], [15, 0], [-15, 0], [0, 15], [0, -15]]) h += ground(nd.x + dx, nd.z + dz) / 5;
+      nd.h = h; nd.fixed = true;
+    }
+    const ends = ns.filter(nd => nd.edges.length === 1);
     const solid = ends.filter(nd => !clipped(nd));
     let top = -Infinity; for (const nd of solid) top = Math.max(top, nd.raw);
     if (!solid.length) for (const nd of ends) top = Math.max(top, nd.raw);
-    // ends inside the window are abutments. An end cut off at the window edge (a long viaduct running on) is held
-    // at the ground there too: the deck then depends only on what's nearby, so neighbouring tiles - whose windows
-    // cut it in different places - still agree where it crosses their border
+    // free ends are abutments, or lie where the 3x3 tiles cut a long bridge, a tile away from this one
     for (const nd of ends) nd.fixed = true;
     if (!ns.some(nd => nd.fixed)) { for (const nd of ns) { nd.h = top; } continue; }
     for (const nd of ns) if (!nd.fixed) nd.h = top;
@@ -666,9 +699,9 @@ function levelBridges(roads, tileSize, W = 0) {
       nd.h = sh / sw;
     }
   }
-  for (const { r, a, b } of pieces) {
-    const n = r.pts.length / 2, L = r.len[n - 1] || 1, ha = nodes[a].h, hb = nodes[b].h;
-    for (let i = 0; i < n; i++) r.h[i] = ha + (hb - ha) * r.len[i] / L;
+  for (const { r, a, b, i0, i1 } of pieces) {
+    const L = r.len[i1] - r.len[i0] || 1, ha = nodes[a].h, hb = nodes[b].h;
+    for (let i = i0; i <= i1; i++) r.h[i] = ha + (hb - ha) * (r.len[i] - r.len[i0]) / L;
   }
 }
 
@@ -2322,7 +2355,20 @@ function poiType(p) {
 const LANDUSE_TYPE = { hospital: 'hospital', school: 'school', university: 'school', college: 'school', kindergarten: 'school', industrial: 'warehouse',
   railway: 'warehouse', garages: 'shed', commercial: 'com', retail: 'shop', residential: 'res', cemetery: 'church', military: 'warehouse', farmyard: 'barn' };
 
-function buildBuildings(layers, usa, H, c, tileSize, lms) {
+// USA Structures was traced from aerial photos, and some of its footprints are bridge decks: built, they put walls and
+// a roof over the road. Counted over 60 footprints a bridge passes through (30 bridges of the Plains, 8 city centres):
+// deck covers at most 0.1 of the real buildings (0.35 of one rail terminal), and more than 0.4 of most false ones; the
+// false ones below that all have no known use in the data ("Unclassified").
+function isBridgeDeck(ring, occ, bridges) {
+  let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity, deck = 0;
+  for (let i = 0; i < ring.length; i += 2) { x0 = Math.min(x0, ring[i]); x1 = Math.max(x1, ring[i]); z0 = Math.min(z0, ring[i + 1]); z1 = Math.max(z1, ring[i + 1]); }
+  for (const r of bridges) for (let i = 0; i < r.pts.length / 2 - 1; i++) {
+    const x = (r.pts[2 * i] + r.pts[2 * i + 2]) / 2, z = (r.pts[2 * i + 1] + r.pts[2 * i + 3]) / 2;
+    if (x > x0 && x < x1 && z > z0 && z < z1 && pointInRing(x, z, ring)) deck += (r.len[i + 1] - r.len[i]) * 2 * r.hw;
+  }
+  return deck > (occ === 'Unclassified' ? 0.12 : 0.4) * Math.abs(ringArea(ring));
+}
+function buildBuildings(layers, usa, H, c, tileSize, lms, bridges = []) {
   const osmLayer = layers && layers.building;
   const list = [];
   const S = tileSize, inTile = (x, z) => x >= 0 && x < S && z >= 0 && z < S;
@@ -2358,6 +2404,7 @@ function buildBuildings(layers, usa, H, c, tileSize, lms) {
       const occ = String(u.props.OCC_CLS || ''), out = u.props.OUTBLDG ? 1 : 0;
       const hit = cands.find(b => pointInRing(cx, cz, list[b].ring));
       if (hit !== undefined) { if (!list[hit].occ) list[hit].occ = occ; continue; }   // OSM shape, USA use class
+      if (isBridgeDeck(u.ring, occ, bridges)) continue;
       const h = u.props.HEIGHT > 2 ? u.props.HEIGHT : 0;
       list.push({ ring: u.ring, holes: [], h, minH: 0, colour: null, src: 'usa', occ, out });
     }
@@ -2954,7 +3001,7 @@ onmessage = async e => {
     // both the reference heights and the terrain itself (the terrain copy used to be taken before the pads)
     if (lms) { padLandmarks(HE, lms, c, wm, GE, ME); H0.set(cropHeights(HE)); H.set(H0); }
     const W = Math.min((ME - 2) * c, 520), nbs = await nbP;   // ~520 m: longer than any ramp or junction blend
-    const allRoads = layers && layers.transportation ? extractRoads(gatherRoadLines(nbs || [null, null, null, null, vt, null, null, null, null], tileSize, W), tileSize, HE, c, lms, W) : [];
+    const allRoads = layers && layers.transportation ? extractRoads(gatherRoadLines(nbs || [null, null, null, null, vt, null, null, null, null], tileSize, W), tileSize, groundSampler(HE, await neighbourDems(tx, ty), c), lms, W) : [];
     const conn0 = allRoads.length ? connectRoads(allRoads) : { junctions: [], stops: [], rings: [] };
     gradeSeparate(allRoads, layers ? wideWater(nbs || [null, null, null, null, vt, null, null, null, null], HE, c, tileSize) : null, c);
     levelTunnels(allRoads, tileSize, W);
@@ -2980,7 +3027,7 @@ onmessage = async e => {
     const water = wm ? buildWater(wm, H, infl, c) : null;
     ctx = { infl, isW: water ? water.isW : null };
     const terrain = buildTerrain(H, infl, lod, c, tx, ty, ox, oz);
-    if (lod === 1) bctx = { layers, H: new Float32Array(H), usaP };
+    if (lod === 1) bctx = { layers, H: new Float32Array(H), usaP, bridges: allRoads.filter(r => r.bridge) };
     const roadMesh = roads.length ? buildRoads(roads, H, c, tileSize) : null;
     const structures = layers ? buildStructures(roads, layers.waterway, H, c, tileSize, lms) : null;
     const segs = buildSegs(roads);
@@ -2998,7 +3045,7 @@ onmessage = async e => {
   }
   if (bctx && !photoOnly) {
     try {
-      const b = buildBuildings(bctx.layers, await bctx.usaP, bctx.H, c, tileSize, lms);
+      const b = buildBuildings(bctx.layers, await bctx.usaP, bctx.H, c, tileSize, lms, bctx.bridges);
       if (b) postMessage({ type: 'buildings', id, tx, ty, ...b }, [...(b.mesh ? Object.values(b.mesh).map(a => a.buffer) : []), b.foot.buffer, b.footOff.buffer]);
     } catch (err) { postMessage({ type: 'log', msg: 'buildings failed ' + err }); }
   }
