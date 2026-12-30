@@ -1,8 +1,9 @@
 # Atmos-WRF's minimum PC, checked by Setup.cmd before anything is downloaded: Windows, 8 GB of memory
 # and an NVIDIA graphics card of the GTX 10 series (Pascal) or newer with 4 GB of its own memory; without such a
 # card, a processor strong enough for the CPU backend (8 cores with AVX2) and 16 GB of memory.  Prints what it
-# found; exit 0: the GPU backend, 2: the CPU backend only, 1: neither.  "-Cpu": only the CPU backend is wanted.
-param([switch]$Cpu)
+# found; exit 0: the GPU backend, 2: the CPU backend only, 1: neither.  "-Cpu": only the CPU backend is wanted;
+# "-Amd": a Radeon is wanted (exit 2 as well: Setup.cmd then asks AMD's own runtime about the card).
+param([switch]$Cpu, [switch]$Amd)
 $ErrorActionPreference = 'SilentlyContinue'
 $MinRamGB = 8
 $MinVramMiB = 3900          # a 4 GB card reports 4,040-4,096 MiB
@@ -92,14 +93,20 @@ if (-not $good) {
     }
 }
 
+$radeon = Get-CimInstance Win32_VideoController | Where-Object { $_.Name -match 'Radeon|AMD' } | Select-Object -First 1
+
 Write-Host ''
 $mode = 'none'
 if (-not $fails) {
-    if ($good -and -not $Cpu) { $mode = 'gpu' } elseif (-not $cpuFails) { $mode = 'cpu' }
+    if ($good -and -not $Cpu) { $mode = 'gpu' } elseif ($Amd -and $radeon) { $mode = 'amd' } elseif (-not $cpuFails) { $mode = 'cpu' }
 }
 if ($mode -eq 'gpu') {
     Write-Host ('This PC can run Atmos-WRF on its graphics card (' + ($good | Select-Object -First 1).Name + ').') -ForegroundColor Green
     exit 0
+}
+if ($mode -eq 'amd') {
+    Write-Host ('This PC has an AMD graphics card (' + $radeon.Name + '). Support for it is experimental.') -ForegroundColor Green
+    exit 2
 }
 if ($mode -eq 'cpu') {
     if (-not $Cpu) { foreach ($m in $gpuFails) { Write-Host ('  - ' + $m) } }

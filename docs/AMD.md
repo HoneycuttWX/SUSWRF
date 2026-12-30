@@ -3,6 +3,7 @@
 | Your system | What runs the model | Status |
 |---|---|---|
 | Windows, started with `Atmos-WRF.cmd` | The processor (CPU) | Works, much slower than an NVIDIA card |
+| Windows, after `Setup.cmd amd` | The AMD card, through HIP | Experimental, not yet tried on a real card |
 | Windows 11 with WSL2 | The AMD card, through ROCm | Experimental, not yet tried on a real card |
 | Linux (x86_64) | The AMD card, through ROCm | Experimental, not yet tried on a real card |
 
@@ -10,7 +11,7 @@ This page is about AMD graphics cards. An AMD Ryzen processor with an NVIDIA car
 
 ## Windows: run on the processor
 
-The model's GPU code goes through CuPy, and CuPy has no AMD build for Windows. Atmos-WRF therefore uses the CPU.
+Atmos-WRF uses the processor on a PC without an NVIDIA card, unless you set up the AMD card as described below.
 
 You need a processor with 8 or more cores and AVX2, and 16 GB of memory.
 
@@ -19,6 +20,27 @@ You need a processor with 8 or more cores and AVX2, and 16 GB of memory.
 3. Use a 2-3 km grid. The first run also spends a few minutes compiling the model.
 
 The physics suites are not used on the CPU. A run takes the built-in core instead.
+
+## Windows: try the AMD card
+
+This is new. Every part that can be tested without an AMD card was tested, but nobody has reported a run on a real one.
+
+You need an RX 5000 or newer, AMD's current driver, and several GB of free disk space. Some laptop graphics work too.
+
+1. Unpack the zip to a short path, for example `C:\Atmos-WRF`.
+2. Close Atmos-WRF if it is open. Open the folder in Explorer, type `cmd` in the address bar and press Enter.
+3. Run `Setup.cmd amd`. It downloads AMD's packages from AMD, then tests the card. If the test fails, it sets up the
+   processor instead.
+4. Start `Atmos-WRF.cmd`. The header shows your card's name and `(HIP)`. The first run spends several minutes compiling
+   the model.
+
+Compare your first storms with the same storms on the processor (`Atmos-WRF.cmd --backend cpu`) before you rely on them.
+
+| Problem | What to do |
+|---|---|
+| Setup asks for the Visual C++ runtime | Install it from the Microsoft link that setup prints, then run `Setup.cmd amd` again. |
+| Setup chose the wrong card | Setup lists the cards with their numbers. Run `setx ARHTMODELVIEWER_HIP_DEVICE 1` with the number you want, open a new window and run `Setup.cmd amd` again. |
+| You want to go back to the processor | Run `Setup.cmd cpu`. It removes AMD's packages. |
 
 ## WSL2 or Linux: run on the AMD card
 
@@ -182,6 +204,7 @@ Please report successes as well as failures.
 
 - **With the script:** send your card's model and everything the script printed. If the card failed the test, also send
   `amd-test.json` and `amd-test.log`. The script prints the folder they are in.
+- **Windows:** send your card's model, your driver version and everything `Setup.cmd amd` or the start window printed.
 - **Set up by hand:** send your card's model, your ROCm version, the output of `gpuwm doctor --backend amd --json`, and
   the text in the terminal.
 

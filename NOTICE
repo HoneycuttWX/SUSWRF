@@ -18,6 +18,12 @@ Map and ground data in data/ (each folder's SOURCES.md has the details and downl
 - MODIS land use (WRF's WPS_GEOG modis_landuse_20class_30s, NCAR / UCAR; NASA MODIS data, free of restrictions).
 - Iowa Environmental Mesonet station list (Iowa State University).
 
+The backend for AMD cards on Windows:
+- arhtmodelviewer/hip/cupy-hip: CuPy 14.2.0 (MIT License, (c) Preferred Networks, Inc. and Preferred Infrastructure,
+  Inc.), built for AMD HIP on Windows. The Windows changes (cupy-14.2.0-hip-windows.patch) and the built files come from
+  the AMD version of ARHT-MODEL Viewer 3.0, which also showed the way for the setup in arhtmodelviewer/hip.
+- AMD's HIP runtime, compiler and libraries (not included) are downloaded from AMD by "Setup.cmd amd".
+
 Map tiles fetched while running (not included; attribution is drawn on the map):
 
 - OpenStreetMap tiles, (c) OpenStreetMap contributors (ODbL), tile.openstreetmap.org under its tile usage policy.

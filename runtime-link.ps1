@@ -33,7 +33,10 @@ function Unlink($p) { [IO.Directory]::Delete($p) }          # removes a junction
 # --- the packages this version needs, and whether setup installed exactly those
 function PackagesHash {
     $text = ''
-    foreach ($f in 'requirements.txt', 'requirements-cpu.txt', 'constraints.txt') {
+    $files = @('requirements.txt', 'requirements-cpu.txt', 'constraints.txt')
+    # a Radeon's lists only where they are in use: they must not send every other PC through setup again
+    if (Test-Path -LiteralPath (Join-Path $local 'venv\Lib\site-packages\_rocm_sdk_core')) { $files += 'requirements-amd.txt', 'requirements-rocm.txt' }
+    foreach ($f in $files) {
         $p = Join-Path $Project $f
         if (Test-Path -LiteralPath $p) { $text += (Get-Content -LiteralPath $p -Raw) }
     }

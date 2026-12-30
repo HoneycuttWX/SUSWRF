@@ -1,0 +1,9 @@
+# Atmos-WRF on a Radeon in Windows (arhtmodelviewer\hip), installed into runtime\venv by "Setup.cmd amd".
+# ArWen's model without the CUDA extra.  CuPy's HIP build comes with the viewer and needs fastrlock; AMD's own
+# packages are in requirements-rocm.txt.
+gpuwm==3.1.2
+fastrlock==0.8.4
+# Reads NOAA's HRRR model data (GRIB2) for the Weather tab's HRRR source; its decoder library is bundled.
+eccodes==2.50.0
+# Reads ERA5 files; ArWen no longer installs it from 3.1.2 on.
+netCDF4==1.7.5

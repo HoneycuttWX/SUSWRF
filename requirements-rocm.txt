@@ -1,0 +1,9 @@
+# AMD's HIP runtime, compiler and math libraries for Windows (HIP 7.16), from AMD's package index:
+# https://stable.repo.amd.com/rocm/whl-next/
+# arhtmodelviewer.hip.install installs these, with the card's chip for {gfx}.  CuPy's HIP build
+# (arhtmodelviewer\hip\cupy-hip) is built against exactly this release.
+rocm-sdk-core==10.1.0
+rocm-sdk-libraries==10.1.0
+rocm-sdk-device-{gfx}==10.1.0
+# only for the headers CuPy's kernels include; removed again after they are copied
+rocm-sdk-devel==10.1.0

@@ -1,4 +1,4 @@
-"""Which processor runs the model: a GPU through CuPy (NVIDIA's CUDA, or AMD's ROCm on Linux / WSL2) or the CPU.
+"""Which processor runs the model: a GPU through CuPy (NVIDIA's CUDA, or AMD's HIP / ROCm) or the CPU.
 
 Chosen once per process, before ArWen or CuPy is imported, from ``ARHTMODELVIEWER_BACKEND``
 (``python -m arhtmodelviewer serve --backend ...`` sets it):
@@ -6,13 +6,13 @@ Chosen once per process, before ArWen or CuPy is imported, from ``ARHTMODELVIEWE
 - ``cuda``: CuPy and NVIDIA's CUDA, exactly as before the CPU backend existed;
 - ``cpu``: the processor (:mod:`arhtmodelviewer.cpu`): ``import cupy`` finds the viewer's CPU
   stand-in, which runs ArWen's own CUDA kernels compiled for the CPU;
-- ``auto`` (default): ``cuda`` when CuPy is installed and Windows has an NVIDIA driver, ``cpu``
-  otherwise.
+- ``hip``: a Radeon on Windows (:mod:`arhtmodelviewer.hip`), once ``Setup.cmd amd`` has installed AMD's packages;
+- ``auto`` (default): ``cuda`` when CuPy is installed and Windows has an NVIDIA driver, ``hip`` when it has none and
+  AMD's packages are installed, ``cpu`` otherwise.
 
-AMD GPUs: CuPy's ROCm build (Linux, or WSL2 on a Radeon that AMD's WSL driver supports) runs the same raw CUDA
+AMD GPUs on Linux: CuPy's ROCm build (Linux, or WSL2 on a Radeon that AMD's WSL driver supports) runs the same raw CUDA
 kernels through HIP; ``cuda`` is then that build (``cp.cuda.runtime.is_hip``), and hip_compat() selects ArWen's own
-AMD backend, which translates the kernels.  There is no ROCm build of CuPy for Windows: an AMD card there runs the
-model on the CPU (docs/AMD.md).
+AMD backend, which translates the kernels.  ``hip`` uses the same ArWen backend (docs/AMD.md).
 """
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ import sys
 from pathlib import Path
 
 ENV = "ARHTMODELVIEWER_BACKEND"
-CHOICES = ("auto", "cuda", "cpu")
+CHOICES = ("auto", "cuda", "hip", "cpu")
 NAME: str | None = None          # the active backend once activate() ran
 
 
@@ -59,6 +59,10 @@ def resolve(requested: str | None = None) -> str:
         return want
     if importlib.util.find_spec("cupy") is not None and (_nvidia_driver() or _rocm()):
         return "cuda"
+    if not _nvidia_driver():
+        from . import hip
+        if hip.available():
+            return "hip"
     return "cpu"
 
 
@@ -76,9 +80,12 @@ def activate(requested: str | None = None) -> str:
         if shim not in sys.path:
             sys.path.insert(0, shim)
         cpu.no_gpu_images()
+    elif name == "hip":
+        from . import hip
+        hip.activate()
     NAME = name
     os.environ[ENV] = name                 # child processes (the server's engine) follow
-    if name == "cuda" and _rocm():
+    if name == "hip" or (name == "cuda" and _rocm()):
         hip_compat()
     return name
 
@@ -138,7 +145,7 @@ def describe() -> str:
     try:
         import cupy as cp
         name = cp.cuda.runtime.getDeviceProperties(cp.cuda.Device().id)["name"]
-        api = "ROCm" if getattr(cp.cuda.runtime, "is_hip", False) else "CUDA"
+        api = "HIP" if NAME == "hip" else "ROCm" if getattr(cp.cuda.runtime, "is_hip", False) else "CUDA"
         return (name.decode() if isinstance(name, bytes) else str(name)) + f" ({api})"
     except Exception:                       # noqa: BLE001 - no card to ask
         return "NVIDIA GPU (CUDA)"
@@ -147,8 +154,10 @@ def describe() -> str:
 def note() -> str | None:
     """Why the model runs where it does, when that is not what the user may expect (shown in the Log)."""
     if is_cpu() and amd_on_windows():
-        return ("an AMD GPU is installed, but CuPy has no ROCm build for Windows, so the model runs on the CPU; "
-                "for the GPU, run it under WSL2 or Linux with ROCm and CuPy for ROCm (docs/AMD.md)")
+        return ("an AMD GPU is installed, but the model runs on the CPU; to try the GPU, which is experimental, "
+                "close the viewer and run \"Setup.cmd amd\" (docs/AMD.md)")
+    if NAME == "hip":
+        return "AMD graphics cards on Windows are experimental: compare a run with one on the CPU before you rely on it"
     return None
 
 

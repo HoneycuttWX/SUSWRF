@@ -5,7 +5,9 @@ rem builds the runtime's venv at the versions in constraints.txt (one runtime fo
 rem %LOCALAPPDATA%\ARHT-MODEL\runtime: a new version only installs what it changed):
 rem   - with an NVIDIA card: ArWen's GPU core, CuPy and CUDA 12 (requirements.txt, about 3 GB), then a GPU test;
 rem   - without one (AMD, Intel, no graphics card), or "Setup.cmd cpu": ArWen on the processor
-rem     (requirements-cpu.txt, about 0.4 GB), then a CPU test.
+rem     (requirements-cpu.txt, about 0.4 GB), then a CPU test;
+rem   - "Setup.cmd amd", with a Radeon: ArWen (requirements-amd.txt) and AMD's packages (requirements-rocm.txt),
+rem     then a test on the card; the processor if it fails.
 rem Then the Thompson, Jensen-ISHMAEL microphysics lookup tables (~1.7 GB, GPU only: the CPU backend runs without them);
 rem "Setup.cmd tempo" also gets TEMPO's (~930 MB).  Running it again only fetches what is missing.
 rem "Atmos-WRF.cmd" runs this by itself on the first start.
@@ -27,10 +29,16 @@ set "TEMPO="
 if /i "%~1"=="tempo" set "TEMPO=--tempo"
 if /i "%~2"=="tempo" set "TEMPO=--tempo"
 if defined ASKED set "BACKEND=cpu"
+rem --- "Setup.cmd amd": a Radeon (experimental, arhtmodelviewer\hip). Set up for one before: an update keeps it, "Setup.cmd cpu" ends it
+set "AMD="
+if /i "%~1"=="amd" set "AMD=1"
+if /i "%~2"=="amd" set "AMD=1"
+if not defined ASKED for %%d in ("%SB_DIR%runtime" "%ARHTMODELVIEWER_RUNTIME%" "%LOCALAPPDATA%\ARHT-MODEL\runtime") do if exist "%%~d\venv\Lib\site-packages\_rocm_sdk_libraries\" set "AMD=1"
 
 rem --- the minimum PC (syscheck.ps1): Windows, 8 GB of memory and an NVIDIA GTX 10 series or newer with 4 GB;
 rem     without one, the CPU backend on 8+ cores with AVX2 and 16 GB (exit 2); else it stops here (exit 1)
 set "CHK="
+if defined AMD set "CHK=-Amd"
 if defined ASKED set "CHK=-Cpu"
 powershell -NoProfile -ExecutionPolicy Bypass -File "%SB_DIR%syscheck.ps1" %CHK%
 if errorlevel 2 set "BACKEND=cpu"
@@ -57,6 +65,7 @@ set "RT="
 for /f "usebackq delims=" %%r in (`powershell -NoProfile -ExecutionPolicy Bypass -File "%SB_DIR%runtime-link.ps1" -Project "%SB_DIR%."`) do set "RT=%%r"
 if not defined RT goto :rtfail
 if not exist "%RT%\" goto :rtfail
+if defined AMD if "%BACKEND%"=="cpu" set "BACKEND=amd"
 powershell -NoProfile -Command "exit $env:RT.Length"
 if errorlevel 93 goto :toolongrt
 
@@ -67,12 +76,15 @@ if exist "%RT%\venv\Scripts\python.exe" (
 )
 if "%BACKEND%"=="cuda" (
   echo First-time setup: this downloads about 3.7 GB ^(ArWen, CuPy, CUDA 12, microphysics tables^) and takes 5-25 minutes.
+) else if "%BACKEND%"=="amd" (
+  echo First-time setup for an AMD Radeon ^(experimental^): this downloads several GB ^(ArWen, AMD's HIP runtime and
+  echo libraries, microphysics tables^). It uses the graphics card only if a test on it passes.
 ) else (
   if defined ASKED echo Setting up the CPU backend: the viewer will run ArWen on the processor. That works,
   if not defined ASKED echo No suitable NVIDIA graphics card: the viewer will run ArWen on the processor ^(CPU^). That works,
   echo but it is much slower than an NVIDIA card: use 2-3 km grids. First-time setup downloads about
   echo 0.4 GB ^(ArWen and a C++ compiler^) and takes 3-10 minutes.
-  if not defined ASKED if exist "%SystemRoot%\System32\amdhip64*.dll" echo An AMD graphics card was found: CuPy has no ROCm build for Windows, so the GPU cannot run the model here. For it, see docs\AMD.md ^(WSL2 or Linux^).
+  if not defined ASKED if exist "%SystemRoot%\System32\amdhip64*.dll" echo An AMD graphics card was found. To try it, which is experimental, run "Setup.cmd amd" ^(docs\AMD.md^).
 )
 echo.
 
@@ -100,6 +112,7 @@ rem pip's download cache stays in the runtime (shared by every version), not in 
 set "PIP_CACHE_DIR=%RT%\cache\pip"
 "%RT%\venv\Scripts\python.exe" -m pip install --upgrade pip || goto :fail
 if "%BACKEND%"=="cpu" goto :installcpu
+if "%BACKEND%"=="amd" goto :installamd
 echo Installing ArWen ^(gpuwm^), CuPy and CUDA 12 ...
 "%RT%\venv\Scripts\python.exe" -m pip install -r requirements.txt -c constraints.txt || goto :fail
 
@@ -107,6 +120,7 @@ echo.
 echo Testing the GPU ...
 "%RT%\venv\Scripts\python.exe" -c "import warnings; warnings.filterwarnings('ignore', message='CUDA path'); import cupy as cp; x = cp.arange(1000000, dtype=cp.float32); assert float((x * 2).sum()) > 0; print('GPU OK:', cp.cuda.runtime.getDeviceProperties(0)['name'].decode())" || goto :gpufail
 
+:tables
 rem --- microphysics lookup tables into runtime\tables (gpuwm checks each file's SHA-256); without them
 rem     runs still work, on the built-in core with Milbrandt-Yau
 echo.
@@ -116,7 +130,33 @@ if defined TABLESFAILED echo The tables did not all download ^(see above^). The 
 if defined TABLESFAILED echo run Setup.cmd again later to fetch the rest.
 goto :done
 
+:installamd
+echo Installing ArWen ^(gpuwm^) for the AMD graphics card ...
+"%RT%\venv\Scripts\python.exe" -m pip install -r requirements-amd.txt -c constraints.txt || goto :fail
+rem the processor's packages too: the viewer can then always run, with "--backend cpu"
+"%RT%\venv\Scripts\python.exe" -m pip install -r requirements-cpu.txt -c constraints.txt || goto :fail
+set "ARHTMODELVIEWER_BACKEND=cpu"
+"%RT%\venv\Scripts\python.exe" -m arhtmodelviewer.hip.install
+if errorlevel 2 goto :amdnone
+if errorlevel 1 goto :fail
+echo.
+echo Testing the graphics card ^(compiles the first kernels^) ...
+set "ARHTMODELVIEWER_BACKEND=hip"
+"%RT%\venv\Scripts\python.exe" -m arhtmodelviewer.hip.selftest || goto :amdfail
+set "ARHTMODELVIEWER_BACKEND="
+goto :tables
+
+:amdfail
+echo.
+echo The test on the AMD graphics card failed ^(see above^). Please send those lines to the developer.
+:amdnone
+echo The viewer is set up for the processor instead.
+set "BACKEND=cpu"
+
 :installcpu
+rem AMD's packages would make the viewer choose the Radeon again
+if exist "%RT%\venv\Lib\site-packages\_rocm_sdk_core" set "ARHTMODELVIEWER_BACKEND=cpu"
+if exist "%RT%\venv\Lib\site-packages\_rocm_sdk_core" "%RT%\venv\Scripts\python.exe" -m arhtmodelviewer.hip.install --remove || goto :fail
 echo Installing ArWen ^(gpuwm^) and the C++ compiler for the CPU backend ...
 "%RT%\venv\Scripts\python.exe" -m pip install -r requirements-cpu.txt -c constraints.txt || goto :fail
 echo.
