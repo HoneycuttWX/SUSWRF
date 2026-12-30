@@ -21,28 +21,63 @@ You need a processor with 8 or more cores and AVX2, and 16 GB of memory.
 
 The physics suites are not used on the CPU. A run takes the built-in core instead.
 
-## Windows: try the AMD card
+## Windows: run on the AMD card
 
-This is new. One tester has run a simulation on a Radeon this way. The results have not been compared with an NVIDIA
-card's or the processor's.
+This is experimental. One tester has run a simulation on a Radeon this way. Nobody has compared the results with an
+NVIDIA card's or the processor's yet.
 
-You need an RX 5000 or newer, AMD's current driver, and several GB of free disk space. Some laptop graphics work too.
+### What you need
 
-1. Unpack the zip to a short path, for example `C:\Atmos-WRF`.
-2. Close Atmos-WRF if it is open. Open the folder in Explorer, type `cmd` in the address bar and press Enter.
-3. Run `Setup.cmd amd`. It downloads AMD's packages from AMD, then tests the card. If the test fails, it sets up the
-   processor instead.
-4. Start `Atmos-WRF.cmd`. The header shows your card's name and `(HIP)`. The first run spends several minutes compiling
-   the model.
+- A Radeon RX 5000 or newer. The Radeon 680M, 760M and 780M and the graphics of Ryzen AI processors may also work.
+- AMD's current driver, from [AMD's support page][amd-driver].
+- Several GB of free disk space. AMD's packages are a download of 1.2 to 1.5 GB, depending on your card. The model and
+  its tables come on top of that.
+- No NVIDIA card in the same PC. Atmos-WRF would use that one first.
 
-Compare your first storms with the same storms on the processor (`Atmos-WRF.cmd --backend cpu`) before you rely on them.
+This version includes compiled CuPy files from the AMD version of ARHT-MODEL Viewer 3.0. They have not been rebuilt or
+checked independently. Use it only if you accept that.
+
+### Set it up
+
+1. Download the [AMD test version][amd-zip]. The normal releases do not include `Setup.cmd amd` yet.
+2. Unpack it to a new folder with a short path, for example `C:\SUSWRF-AMD`. Do not unpack it over your normal copy.
+3. Close Atmos-WRF if it is open.
+4. Open the new folder in Explorer, type `cmd` in the address bar and press Enter.
+5. Run `set ARHTMODELVIEWER_NO_UPDATE=1`. Without it, the next normal release replaces this test version.
+6. Run `Setup.cmd amd`. It lists your cards, installs AMD's packages and tests the card. If the test passes, it prints
+   `GPU OK`. If the test fails, it sets up the processor instead.
+7. Run `Atmos-WRF.cmd` in the same window. The header shows your card's name and `(HIP)`.
+
+Start with a small storm on a 1 km grid. The first run spends several minutes compiling the model.
+
+Next time, open `cmd` in the folder again and repeat steps 5 and 7.
+
+This version shares its installed packages with your normal copy of Atmos-WRF. Your normal copy then uses the processor.
+`Setup.cmd cpu` removes AMD's packages.
+
+### Check the results
+
+Before you rely on the AMD card, compare one storm with the processor. The two use different settings unless you change
+them: the processor starts on a 3 km grid, and it always uses the built-in core instead of a physics suite.
+
+1. On the AMD card, choose the 3 km grid and set **Physics package** to **Built-in core**. Run the storm.
+2. Close Atmos-WRF and start it with `Atmos-WRF.cmd --backend cpu`. Run the same storm with the same settings.
+3. Compare both at the same model time. Small differences are normal. The storms should look alike.
+
+This does not test the physics suites, because they do not run on the processor. To check those, compare with somebody
+who has an NVIDIA card.
+
+### If something goes wrong in Windows
 
 | Problem | What to do |
 |---|---|
 | Setup asks for the Visual C++ runtime | Install it from the Microsoft link that setup prints, then run `Setup.cmd amd` again. |
+| `No Radeon that AMD supports for this answered` | Update AMD's driver, restart the PC and run `Setup.cmd amd` again. Cards older than the RX 5000 series do not work. |
 | Setup chose the wrong card | Setup lists the cards with their numbers. Run `setx ARHTMODELVIEWER_HIP_DEVICE 1` with the number you want, open a new window and run `Setup.cmd amd` again. |
-| Setup says some tables did not download | Runs still work. The physics options that need those tables do not. Run `Setup.cmd amd` again to fetch the rest. |
-| You want to go back to the processor | Run `Setup.cmd cpu`. It removes AMD's packages. |
+| `Could not find module ... libamdhip64.so` while setup makes the Thompson tables | You have the first test version. Download the newest one and run `Setup.cmd amd` again. |
+| `The tables did not all download` | Runs still work, except with the physics options that need those tables. Run `Setup.cmd amd` again to fetch the rest. |
+| The header says CPU | Run `Setup.cmd amd` again and read the lines about the card's test. |
+| You want to go back to the processor | Run `Setup.cmd cpu`. |
 
 ## WSL2 or Linux: run on the AMD card
 
@@ -78,7 +113,7 @@ On other Linux versions, install ROCm 7.2.4 and Python 3.12, 3.13 or 3.14 yourse
 ### Before you start by hand
 
 Expect to troubleshoot. ArWen, the model core, has been run by its authors on one AMD card, a data-center MI300X
-on Linux. Its guide does not cover WSL. Nobody has reported running Atmos-WRF itself on an AMD card yet.
+on Linux. Its guide does not cover WSL. Nobody has reported running Atmos-WRF on an AMD card in WSL2 or Linux yet.
 
 ### 1. Check your card and system
 
@@ -197,7 +232,7 @@ python -m arhtmodelviewer serve 8830 --no-browser --backend cuda
 
 ## Known limits
 
-- **Results** may differ slightly from an NVIDIA card's.
+- **Results** may differ slightly from an NVIDIA card's. In Windows, nobody has compared them yet.
 - **One card only.** ArWen has not qualified AMD runs across several cards.
 
 ## Reporting a problem
@@ -207,11 +242,15 @@ Please report successes as well as failures.
 - **With the script:** send your card's model and everything the script printed. If the card failed the test, also send
   `amd-test.json` and `amd-test.log`. The script prints the folder they are in.
 - **Windows:** send your card's model, your driver version and everything `Setup.cmd amd` or the start window printed.
+  If it works, also send how long a 1 km storm took, and the two pictures from
+  [the comparison](#check-the-results).
 - **Set up by hand:** send your card's model, your ROCm version, the output of `gpuwm doctor --backend amd --json`, and
   the text in the terminal.
 
 More detail: ArWen's [AMD backend guide][arwen-amd].
 
+[amd-driver]: https://www.amd.com/support
+[amd-zip]: https://github.com/HoneycuttWX/SUSWRF/archive/refs/heads/amd-windows.zip
 [newest]: https://github.com/HoneycuttWX/SUSWRF/releases/latest
 [wsl-matrix]: https://rocm.docs.amd.com/projects/radeon-ryzen/en/latest/docs/compatibility/compatibilityrad/wsl/wsl_compatibility.html
 [wsl-guide]: https://rocm.docs.amd.com/projects/radeon-ryzen/en/latest/docs/install/installrad/wsl/howto_wsl.html
