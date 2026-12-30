@@ -1,5 +1,15 @@
 # 3.5.4.8 | Cleaner clouds and real sunsets
 
+### Runs
+
+- "Follows the storms" now works from the start of a run with a physics package or with terrain on. The domain used to move at the Bunkers speed instead.
+- You can now choose the grid motion with a physics package that has surface physics. It moves the domain.
+
+### Main page
+
+- The map and speed menus open with the same animation as the Layers menu.
+- Menus you can't use right now are dimmed.
+
 ### Chase mode
 
 - Clouds have far less grain. With temporal clouds on, close cloud edges came out clean in the test views. With them off, a faint trace is left.
@@ -7,12 +17,16 @@
 - After sunset the sky goes from orange through pink to purple. It used to go straight to black.
 - The sun sets fully. It used to stop 2 degrees above the horizon.
 - The ground gets darker at dusk. It used to stay lit as if by day.
+- Some bridges had walls and a roof over the road. They are gone.
+- Long bridges no longer have a step in the road where two pieces of the map meet.
 
 ### Known limits
 
 - Clouds take more graphics card time, most of all right beside a cloud edge. On an RTX 4070 Ti at 2560x1440 with temporal clouds on, it was about 0.5 to 2.5 ms more a frame.
 - Right under a storm after sunset it is very dark.
-- This was tested on one PC, with the test drive storm and with still views of recorded storms. It was not tested in a full chase of a recorded run or with several players.
+- The clouds were tested on one PC, with the test drive storm and with still views of recorded storms. They were not tested in a full chase of a recorded run or with several players.
+- "Follows the storms" was tested in runs of 20 to 25 model minutes, not in long ones.
+- Bridges longer than about 2 km can still rise and dip gently. Outside the US, a long bridge in a dense city can still have a small step.
 
 # 3.5.4.7 | Fourteen bug fixes
 
