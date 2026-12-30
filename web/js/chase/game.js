@@ -434,7 +434,7 @@ const Chase = (() => {
     if (vs.sunMode === 'manual' || !k.real) { az = vs.sunAz * Math.PI / 180; el = vs.sunH * Math.PI / 180; }
     else {
       const s = sunAt(k.ms, k.lat, k.lon);
-      az = s.az; el = Math.max(s.el, 0.035);
+      az = s.az; el = Math.max(s.el, -0.16);     // (down to the end of twilight, dayK 0: held 2 degrees up, a set sun went on lighting the clouds)
     }
     return [Math.sin(az) * Math.cos(el), Math.cos(az) * Math.cos(el), Math.sin(el)];
   }
