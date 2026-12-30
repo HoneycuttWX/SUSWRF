@@ -1,3 +1,19 @@
+# 3.5.4.8 | Cleaner clouds and real sunsets
+
+### Chase mode
+
+- Clouds have far less grain. With temporal clouds on, close cloud edges came out clean in the test views. With them off, a faint trace is left.
+- Clouds no longer turn white when the sun is low or has just set. Sunlight dims and reddens near the horizon, and cloud tops stay lit after the bases go dark.
+- After sunset the sky goes from orange through pink to purple. It used to go straight to black.
+- The sun sets fully. It used to stop 2 degrees above the horizon.
+- The ground gets darker at dusk. It used to stay lit as if by day.
+
+### Known limits
+
+- Clouds take more graphics card time, most of all right beside a cloud edge. On an RTX 4070 Ti at 2560x1440 with temporal clouds on, it was about 0.5 to 2.5 ms more a frame.
+- Right under a storm after sunset it is very dark.
+- This was tested on one PC, with the test drive storm and with still views of recorded storms. It was not tested in a full chase of a recorded run or with several players.
+
 # 3.5.4.7 | Fourteen bug fixes
 
 ### Runs
