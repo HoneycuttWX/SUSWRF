@@ -87,6 +87,7 @@
 
 ### Radar
 
+- In a fast run, GR2Analyst could sit on an old volume for half an hour of model time. It now gets the newest finished volume every 20 seconds.
 - With the model on the processor, the radar now uses the reflectivity of Thompson, NSSL, Milbrandt-Yau, Purdue Lin, WSM5 and WDM6 themselves. It used a rough estimate before, which made Thompson's hail cores about 13 dBZ too weak and gave NSSL's a flat 70 dBZ. P3, Morrison, Kessler, WSM3 and WSM6 weren't affected, nor were NVIDIA cards. Jensen ISHMAEL, Ferrier and WSM7 still use the estimate everywhere, because ArWen has no reflectivity for them.
 - Where nests or patches overlap, the radar no longer counts their echo more than once. Two grids over the same ground read 3 dB too high, and four 6 dB. This changes GR2Analyst's feed too.
 
