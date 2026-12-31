@@ -847,6 +847,9 @@ async function loadSounding(spec, onError) {
     S.snd = { ...d, lat0, lon0 };
     S.setup.sounding = spec;
     showSounding();
+    const from = spec.file || spec.text;
+    if (d.warning && S.sndWarned !== from) notify(d.warning);       // (once, not again at each change of its settings)
+    S.sndWarned = d.warning ? from : null;
     return true;
   } catch (e) { if (onError) onError(e); else notify('Sounding: ' + e.message); return false; }
 }

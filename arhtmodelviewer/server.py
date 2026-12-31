@@ -380,7 +380,14 @@ class Handler(BaseHTTPRequestHandler):
         host = (self.headers.get("Host") or "127.0.0.1").rsplit(":", 1)[0].lower()
         if host.startswith("[") and "]" in (self.headers.get("Host") or ""):
             host = (self.headers.get("Host") or "").split("]")[0].lower() + "]"
-        return not (host in self._LOCAL_HOSTS or host.endswith(".localhost"))
+        if host in self._LOCAL_HOSTS or host.endswith(".localhost"):
+            return False
+        # another computer on the network (--lan) that asked for the very address it reached: no tunnel.  One forwards from this PC itself,
+        # and a website's name that points here is not an address
+        try:
+            return ipaddress.ip_address(self.client_address[0]).is_loopback or host != self.connection.getsockname()[0]
+        except (OSError, ValueError):
+            return True
 
     def _is_local(self) -> bool:
         """This PC's own browser (or program): may use everything."""
@@ -1795,8 +1802,12 @@ class Handler(BaseHTTPRequestHandler):
                         p = PROJECT / p
                     if not LIBRARY.allowed(p) or not p.is_file():
                         return self._error(404, "sounding not found")
-                return self._json(_sounding_payload(load_sounding(spec), south=bool(body.get("south")), centre=body,
-                                                    made=made_sounding(spec)))
+                out = _sounding_payload(load_sounding(spec), south=bool(body.get("south")), centre=body,
+                                       made=made_sounding(spec))
+                text = p.read_text(errors="replace") if spec.get("file") else spec.get("text")
+                if text and (why := snd.misread(text)):
+                    out["warning"] = why
+                return self._json(out)
             if path == "/api/sounding/parse":
                 s = snd.parse_any(body.get("text", ""), body.get("title"))
                 return self._json(_sounding_payload(s, centre=body))
@@ -2109,12 +2120,16 @@ def _watchdog() -> None:
     is stuck inside the GPU; restart the server process."""
     import time as _time
     from .sim import GPU_FAULT_FILE, RESTART_CODE
+    looks, last = 0, None                 # looks in a row that found the same old heartbeat: one alone is a computer back from sleep
     while True:
         _time.sleep(30.0)
         sim = APP.sim
-        if sim is None or sim.status != "running":
+        beat = None if sim is None or sim.status != "running" else getattr(sim, "heartbeat", None)
+        if beat is None or _time.time() - beat < 300.0:
+            looks = 0
             continue
-        if _time.time() - getattr(sim, "heartbeat", _time.time()) < 300.0:
+        looks, last = looks + 1 if beat == last else 1, beat
+        if looks < 3:
             continue
         log.error("run %s has not advanced for 5 minutes: restarting the server", sim.run_id)
         try:

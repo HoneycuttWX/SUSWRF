@@ -31,7 +31,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from . import forcing, interactions
+from . import aerosols, forcing, interactions
 from .patch import HostCopy, Patch, Rect, release_freed, states_uncollected
 
 log = logging.getLogger(__name__)
@@ -3326,6 +3326,7 @@ class Engine:
         if shared:
             self._ovl.snapshot()
         for p in self.patches:
+            aerosols.hold_edges(p.state)
             if self.opt.rim:
                 forcing.apply_rim(p, self.dt, self.rim, self.opt.rim_tau)
             if self.fixed and self.opt.domain_shape:
