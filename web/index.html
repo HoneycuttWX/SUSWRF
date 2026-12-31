@@ -389,7 +389,9 @@
       <h3>Physics</h3>
       <div class="row"><label title="The built-in core is ArWen's idealized storm setup (the April 27 run's dynamics, 1.5-order TKE, free-slip ground). An ArWen physics suite adds its boundary layer, surface layer, land surface and radiation.">Physics package <select id="physSuite"></select></label></div>
       <div class="row"><label>Microphysics <select id="physMp"></select></label></div>
+      <div id="evapRow" class="row"><label title="How fast rain evaporates in the Thompson schemes, against WRF's own rate (100%). Less evaporation makes the storms' cold pools and rear-flank air warmer; more makes them colder and wider. 60% is this program's default, because its storms' outflow was colder than observed at 100%. Used from the next run; when it has changed, the first start takes longer.">Rain evaporation <input id="rainEvap" type="range" min="0" max="150" step="5" value="60"><span id="rainEvapVal">60%</span></label></div>
       <div id="suiteInfo" class="hint hidden"></div>
+      <div id="speedInfo" class="hint hidden"></div>
       <div id="lesRow" class="row checks hidden"><label title="Large-eddy simulation: the suite's PBL scheme is switched off and the 3-D TKE turbulence closure mixes the air instead (WRF bl_pbl_physics=0, km_opt=2, diff_opt=2), fed by the suite's surface layer and land surface. Meant for 250 m grids or finer (the 200, 150 and 100 m grids); at 500 m and coarser the boundary layer's eddies are not resolved and a PBL scheme is better. The built-in core never uses a PBL scheme."><input id="optLes" type="checkbox"> LES: no PBL scheme (3-D turbulence, for 250 m or finer)</label></div>
       <div id="landRow" class="row grid2 hidden">
         <label title="Volumetric soil moisture of the uniform land surface">Soil moisture <input id="soilMoist" type="number" min="0.02" max="0.45" step="0.01" value="0.25"></label>
@@ -787,14 +789,14 @@
       <h4>First time only</h4>
       <ol>
         <li>Right-click the zip and pick <b>Extract All...</b>. Put the folder somewhere with a short path, like <code>C:\Atmos-WRF</code>.</li>
-        <li>Double-click <b>Atmos-WRF.cmd</b>. The first time it installs everything by itself (10-25 minutes, a few GB). Let it finish.</li>
+        <li>Double-click <b>Atmos-WRF.cmd</b> (on a Mac: <b>Atmos-WRF-Mac.command</b>). The first time it installs everything by itself (10-25 minutes, a few GB). Let it finish.</li>
         <li>If Windows asks whether Python may use the network, click <b>Allow</b> (private networks).</li>
       </ol>
-      <p class="hint">NVIDIA graphics card: runs on the GPU (fast). AMD, Intel or no graphics card: runs on the processor (slower, use the 2-3 km grid).</p>
+      <p class="hint">NVIDIA graphics card or a Mac with Apple Silicon: runs on the GPU (fast). AMD, Intel or no graphics card: runs on the processor (slower, use the 2-3 km grid).</p>
 
       <h4>Every time</h4>
       <ol>
-        <li>Double-click <b>Atmos-WRF.cmd</b>. The viewer opens in your browser.</li>
+        <li>Double-click <b>Atmos-WRF.cmd</b> (on a Mac: <b>Atmos-WRF-Mac.command</b>). The viewer opens in your browser.</li>
         <li>Keep the black window open while you use it: closing it stops the model.</li>
       </ol>
 

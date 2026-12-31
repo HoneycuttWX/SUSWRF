@@ -16,9 +16,11 @@ from __future__ import annotations
 
 import ctypes
 import hashlib
+import importlib.util
 import json
 import logging
 import os
+import platform
 import re
 import struct
 import subprocess
@@ -30,7 +32,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import CACHE, PROJECT, RUNTIME, threads
+from . import CACHE, PROJECT, RUNTIME, apple_clang, threads
 
 log = logging.getLogger(__name__)
 
@@ -38,7 +40,7 @@ IMAGE_MAGIC = b"CUDACPU-IMAGE-1\n"
 #: bump when the CUDA -> C++ translation or the kernel scan changes (part of every cache key)
 TRANSLATOR = "3"
 _HEADER = RUNTIME / "cuda_cpu.h"
-_RT_SOURCE = RUNTIME / "cudacpu_rt.cpp"
+_RT_SOURCE = RUNTIME / ("cudacpu_rt.cpp" if os.name == "nt" else "cudacpu_rt_posix.cpp")
 _LOCK = threading.RLock()
 _COMPILES = threading.local()
 
@@ -60,22 +62,34 @@ def _march() -> str:
     return os.environ.get("ARHTMODELVIEWER_CPU_MARCH", "native")
 
 
+def _cxx() -> list[str]:
+    """The C++ compiler's command: the ``ziglang`` wheel, or on a Mac without it Apple's own clang."""
+    if importlib.util.find_spec("ziglang") is not None:
+        return [sys.executable, "-m", "ziglang", "c++"]
+    if apple_clang():
+        return ["/usr/bin/clang++"]
+    raise CompileError("the CPU backend needs a C++ compiler: "
+                       + ("Apple's command line tools (xcode-select --install) or " if sys.platform == "darwin" else "")
+                       + f"the 'ziglang' package ({sys.executable} -m pip install ziglang==0.16.0)")
+
+
+def _machine_flags() -> list[str]:
+    arm = platform.machine().lower() in ("arm64", "aarch64")
+    return [f"-mcpu={_march()}" if arm else f"-march={_march()}"] + ([] if os.name == "nt" else ["-fdeclspec"])
+
+
 _COMPILER_ID = None
 #: what NVRTC defines for device code (cuda_cpu.h defines the same after the C++ headers)
 _CUDA_PRELUDE = "#define __CUDACC__ 1\n#define __CUDACC_RTC__ 1\n#define __CUDA_ARCH__ 860\n"
 
 
 def _compiler_id() -> str:
-    """zig's version plus this file's and the header's contents: part of every cache key."""
+    """The compiler's version plus this file's and the header's contents: part of every cache key."""
     global _COMPILER_ID
     if _COMPILER_ID is None:
-        try:
-            import ziglang  # noqa: F401
-        except ImportError as exc:
-            raise CompileError("the CPU backend needs the 'ziglang' package (a C++ compiler): "
-                               "runtime\\venv\\Scripts\\python.exe -m pip install ziglang==0.16.0") from exc
-        out = subprocess.run([sys.executable, "-m", "ziglang", "version"], capture_output=True, text=True,
-                             env=_zig_env())
+        cxx = _cxx()
+        ask = cxx[:-1] + ["version"] if "ziglang" in cxx else cxx + ["--version"]
+        out = subprocess.run(ask, capture_output=True, text=True, env=_zig_env())
         h = hashlib.sha256()
         h.update(out.stdout.strip().encode())
         h.update(_HEADER.read_bytes())
@@ -86,7 +100,7 @@ def _compiler_id() -> str:
 
 
 def _clang(args: list[str], what: str, timeout: float = 1800.0) -> subprocess.CompletedProcess:
-    cmd = [sys.executable, "-m", "ziglang", "c++"] + args
+    cmd = _cxx() + args
     r = subprocess.run(cmd, capture_output=True, text=True, env=_zig_env(), timeout=timeout)
     if r.returncode != 0:
         msg = "\n".join(l for l in r.stderr.splitlines() if "error" in l)[:4000] or r.stderr[-4000:]
@@ -126,7 +140,7 @@ def _build_dll(source: str, key: str, what: str, extra: list[str]) -> Path:
             src.write_text(source, encoding="utf-8")
             out = Path(tmp) / "module.dll"
             started = time.time()
-            _clang(["-std=c++17", "-O2", f"-march={_march()}", "-ffp-contract=off", "-fno-math-errno",
+            _clang(["-std=c++17", "-O2", *_machine_flags(), "-ffp-contract=off", "-fno-math-errno",
                     "-w", "-shared", f"-I{RUNTIME}"] + extra + [str(src), "-o", str(out)], what)
             os.replace(out, dll)
             log.info("compiled %s for the CPU in %.1f s", what, time.time() - started)
@@ -145,11 +159,12 @@ def _build_dll(source: str, key: str, what: str, extra: list[str]) -> Path:
 # ------------------------------------------------------------------ the thread pool
 _RT = None
 _PARALLEL = None
+_THREADS = 1
 
 
 def runtime():
     """The process's thread-pool DLL (built once per machine)."""
-    global _RT, _PARALLEL
+    global _RT, _PARALLEL, _THREADS
     with _LOCK:
         if _RT is None:
             src = _RT_SOURCE.read_text(encoding="utf-8")
@@ -160,7 +175,7 @@ def runtime():
             lib.cc_rt_init.restype = ctypes.c_int
             lib.cc_rt_parallel.argtypes = [ctypes.c_longlong, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_longlong]
             lib.cc_rt_parallel.restype = None
-            lib.cc_rt_init(threads())
+            _THREADS = lib.cc_rt_init(threads())
             _PARALLEL = ctypes.cast(lib.cc_rt_parallel, ctypes.c_void_p).value
             _RT = lib
         return _RT
@@ -170,6 +185,11 @@ def runtime():
 _ASM_OPS = {"add": "+", "sub": "-", "mul": "*", "div": "/"}
 _ASM_RN = re.compile(r'asm\s*(?:volatile\s*)?\(\s*"(add|sub|mul|div)\.rn\.f(32|64)\s+%0\s*,\s*%1\s*,\s*%2\s*;"\s*'
                      r':\s*"=[fd]"\s*\(\s*(\w+)\s*\)\s*:\s*"[fd]"\s*\(\s*([^()]+?)\s*\)\s*,\s*"[fd]"\s*\(\s*([^()]+?)\s*\)\s*\)')
+#: MYNN's comparisons, in PTX so that numbers next to nothing are not taken as zero: plain C++ does not
+_TESTS = dict(eq="{0} == {1}", ne="({0} < {1} || {0} > {1})", lt="{0} < {1}", le="{0} <= {1}", gt="{0} > {1}", ge="{0} >= {1}")      # (each false beside a NaN)
+_ASM_TEST = re.compile(r'asm\s*\(\s*"\{ \.reg \.pred (%*\w+); setp\.(eq|ne|lt|le|gt|ge)\.f32 \1,\s*%1,\s*%2; selp\.u32 %0,\s*1,\s*0,\s*(?:"\s*")?\1; \}"\s*'
+                       r':\s*"=r"\s*\(\s*(\w+)\s*\)\s*:\s*"f"\s*\(\s*(\w+)\s*\)\s*,\s*"f"\s*\(\s*(\w+)\s*\)\s*\)')
+_ASM_TRAP = re.compile(r'\basm\s*(?:volatile\s*)?\(\s*"trap;"\s*\)')                       # (a native STOP)
 _EXTERN_SHARED = re.compile(r"extern\s+__shared__\s+(?:__align__\s*\(\s*\d+\s*\)\s+)?"
                             r"((?:unsigned\s+|signed\s+|const\s+)*[A-Za-z_]\w*)\s+(?:__align__\s*\(\s*\d+\s*\)\s+)?"
                             r"([A-Za-z_]\w*)\s*\[\s*\]\s*;")
@@ -177,18 +197,77 @@ _GLOBAL_FN = re.compile(r"__global__\s+(?:__launch_bounds__\s*\([^()]*\)\s*)?(?:
                         r"(?:__launch_bounds__\s*\([^()]*\)\s*)?([A-Za-z_]\w*)\s*\(")
 _SYNC = re.compile(r"\b(__syncthreads|__syncthreads_count|__syncthreads_or|__syncthreads_and|__syncwarp|__shfl\w*_sync|__ballot_sync|__any_sync|__all_sync)\b")
 _FN_DEF = re.compile(r"([A-Za-z_]\w*)\s*\([^;{}]*\)\s*(?:const\s*)?\{")
+#: a default argument with braces (``const T topo = YsuTopo<>{}``), which hides its function from _FN_DEF: ArWen's YSU then ran
+#: with a stale thread index and left most columns unwritten
+_BRACED_DEFAULT = re.compile(r"=\s*[A-Za-z_][\w:]*\s*(?:<[^<>;{}]*>)?\s*\{\s*\}(?=\s*[,)])")
 #: kernels whose warp exchange is an optimisation with an exact per-lane fallback (ArWen's
 #: positive-definite advection evaluates a warp edge's neighbour itself), so lanes may run alone
 _LANE_SAFE = {"pd_flux_limit", "pd_limit_fluxes"}
+if os.name != "nt":                          # the same kernel under ArWen 3.1's name (the same fallback; not yet tried on Windows)
+    _LANE_SAFE |= {"pd_renorm_apply"}
+
+
+#: a module's tables without values: its owner fills them through get_global (Noah-MP's constants)
+_TABLE = re.compile(r"__constant__\s+(?:const\s+)?(?:\w+\s+)+?(\w+)\s*(?:\[[^\]=;]*\]\s*)*;")
+
+
+#: ArWen's legacy RRTMG starts only if its rp_max gives the bits of the host's NumPy.  Of +0 and -0 the kernel's text gives the
+#: second, as NumPy does on x64; NumPy on ARM gives +0, as fmaxf does there (the NaNs are taken before it)
+_RP_MAX = re.compile(r"(\bfloat rp_max\(float a, float b\) \{\s*return isnan\(a\) \? a : \(isnan\(b\) \? b : )\(a > b \? a : b\)")
+
+
+_RESPELLED = re.compile(r"(?m)^#undef __global__\r?\n#define __global__ __device__\r?\n(.*?)^#undef __global__\r?\n#define __global__ __location__\(global\)\r?\n", re.S)
+
+
+def one_meaning(code: str) -> str:
+    """ArWen compiles RUC's kernels a second time, as functions a fused kernel calls, by giving ``__global__`` another meaning for a stretch.
+    What reads the text here looks for the word, so that stretch says ``__device__`` instead."""
+    if "#define __global__ __device__" not in code:
+        return code
+    return _RESPELLED.sub(lambda m: re.sub(r"\b__global__\b", "__device__", m.group(1)), code)
+
+
+def instantiated(code: str, expressions) -> tuple[str, dict[str, str]]:
+    """A module whose kernels are templates over one whole number (MYNN's mixing of N species at a time) as one with a plain kernel for each
+    ``name<n>`` asked for: (the text, {expression: its kernel})."""
+    names, wanted = {}, {}
+    for e in expressions:
+        m = re.fullmatch(r"\s*(\w+)\s*<\s*(\d+)\s*>\s*", e)
+        if not m:
+            raise NotImplementedError(f"the CPU backend does not instantiate {e!r}")
+        names[e] = f"{m.group(1)}_of_{m.group(2)}"
+        wanted.setdefault(m.group(1), []).append(m.group(2))
+    for name, counts in wanted.items():
+        found = list(re.finditer(rf"template\s*<\s*int\s+(\w+)\s*>\s*(?=__global__\s+void\s+{name}\s*\()", code))
+        if len(found) != 1:
+            raise NotImplementedError(f"the CPU backend does not instantiate templated kernels like {name}")
+        m = found[0]
+        i = code.index("{", m.end())
+        depth, j = 0, i
+        while True:
+            depth += (code[j] == "{") - (code[j] == "}")
+            j += 1
+            if not depth:
+                break
+        text = _strip_comments(code[m.end():j])
+        if text.count("{") != text.count("}"):
+            raise NotImplementedError(f"the CPU backend does not instantiate templated kernels like {name}")
+        copies = [re.sub(rf"\b{m.group(1)}\b", n, re.sub(rf"\b{name}\b", f"{name}_of_{n}", text, count=1)) for n in dict.fromkeys(counts)]
+        code = code[:m.start()] + "\n".join('extern "C" ' + c for c in copies) + code[j:]
+    return code, names
 
 
 def _cpp_source(code: str) -> str:
     """The CUDA source as C++ for cuda_cpu.h (inline PTX and extern shared rewritten)."""
     code = _ASM_RN.sub(lambda m: f"{m.group(3)} = ({m.group(4)}) {_ASM_OPS[m.group(1)]} ({m.group(5)})", code)
-    if re.search(r"\basm\s*(?:volatile\s*)?\(", code):
-        bad = re.search(r"\basm\s*(?:volatile\s*)?\([^;]*;", code).group(0)
+    code = _ASM_TEST.sub(lambda m: f"{m.group(3)} = {_TESTS[m.group(2)].format(m.group(4), m.group(5))} ? 1u : 0u", code)
+    code = _ASM_TRAP.sub("__trap()", code)
+    if re.search(r"\basm\s*(?:volatile\s*)?\(", code) and re.search(r"\basm\s*(?:volatile\s*)?\(", _strip_comments(code)):
+        bad = re.search(r"\basm\s*(?:volatile\s*)?\([^;]*;", _strip_comments(code)).group(0)
         raise CompileError(f"inline PTX the CPU backend does not translate: {bad[:200]}")
     code = _EXTERN_SHARED.sub(lambda m: f"{m.group(1)}* {m.group(2)} = ({m.group(1)}*)__cc_dyn_smem();", code)
+    if platform.machine().lower() in ("arm64", "aarch64"):
+        code = _RP_MAX.sub(r"\1fmaxf(a, b)", code)
     return code
 
 
@@ -235,16 +314,81 @@ def _bodies(text: str) -> dict[str, list[str]]:
     return out
 
 
-def _kernels(code: str, options: tuple) -> dict[str, bool]:
-    """``__global__`` functions of the module (after preprocessing) -> whether a launch has to
-    run its block's threads as fibers (it, or a function it calls, waits for the block)."""
+def _preprocessed(code: str, options: tuple) -> str:
     defines = [o for o in options if o.startswith("-D")]
     includes = [o for o in options if o.startswith("-I")]
-    r = subprocess.run([sys.executable, "-m", "ziglang", "c++", "-std=c++17", "-E", "-P", "-x", "c++",
+    r = subprocess.run([*_cxx(), "-std=c++17", "-E", "-P", "-x", "c++",
                         "-D__launch_bounds__(...)=", "-D__align__(n)=", "-w",
                         *defines, *includes, "-"],
                        input=_CUDA_PRELUDE + code, capture_output=True, text=True, env=_zig_env())
     pre = r.stdout if r.returncode == 0 and r.stdout.strip() else _strip_comments(code)
+    return pre if os.name == "nt" else _BRACED_DEFAULT.sub("", pre)      # (only read for the functions in it)
+
+
+def _reaching(bodies: dict[str, list[str]], what: re.Pattern) -> set[str]:
+    """The functions that match ``what``, or call one that does."""
+    found = {f for f, bs in bodies.items() if any(what.search(b) for b in bs)}
+    changed = True
+    while changed:
+        changed = False
+        for f, bs in bodies.items():
+            if f in found:
+                continue
+            calls = re.compile(r"\b(" + "|".join(map(re.escape, found)) + r")\s*(?:<[^;{}()]*>\s*)?\(")
+            if found and any(calls.search(b) for b in bs):
+                found.add(f)
+                changed = True
+    return found
+
+
+#: what reads the running thread's index from the thread-locals: a name of an index in a function that is not a kernel (a
+#: kernel has them as parameters), or the header's lane functions anywhere
+_INDEX = re.compile(r"\b(threadIdx|blockIdx|blockDim|gridDim)\b")
+_LANE = re.compile(r"\b(__shfl\w*|__ballot\w*|__any_sync|__all_sync|__activemask|__syncthreads\w*|__syncwarp)\b")
+
+
+def _index_readers(pre: str, names) -> set[str]:
+    """Kernels for which the thread-local index has to be kept up to date, those whose text was not found included."""
+    bodies = _bodies(pre)
+    # (a name with two bodies is a kernel's and a helper's: _shared_names)
+    helpers = _reaching({f: bs for f, bs in bodies.items() if f not in names or len(bs) > 1}, _INDEX)
+    calls = re.compile(r"\b(" + "|".join(map(re.escape, helpers)) + r")\b") if helpers else None
+    lanes = _reaching(bodies, _LANE)
+    return {k for k in names if k not in bodies or k in lanes or (calls and any(calls.search(b) for b in bodies[k]))}
+
+
+_KERNEL_HEAD = re.compile(_GLOBAL_FN.pattern + r"(?!\s*(?:void\s*)?\))")
+
+
+def _indexed(cpp: str) -> str:
+    """Every kernel with the indices as its first parameters (cuda_cpu.h's __CC_IDX)."""
+    return _KERNEL_HEAD.sub(lambda m: m.group(0) + "__CC_IDX ", cpp)
+
+
+def _shared_names(pre: str, names) -> list[str]:
+    """Kernels that share their name with a function they may call (ArWen's hail-aware Thompson: thompson_aa_hail_graupel_entry).
+    CUDA tells the two apart by their parameters; ``&name`` in an export line cannot."""
+    if not names:
+        return []
+    found = re.findall(r"\b(" + "|".join(map(re.escape, names)) + r")\s*\([^;{}]*\)\s*\{", pre)
+    return [k for k in names if found.count(k) > 1]
+
+
+def _own_name(k: str) -> str:
+    return k + "__cc_kernel"
+
+
+def _renamed(cpp: str, shared: list[str]) -> str:
+    """Those kernels under a name of their own (nothing in CUDA can call a kernel, so no other text changes)."""
+    return _GLOBAL_FN.sub(lambda m: m.group(0)[:m.start(1) - m.start()] + _own_name(m.group(1)) + m.group(0)[m.end(1) - m.start():]
+                          if m.group(1) in shared else m.group(0), cpp)
+
+
+def _kernels(code: str, options: tuple, pre: str | None = None) -> dict[str, bool]:
+    """``__global__`` functions of the module (after preprocessing) -> whether a launch has to
+    run its block's threads as fibers (it, or a function it calls, waits for the block)."""
+    if pre is None:
+        pre = _preprocessed(code, options)
     names = []
     for m in _GLOBAL_FN.finditer(pre):
         head = pre[max(0, m.start() - 300):m.start()]
@@ -257,17 +401,7 @@ def _kernels(code: str, options: tuple) -> dict[str, bool]:
     if not _SYNC.search(pre):
         return {k: False for k in names}
     bodies = _bodies(pre)
-    syncing = {f for f, bs in bodies.items() if any(_SYNC.search(b) for b in bs)}
-    changed = True
-    while changed:
-        changed = False
-        for f, bs in bodies.items():
-            if f in syncing:
-                continue
-            calls = re.compile(r"\b(" + "|".join(map(re.escape, syncing)) + r")\s*(?:<[^;{}()]*>\s*)?\(")
-            if any(calls.search(b) for b in bs):
-                syncing.add(f)
-                changed = True
+    syncing = _reaching(bodies, _SYNC) or set(bodies)      # (a barrier in no function that was found: be safe)
     out = {}
     for k in names:
         if k in _LANE_SAFE:
@@ -310,8 +444,16 @@ class _Image:
 
     def __init__(self, code: str, options=(), what: str = "a kernel module"):
         flags, _ = _compile_options(options)
+        code = one_meaning(code)
         cpp = _cpp_source(code)
         key_src = "\n".join([_compiler_id(), " ".join(flags), cpp])
+        if os.name != "nt":
+            key_src += "\nindexed 1 " + " ".join(sorted(_LANE_SAFE))     # (what the text above does not show)
+            if _BRACED_DEFAULT.search(code):
+                key_src += "\nbraced defaults 1"
+        tables = _TABLE.search(_strip_comments(code)) is not None
+        if tables:
+            key_src += "\ntables 1"
         key = hashlib.sha256(key_src.encode("utf-8")).hexdigest()[:32]
         meta = CACHE / f"{key}.json"
         kern = None
@@ -320,9 +462,28 @@ class _Image:
                 kern = json.loads(meta.read_text())
             except ValueError:
                 kern = None
+        pre = None
         if kern is None:
-            kern = _kernels(code, tuple(flags))
-        exports = "\n".join(f"CUDACPU_EXPORT({k}, {'true' if fib else 'false'})" for k, fib in kern.items())
+            pre = _preprocessed(code, tuple(flags))
+            kern = _kernels(code, tuple(flags), pre)
+        shared = _shared_names(pre, kern) if pre else []       # (no text: nothing is compiled)
+        own = {k: _own_name(k) if k in shared else k for k in kern}
+        if shared:
+            cpp = _renamed(cpp, shared)
+        if os.name == "nt":
+            exports = "\n".join(f"CUDACPU_EXPORT({own[k]}, {'true' if fib else 'false'})" for k, fib in kern.items())
+        elif (CACHE / f"{key}.dll").exists():
+            exports = ""                     # (nothing is compiled)
+        else:
+            readers = _index_readers(pre or _preprocessed(code, tuple(flags)), kern)
+            exports = "\n".join(f"CUDACPU_EXPORT_TIMED({own[k]}, {'true' if fib else 'false'}, {'true' if k in readers else 'false'})"
+                                for k, fib in kern.items())
+            cpp = _indexed(cpp)
+        exports += "".join(f'\nextern "C" __declspec(dllexport) int __cc_launch_{k}(const __cc_launch_t* L) '
+                           f"{{ return __cc_launch_{own[k]}(L); }}" for k in shared)
+        if tables:
+            exports += "".join(f'\nextern "C" __declspec(dllexport) void* __cc_table_{k}() {{ return (void*)&{k}; }}'
+                               for k in dict.fromkeys(_TABLE.findall(pre or _preprocessed(code, tuple(flags)))))
         full = '#include "cuda_cpu.h"\n#line 1 "kernel.cu"\n' + cpp + "\n\n" + exports + "\n"
         path = _build_dll(full, key, what, flags)
         if not meta.exists():
@@ -332,6 +493,15 @@ class _Image:
         self.kernels = kern
         self.path = path
         self._functions: dict[str, ctypes._CFuncPtr] = {}
+
+    def table(self, name: str) -> int:
+        """The address of a table the module leaves to be filled."""
+        try:
+            f = self.lib["__cc_table_" + name]
+        except AttributeError:
+            raise KeyError(f"no table {name!r} to fill in the module") from None
+        f.restype = ctypes.c_void_p
+        return f()
 
     def launcher(self, name: str):
         f = self._functions.get(name)
@@ -349,7 +519,7 @@ class _Image:
 # ------------------------------------------------------------------ launching
 class _Launch(ctypes.Structure):
     _fields_ = [("grid", ctypes.c_uint * 3), ("block", ctypes.c_uint * 3), ("args", ctypes.c_void_p),
-                ("shmem", ctypes.c_ulonglong), ("parallel", ctypes.c_void_p), ("ftz", ctypes.c_int)]
+                ("shmem", ctypes.c_ulonglong), ("parallel", ctypes.c_void_p), ("ftz", ctypes.c_int), ("threads", ctypes.c_int)]
 
 
 def _dims(d) -> tuple[int, int, int]:
@@ -432,7 +602,7 @@ class Function:
         g, b = _dims(grid), _dims(block)
         ptrs, keep = pack_args(tuple(args))
         L = _Launch((ctypes.c_uint * 3)(*g), (ctypes.c_uint * 3)(*b), ctypes.addressof(ptrs),
-                    int(shared_mem or 0), _PARALLEL, 1 if self.ftz else 0)
+                    int(shared_mem or 0), _PARALLEL, 1 if self.ftz else 0, _THREADS)
         rc = self._fn(ctypes.byref(L))
         del keep
         if rc:
@@ -459,10 +629,11 @@ class RawModule:
 
     def __init__(self, code=None, *, path=None, options=(), backend="nvrtc", translate_cucomplex=False,
                  enable_cooperative_groups=False, name_expressions=None, jitify=False):
-        if name_expressions:
-            raise NotImplementedError("the CPU backend does not instantiate templated kernels (name_expressions)")
         if code is None and path is not None:
             code = Path(path).read_text(encoding="utf-8")
+        self._names = {}
+        if name_expressions:
+            code, self._names = instantiated(code, name_expressions)
         self.code = code
         self.options = tuple(options or ())
         self.backend = backend
@@ -485,6 +656,7 @@ class RawModule:
         return self.compile()
 
     def get_function(self, name):
+        name = self._names.get(name, name)
         f = self._functions.get(name)
         if f is None:
             self.compile()
@@ -492,7 +664,9 @@ class RawModule:
         return f
 
     def get_global(self, name):
-        raise NotImplementedError("the CPU backend has no device globals (get_global)")
+        from .arrays import MemoryPointer
+        self.compile()
+        return MemoryPointer(ptr=self._image.table(name), owner=self._image)
 
 
 class RawKernel:
@@ -560,7 +734,7 @@ class Module:
         return f
 
     def get_global_var(self, name):
-        raise NotImplementedError("the CPU backend has no device globals")
+        return self._image.table(name)
 
     get_global = get_global_var
 
@@ -653,6 +827,7 @@ class ElementwiseKernel:
         _, ftz = _compile_options(self.options)
         self.ftz = True if ftz is None else ftz
         self._dlls: dict[tuple, tuple] = {}
+        self._cost: dict[tuple, float] = {}  # nanoseconds of one element
 
     def _resolve(self, args):
         types: dict[str, np.dtype] = {}
@@ -668,7 +843,7 @@ class ElementwiseKernel:
     def __call__(self, *args, size=None, block_size=None, stream=None):
         if len(args) not in (self.nin, self.nargs):
             raise TypeError(f"{self.name}: takes {self.nin} or {self.nargs} arguments ({len(args)} given)")
-        from .arrays import ndarray as cpu_ndarray
+        from .arrays import placed
         args = list(args) + [None] * (self.nargs - len(args))
         params = self.in_params + self.out_params
         types = self._resolve(args)
@@ -683,7 +858,7 @@ class ElementwiseKernel:
                 typ, name, raw = params[k]
                 if raw and size is None:
                     raise ValueError(f"{self.name}: raw output {name} has to be given")
-                args[k] = np.empty(shape, dtype=dtype_of(typ)).view(cpu_ndarray)
+                args[k] = placed(shape, dtype_of(typ))
         n = int(size) if size is not None else int(np.prod(shape, dtype=np.int64))
         ndim = len(shape)
         if ndim > 8:
@@ -739,7 +914,20 @@ class ElementwiseKernel:
         if entry is None:
             entry = self._dlls[key] = self._build(params, sig, types)
         direct, chunk = entry
-        if n > 0:
+        if n > 0 and os.name != "nt":
+            # by what an element cost the last time (one may be a cell, or a scan over a column), as cuda_cpu.h's launches
+            cost = self._cost.get(key, 0.5)
+            total = cost * n
+            started = time.perf_counter_ns()
+            if total >= 15000.0 and _THREADS > 1:
+                grain = max(1, int(4000.0 / cost), n // (8 * _THREADS))
+                _RT.cc_rt_parallel(n, chunk, ctypes.byref(ctx), grain)
+                spent = (time.perf_counter_ns() - started) * min(_THREADS, (n + grain - 1) // grain)
+            else:
+                direct(ctypes.byref(ctx), 0, n, 0)
+                spent = time.perf_counter_ns() - started
+            self._cost[key] = max(0.01, 0.5 * (cost + spent / n) if key in self._cost else spent / n)
+        elif n > 0:
             if n >= 32768:
                 runtime().cc_rt_parallel(n, chunk, ctypes.byref(ctx), max(4096, n // (8 * threads())))
             else:
@@ -789,10 +977,9 @@ static void __cc_ew_body(__cc_ewctx* __cc_c, long long __cc_b, long long __cc_e)
 }}
 extern "C" __declspec(dllexport) void __cc_ew_chunk(void* vc, long long b, long long e, int) {{
     __cc_ewctx* __cc_c = (__cc_ewctx*)vc;
-    const unsigned csr = _mm_getcsr();
-    _mm_setcsr(__cc_c->ftz ? (csr | 0x8040u) : (csr & ~0x8040u));
+    const __cc_fpstate fp = __cc_ftz(__cc_c->ftz);
     __cc_ew_body(__cc_c, b, e);
-    _mm_setcsr(csr);
+    __cc_ftz_restore(fp);
 }}
 extern "C" __declspec(dllexport) void __cc_ew_chunk_direct(void* vc, long long b, long long e, int w) {{
     __cc_ew_chunk(vc, b, e, w);
@@ -813,8 +1000,25 @@ extern "C" __declspec(dllexport) void __cc_ew_chunk_direct(void* vc, long long b
 
 
 class ReductionKernel:
-    """cupy.ReductionKernel, evaluated with NumPy (map, then reduce over the axes)."""
+    """cupy.ReductionKernel for the reductions of whole numbers that have NumPy's own function: the map as an ElementwiseKernel, NumPy the rest."""
+    _MAP = ElementwiseKernel
+    _BY = {"a|b": np.bitwise_or, "a||b": np.logical_or, "a+b": np.add}
 
     def __init__(self, in_params, out_params, map_expr, reduce_expr, post_map_expr, identity, name="reduce_kernel",
                  reduce_type=None, reduce_dims=True, preamble="", options=()):
-        raise NotImplementedError(f"ReductionKernel {name}: not available on the CPU backend yet")
+        out = _parse_params(out_params)
+        by = self._BY.get(re.sub(r"\s", "", reduce_expr))
+        if by is None or len(out) != 1 or not _is_dtype(out[0][0]) or np.dtype(out[0][0]).kind not in "iub" or reduce_type is not None \
+                or re.sub(r"\s", "", post_map_expr) != f"{out[0][1]}=a" or str(identity) not in ("0", "false"):
+            raise NotImplementedError(f"ReductionKernel {name}: not available on the CPU backend yet")
+        self.name, self._by, self._type = name, by, np.dtype(out[0][0])
+        self._map = self._MAP(in_params, out_params, f"{out[0][1]} = ({map_expr})", name + "_map", preamble=preamble, options=options)
+
+    def __call__(self, *args, axis=None, keepdims=False, out=None, stream=None):
+        import cupy as cp
+        found = self._by.reduce(cp.asnumpy(self._map(*args)), axis=axis, keepdims=keepdims)
+        found = cp.asarray(np.asarray(found, dtype=self._type))
+        if out is None:
+            return found
+        out[...] = found
+        return out

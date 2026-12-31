@@ -19,6 +19,7 @@ import mimetypes
 import os
 import re
 import socket
+import sys
 import threading
 import time
 import urllib.parse
@@ -32,7 +33,7 @@ import numpy as np
 
 from . import (PROJECT, boundaries, geo, palettes, placefile, polling, products, radar as rd, setups,
                sounding as snd, synoptic)
-from .environment import GRID_PRESETS, MICROPHYSICS, MICROPHYSICS_MENU, physics_suites
+from .environment import GRID_PRESETS, microphysics_menu, physics_suites
 from .library import LIBRARY, pick_folder
 
 log = logging.getLogger(__name__)
@@ -282,6 +283,9 @@ def _sounding_payload(s: snd.Sounding, south: bool = False, centre: dict | None 
 
 
 from .chaseperf import players as _players, weather as _weather, quality as _quality, stats as _stats
+from .perfrec import Recorder as _PerfRecorder
+
+_perf = _PerfRecorder(sim=lambda: APP.sim)      # chase mode's performance recorder (perfrec.py): off until asked for
 
 _air_guard = threading.Lock()
 
@@ -441,6 +445,9 @@ class Handler(BaseHTTPRequestHandler):
 
     # ------------------------------------------------------------ GET
     def do_GET(self):
+        return _perf.timed(self.path, self._get) if _perf.on else self._get()
+
+    def _get(self):
         url = urllib.parse.urlparse(self.path)
         q = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
         path = url.path
@@ -549,16 +556,19 @@ class Handler(BaseHTTPRequestHandler):
                 from .sim import DEFAULT_SETTINGS
                 defaults = DEFAULT_SETTINGS
                 if backend.is_cpu():                # 15-40x slower than an NVIDIA card: start at 3 km, and on the
-                    defaults = {**DEFAULT_SETTINGS, "grid": "3km",          # built-in core (suites untested there)
+                    defaults = {**DEFAULT_SETTINGS, "grid": "3km",          # built-in core (on Windows and Linux suites are untested there)
                                 "physics": {**DEFAULT_SETTINGS["physics"], "suite": ""}}
+                elif backend.on_metal():            # (a suite costs speed: it is the player's choice)
+                    defaults = {**DEFAULT_SETTINGS, "physics": {**DEFAULT_SETTINGS["physics"], "suite": ""}}
+                mp_menu, mp_old = microphysics_menu(sys.platform == "darwin")
                 return self._json({"settings": defaults, "cell_bytes": CELL_BYTES,
                                    "backend": backend.describe(), "cpu": backend.is_cpu(),
                                    "grids": {k: {"label": g.label, "dx": g.dx, "nz": g.nz, "dt": g.dt}
                                              for k, g in GRID_PRESETS.items()},
                                    "vcps": rd.VCP_INFO, "products": {k: v[3] for k, v in products.CODECS.items()},
                                    "boundary_kinds": boundaries.KINDS,
-                                   "microphysics": [{"id": k, "label": MICROPHYSICS[k]} for k in MICROPHYSICS_MENU],
-                                   "suites": _suites(), "poll": _poll_links()})
+                                   "microphysics": mp_menu, "microphysics_old": mp_old,
+                                   "suites": _suites(), "speeds": _speeds(), "poll": _poll_links()})
             if path.startswith("/tiles/"):
                 # a map tile (tiles.py): fetched from its provider once, then from the cache
                 from . import tiles
@@ -675,6 +685,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(LIBRARY.soundings())
             if path == "/api/library":
                 return self._json(LIBRARY.summary())
+            if path == "/api/sounding/stations":
+                from . import soundfetch
+                return self._json(soundfetch.stations(q.get("source", "raob"), float(q.get("lat", 35.0)), float(q.get("lon", -97.0))))
             if path == "/api/sounding":
                 p = Path(q.get("path", ""))
                 if not LIBRARY.allowed(p) or not p.is_file():
@@ -832,6 +845,21 @@ class Handler(BaseHTTPRequestHandler):
         threading.Timer(0.4, os._exit, args=(UPDATE_CODE,)).start()
         return self._json({"ok": True})
 
+    def _perf_post(self, what: str, body):
+        """Chase mode's performance recorder (perfrec.py), for this PC's own page only: it writes files here."""
+        from . import perfrec
+        if not self._is_local():
+            return self._error(403, "only this PC's page records")
+        if not isinstance(body, dict) or int(self.headers.get("Content-Length") or 0) > perfrec.BATCH_MAX:
+            return self._error(400, "too much at once")
+        if what == "start":
+            return self._json(_perf.start())
+        if what == "add":
+            return self._json(_perf.add(body))
+        if what == "stop":
+            return self._json(_perf.stop() if body.get("id") == _perf.id else _perf.state())
+        return self._error(404, "unknown recorder call")
+
     def _state(self):
         sim = APP.sim
         if sim is None:
@@ -840,7 +868,10 @@ class Handler(BaseHTTPRequestHandler):
         cached = getattr(sim, "_cached_info", None)
         if sim.stopping and cached:
             return self._json(dict(cached, status="stopping", speed=0))
+        asked = time.perf_counter()
         got = sim.lock.acquire(timeout=0.05)
+        if _perf.on:
+            _perf.lock_wait("state", time.perf_counter() - asked)
         try:
             info = sim.info()
         except RuntimeError:
@@ -1243,6 +1274,8 @@ class Handler(BaseHTTPRequestHandler):
                 if frozen is None:
                     blob = encode((current, patches))
             released = time.perf_counter()
+            if _perf.on:
+                _perf.lock_wait("volume far" if far else "volume", acquired - start, released - acquired)
             if frozen is not None:
                 blob = encode(frozen)
             encoded = time.perf_counter()
@@ -1783,6 +1816,9 @@ class Handler(BaseHTTPRequestHandler):
         self.do_GET()               # _send leaves the body out
 
     def do_POST(self):
+        return _perf.timed(self.path, self._post) if _perf.on else self._post()
+
+    def _post(self):
         url = urllib.parse.urlparse(self.path)
         path = url.path
         body = self._body()
@@ -1793,6 +1829,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if path == "/api/update/restart":
                 return self._update_restart(body)
+            if path.startswith("/api/perf/"):
+                return self._perf_post(path[len("/api/perf/"):], body)
             if path == "/api/sounding/load":
                 from .sim import load_sounding, made_sounding
                 spec = body.get("spec", {})
@@ -2018,6 +2056,17 @@ def _suites():
     return _SUITES
 
 
+def _speeds() -> dict | None:
+    """How fast each scheme and suite ran on a Mac's GPU (environment.mac_speeds); None where that is not what runs the model."""
+    from . import backend
+    from .environment import mac_speeds
+    try:
+        return mac_speeds() if backend.on_metal() else None
+    except (OSError, ValueError, KeyError) as e:
+        log.warning("no speeds for the physics menus: %s", e)
+        return None
+
+
 def _gpu_notice() -> dict:
     """The GPU fault that made the server restart, if it was recent."""
     import time as _time
@@ -2028,8 +2077,9 @@ def _gpu_notice() -> dict:
         return {}
     if _time.time() - float(d.get("time", 0)) > 900:
         return {}
+    now = " The model runs on the processor until the next start." if os.environ.get("ARHTMODELVIEWER_GPU_FAILED") == "1" else ""
     return {"notice": f"The viewer restarted after a GPU error ({d.get('error', '')}); "
-                      f"run {d.get('run_id', '')} stopped at +{float(d.get('model_t', 0)) / 60:.0f} min."}
+                      f"run {d.get('run_id', '')} stopped at +{float(d.get('model_t', 0)) / 60:.0f} min." + now}
 
 
 def _parent_alive(pid: int) -> bool:
@@ -2278,6 +2328,7 @@ def serve(port: int = 8830, open_browser: bool = True, lan: bool = False):
     except KeyboardInterrupt:
         pass
     finally:
+        _perf.stop("server closed")
         _players.close()
         if APP.sim is not None:
             APP.sim.stop()
