@@ -66,4 +66,4 @@ Version 3.5 and older can't update themselves. Download the new version once and
 - [Using ERA5 data](era5-input/README.txt)
 - [Licence](LICENSE) and [credits for data and models](NOTICE)
 
-Credits to ArWen-WRF, WAZAP, Sprzzy, Garammaslala
+Credits to ArWen-WRF
