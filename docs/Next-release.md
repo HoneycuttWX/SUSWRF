@@ -53,6 +53,16 @@
 - With Temporal clouds off, storms no longer show stray white specks at cloud edges.
 - With Temporal clouds on, thin cloud such as wisps and weak funnels no longer fades out or goes missing.
 
+### GR2Analyst
+
+- **Share with other computers and Parallels**, in the Radar tab, lets GR2Analyst on another computer or in a virtual machine poll the run. Starting with `--lan` is no longer needed. They get the feeds, not the controls of your runs.
+- The Radar tab's GR2Analyst section can add, switch and remove the simulated radars while a run is going.
+- The station plots (`metars.txt`) now follow the radar loop with a new reading for every radar volume (they used to change every 10 minutes), show only stations inside the model's domain at that time, and are larger on high-DPI screens.
+- Airport radars (TDWRs) now send dealiased velocities by default, as the WSR-88Ds do. Untick **Dealias velocity** when adding one for the raw, folded data.
+- In runs faster than real time, warnings and station plots no longer jump back and forth along GR2Analyst's loop.
+- Wind barbs for strong winds no longer run past the station.
+- 1,749 state mesonet sites join the airports, among them the Oklahoma, West Texas and Kansas mesonets. On the map, zoom in to see them.
+
 ### Radar
 
 - With the model on the processor, the radar now uses the reflectivity of Thompson, NSSL, Milbrandt-Yau, Purdue Lin, WSM5 and WDM6 themselves. It used a rough estimate before, which made Thompson's hail cores about 13 dBZ too weak and gave NSSL's a flat 70 dBZ. P3, Morrison, Kessler, WSM3 and WSM6 weren't affected, nor were NVIDIA cards. Jensen ISHMAEL, Ferrier and WSM7 still use the estimate everywhere, because ArWen has no reflectivity for them.
