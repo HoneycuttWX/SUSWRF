@@ -7,6 +7,9 @@
 - **Layers > Tornado zoom tracks** shows or hides the orange line behind each tornado zoom on the map. The zooms keep their boxes.
 - **Updraft swaths** (Max updraft > Swaths) show the strongest updraft each place has had, at any height. **Pressure swaths** (Pressure > Swaths) show the lowest surface pressure perturbation, so tornadoes and mesocyclones leave a track. Nests and tornado zooms leave theirs at their own spacing. Both are in chase mode's map and for GR2Analyst too (Radar tab).
 - **Vortex core:** a 50 m choice, for zooms of 75 m or coarser. The core now goes onto small tornadoes at any zoom detail: the spin it looks for is blurred over 100 m, not over a number of grid cells. An EF2 on an 83 m zoom could go without a core.
+- **EF swath:** the white outlines of the EF bands are thin lines now, as thin on a 200 m grid as on a 10 m one.
+- **Several vortex cores in one zoom:** set **Vortex cores a zoom, at most** to 2 or 3, and each other tornado in the zoom that is EF0 or stronger gets a core too. Cores whose tornadoes merge become one.
+- **Anticyclonic tornadoes:** on grids of 200 m or finer, tornadoes that spin the other way are now found too. They get a track, an EF rating, an EF swath and a line in the tornado list and damage survey, marked anticyclonic. Tornado warnings still go by cyclonic tornadoes only, and so do tornado zooms unless you tick **Follow anticyclonic tornadoes too** in the tornado zoom settings.
 
 ### Chase mode
 

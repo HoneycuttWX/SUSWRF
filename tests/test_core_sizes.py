@@ -91,7 +91,8 @@ class CoreSizes(unittest.TestCase):
         fin = N(state=N(u=two(u), v=two(v), p=cp.full((2, n, n), 9e4, cp.float32)),
                 env=N(grid=N(dx=dx), motion=(motion, 0.0)), world_x0=lambda: -n * dx / 2, world_y0=lambda: -n * dx / 2)
         z = zoom(dx, N(items=[], pins={}, _pins_here=lambda: None, before_step=None))
-        z.id, z.core_next, z.core_xy, z.core_last, z.core_v, z.core_lost = 1, 0.0, None, None, (0.0, 0.0), None
+        z.id, z.core_next = 1, 0.0
+        z._cores_new()
         z.found, z.x, z.y, z.finest = None, 0.0, 0.0, lambda: fin
         z.chain[0]._side_cells, z.chain[0].base = lambda: n / 3, N(grid=N(dx=3 * dx))
         z._core_tick(1.0)

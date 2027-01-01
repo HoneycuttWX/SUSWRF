@@ -681,7 +681,7 @@ def _pin_label(pin) -> str:
     k = str(pin)
     if k.startswith("cyclone"):
         return f"cyclone {k[len('cyclone'):]}"
-    return "the vortex core" if k == "core" else "the tornado zoom"
+    return "the vortex core" if k.startswith("core") else "the tornado zoom"
 
 
 def _overlap(todo, t0: float, dt: float, sub_step) -> None:

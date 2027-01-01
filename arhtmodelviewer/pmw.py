@@ -154,7 +154,7 @@ def targets(sim) -> dict:
     for c in getattr(getattr(sim, "tornadoes", None), "items", []):
         if c.found and c.seen >= rd.TORNADO_CONFIRM:
             out["tornadoes"].append({"id": c.id, "x": float(c.x), "y": float(c.y),
-                                     "wind": None if c.ve is None else float(c.ve)})
+                                     "wind": None if c.ve is None else float(c.ve), "anti": bool(c.anti)})
     for p in eng.patches:
         c = p.storm_center or (p.world_x0() + 0.5 * p.rect.nx * p.env.grid.dx,
                                p.world_y0() + 0.5 * p.rect.ny * p.env.grid.dx)

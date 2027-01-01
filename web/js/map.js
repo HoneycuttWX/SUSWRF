@@ -448,6 +448,21 @@ class MapView {
         // image row 0 is the patch's south edge; the y-flip puts it at the bottom
         g.drawImage(p.canvas, px(p.x0), py(p.y0), px(p.x1) - px(p.x0), py(p.y1) - py(p.y0));
       }
+      // its bands' outlines (app.js bandEdges): a hair wide at any zoom, fainter where the cells are only a pixel or two
+      g.strokeStyle = '#fff'; g.lineWidth = Math.max(1, Math.round(dpr)); g.lineCap = 'square';
+      for (const p of this.raster.patches) {
+        const q = p.lines;
+        if (!q || !q.length) continue;
+        const x0 = px(p.x0), y0 = py(p.y0), cw = (px(p.x1) - x0) / p.nx, ch = (py(p.y1) - y0) / p.ny;
+        g.globalAlpha = Math.min(1, Math.max(0.35, cw / (3 * dpr)));
+        g.beginPath();
+        for (let k = 0; k < q.length; k += 4) {
+          g.moveTo(Math.round(x0 + q[k] * cw) + 0.5, Math.round(y0 + q[k + 1] * ch) + 0.5);
+          g.lineTo(Math.round(x0 + q[k + 2] * cw) + 0.5, Math.round(y0 + q[k + 3] * ch) + 0.5);
+        }
+        g.stroke();
+      }
+      g.globalAlpha = 1;
       g.restore();
     }
     if (this.ppi) this._drawPPI(g, dpr);

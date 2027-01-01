@@ -552,11 +552,11 @@ const Chase = (() => {
       if (st.targets?.t >= r.t && Array.isArray(st.targets.tornadoes) &&
           !st.targets.tornadoes.some(t => t.id === tr.id)) continue;
       const p = tr.pts[tr.pts.length - 1];
-      out.push({ id: tr.id, x: p[1], y: p[2], ef: p[3], wind: p[4], pts: tr.pts });
+      out.push({ id: tr.id, x: p[1], y: p[2], ef: p[3], wind: p[4], anti: !!tr.anti, pts: tr.pts });
     }
     if (st.targets) for (const t of st.targets.tornadoes || []) {
       const o = out.find(o => o.id === t.id);
-      if (o) { o.x = t.x; o.y = t.y; if (t.wind) o.wind = t.wind; } else out.push({ id: t.id, x: t.x, y: t.y, wind: t.wind, ef: efOf(t.wind), pts: [] });
+      if (o) { o.x = t.x; o.y = t.y; if (t.wind) o.wind = t.wind; } else out.push({ id: t.id, x: t.x, y: t.y, wind: t.wind, anti: !!t.anti, ef: efOf(t.wind), pts: [] });
     }
     // The track and cloud blend use model seconds. Don't glide twice.
     const shown = out.length ? Render.motion().shown : null;

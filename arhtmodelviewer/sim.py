@@ -142,7 +142,9 @@ DEFAULT_SETTINGS = {
     # instead of 72 % (75 %) -- but only while this PC's own chase page is not open; with it open, balanced as before
     "gpu": {"max": True},
     "auto_zoom": {"on": False, "detail": "ultra", "size_km": None, "core": False, "core_dx": None, "core_km": 0.8,
-                  "sensitivity": "normal", "release_min": 8.0, "max": 1, "build": True, "build_from": "medium"},
+                  "sensitivity": "normal", "release_min": 8.0, "max": 1, "build": True, "build_from": "medium",
+                  # every tornado zoom: may it lock onto anticyclonic tornadoes too; the most vortex cores in one (1-3)
+                  "anti": False, "core_max": 1},
     # a chase replay (chaserec.py): the run saved for chase mode as it goes -- every grid every ``every`` s of model
     # time, the tornado zoom's every ``fine_every`` s -- to be driven afterwards at any speed with no model running.
     # The run itself is then never paced to the wall clock (no real-time chase, no speed cap): it takes as long as
@@ -985,6 +987,8 @@ class Simulation:
         self.engine.substep_cb = self._ow_add        # the nests' winds into the Okubo-Weiss swath, every sub-step
         self.engine.yield_cb = self._yield_lock      # the page's requests in between the nests' sub-steps
         self.engine.yield_wanted = self._yield_wanted  # (and whether there are any: the overlapped zooms wait for it)
+        self.engine.zoom_tornadoes = self._zoom_tornadoes
+        self.engine.core_most = lambda: int((self.settings.get("auto_zoom") or {}).get("core_max") or 1)
         self.engine.auto_zooms = lambda: self._az_zooms   # (which zooms are the auto zoom's: Engine._merge_zooms)
         self.engine.overlap_nests = bool((s.get("engine") or {}).get("overlap_nests", False))
         if auto_note:
@@ -1168,7 +1172,7 @@ class Simulation:
         """Is a tornado followed at the last radar refresh (and found then) within reach of (x, y): its
         circulation found again keeps being a tornado though its outflow dips under radar.TORNADO_COLD."""
         reach = rd.TRACK_REACH + 2000.0
-        return any(c.found and math.hypot(c.x - x, c.y - y) <= reach for c in self.tornadoes.items)
+        return any(c.found and not c.anti and math.hypot(c.x - x, c.y - y) <= reach for c in self.tornadoes.items)
 
     def _refine_ratio(self, grid) -> int:
         """The nests' ratio (0: none): 2-4, and no nest finer than 100 m (the finest grid the model is set up for)."""
@@ -2635,8 +2639,9 @@ class Simulation:
         (strength: their Vrot), then its storm's rotation peaks (``st``: the warnings' storm), each AZ_TWIN_SEP from
         the ones before."""
         out = []
+        both = self._zoom_anti()
         for c in getattr(self.tornadoes, "items", None) or []:
-            if getattr(c, "found", False) and getattr(c, "seen", 0.0) >= AZ_TOR_SEEN \
+            if getattr(c, "found", False) and (both or not getattr(c, "anti", False)) and getattr(c, "seen", 0.0) >= AZ_TOR_SEEN \
                     and math.hypot(c.x - z.x, c.y - z.y) <= AZ_TWIN_REACH:
                 out.append((float(c.x), float(c.y), "tornado", 100.0 + float(getattr(c, "vrot", 0.0) or 0.0)))
         if st is not None:
@@ -2882,8 +2887,9 @@ class Simulation:
         self._az_declined = [d for d in self._az_declined if d[2] > t]
         declined = lambda x, y: any(math.hypot(x - dx_, y - dy_) < 15000.0 for dx_, dy_, _, _ in self._az_declined)
         cands = []
+        both = self._zoom_anti()
         for c in getattr(self.tornadoes, "items", None) or []:
-            if not getattr(c, "found", False) or getattr(c, "seen", 0.0) < AZ_TOR_SEEN:
+            if not getattr(c, "found", False) or (getattr(c, "anti", False) and not both) or getattr(c, "seen", 0.0) < AZ_TOR_SEEN:
                 continue
             if any(self._az_in_box(z, c.x, c.y) for z in eng.zooms) or declined(c.x, c.y):
                 continue
@@ -2994,6 +3000,17 @@ class Simulation:
             return False
         return True
 
+    def _zoom_anti(self) -> bool:
+        """May the tornado zooms, auto or put on by hand, lock onto anticyclonic tornadoes too (the auto zoom's "anti")?"""
+        return bool((self.settings.get("auto_zoom") or {}).get("anti"))
+
+    def _zoom_tornadoes(self):
+        """The tornadoes for zooms of either spin (tornado.followed); None with the option off: cyclonic ones only."""
+        if not self._zoom_anti():
+            return None
+        return [(float(c.x), float(c.y), bool(c.anti)) for c in self.tornadoes.items
+                if c.found and c.seen >= rd.TORNADO_CONFIRM]
+
     def _own_tornado(self, z, t: float):
         """A tornado on zoom ``z``'s own finest grid: its vortex at EF0 near the ground (tornado.CORE_ON_WIND), as
         tight as the vortex core's (CORE_ON_ZETA) and AZ_OWN_DP hPa down, on two of its looks in a row within
@@ -3011,8 +3028,9 @@ class Simulation:
         AZ_TOR_NEAR of it, or (unless ``radar_only``) one on its own finest grid (_own_tornado)?  (yes or no, where
         the tornado is or None)."""
         best = None
+        both = self._zoom_anti()
         for c in getattr(self.tornadoes, "items", None) or []:
-            if getattr(c, "found", False):
+            if getattr(c, "found", False) and (both or not getattr(c, "anti", False)):
                 d = math.hypot(c.x - z.x, c.y - z.y)
                 if d <= AZ_TOR_NEAR and (best is None or d < best[0]):
                     best = (d, (float(c.x), float(c.y)))
@@ -4597,7 +4615,7 @@ class Simulation:
             pp = getattr(c, "pp", None)
             pts.append((t, float(c.x), float(c.y), round(float(wind), 1), round(float(c.vrot), 1),
                         None if vr is None else round(vr, 1), None if cc is None else round(cc, 2), ef, round(w_m, 1),
-                        None if pp is None else round(float(pp), 1), 1 if resolved else 0))
+                        None if pp is None else round(float(pp), 1), 1 if resolved else 0, 1 if c.anti else 0))
 
     def _sample_tornadoes(self, r, cut, data) -> None:
         """The radar's view of each confirmed tornado on its lowest tilt: Vrot from the strongest inbound and
@@ -4664,7 +4682,7 @@ class Simulation:
                 sc = min(max((pk_w - rd.DEBRIS_V0) / (rd.DEBRIS_V1 - rd.DEBRIS_V0), 0.04), 1.0)
                 max_w_m = 2.0 * (80.0 + 330.0 * (sc ** 1.15)) * min(max(pk_w / rd.EF_WIND[0], 0.8), 2.1)
             w_yd = int(10 * round(max_w_m * 1.0936133 / 10.0)) if max_w_m * 1.0936133 >= 100 else int(5 * round(max_w_m * 1.0936133 / 5.0))
-            out.append({"id": tid, "active": tid in live,
+            out.append({"id": tid, "active": tid in live, "anti": bool(len(pts[0]) > 11 and pts[0][11]),
                         # t, x, y, EF, the model's peak wind (m/s), the Vrot rated on (m/s), CC, width (m), the
                         # lowest surface p' (hPa; chase mode's tornado graph), 1 when the grid resolves the tornado
                         "pts": [[round(p[0]), round(float(a), 1), round(float(b), 1), max(p[7], 0), round(float(p[3]), 1),

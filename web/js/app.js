@@ -227,6 +227,8 @@ function applySetupToForm() {
                      $('tornadoAutoMax').value = String(s.auto_zoom.max || 1);
                      $('tornadoAutoBuild').checked = s.auto_zoom.build !== false;
                      $('tornadoAutoFrom').value = s.auto_zoom.build_from || 'medium';
+                     $('tornadoAnti').checked = !!s.auto_zoom.anti;
+                     $('tornadoCoreMax').value = String(s.auto_zoom.core_max || 1);
                      if (s.auto_zoom.on) {                 // (off: the tool keeps the detail chosen on this page)
                        if (s.auto_zoom.detail) $('tornadoDetail').value = s.auto_zoom.detail;
                        $('tornadoCore').value = s.auto_zoom.core ? String(Math.round(s.auto_zoom.core_dx || 20)) : 'off';
@@ -1618,9 +1620,9 @@ function packedToRaster(buf, pal) {
         img.data[o] = lut[c]; img.data[o + 1] = lut[c + 1]; img.data[o + 2] = lut[c + 2]; img.data[o + 3] = lut[c + 3];
       }
     }
-    if (pal.edges) bandEdges(img.data, codes, p.nx, p.ny, pal, scale, offset, (i, j) => across(p, i, j));
+    const lines = pal.edges ? bandEdges(codes, p.nx, p.ny, pal, scale, offset, (i, j) => across(p, i, j)) : null;
     g.putImageData(img, 0, 0);
-    return { x0: p.x0 / 1000, y0: p.y0 / 1000, x1: p.x1 / 1000, y1: p.y1 / 1000, nx: p.nx, ny: p.ny, dx: p.dx, canvas: cv, codes };
+    return { x0: p.x0 / 1000, y0: p.y0 / 1000, x1: p.x1 / 1000, y1: p.y1 / 1000, nx: p.nx, ny: p.ny, dx: p.dx, canvas: cv, codes, lines };
   });
   return { header, patches, scale, offset };
 }
@@ -1655,10 +1657,12 @@ function clearSky(info, pal) {
   return rgba ? `rgba(${rgba[0]},${rgba[1]},${rgba[2]},${(rgba[3] ?? 255) / 255})` : null;
 }
 
-// a banded palette's outlines (the EF swath): a pixel of a band next to a weaker one (or to nothing) goes white,
-// as on a damage survey's EF map; ``outside(i, j)``: the code past the patch's edge (its neighbour's), else nothing
-function bandEdges(px, codes, nx, ny, pal, scale, offset, outside) {
-  const band = new Int8Array(256);
+// a banded palette's outlines (the EF swath), as on a damage survey's EF map: the cell sides where a band meets a weaker
+// one (or nothing), as lines in the patch's own cells ([i0, j0, i1, j1, ...]) that map.js draws as thin at any zoom and
+// grid (whole cells in white were a grid cell wide, 200 m on a 200 m grid); ``outside(i, j)``: the code past the patch's
+// edge (its neighbour's), else nothing
+function bandEdges(codes, nx, ny, pal, scale, offset, outside) {
+  const band = new Int8Array(256), out = [];
   for (let c = 1; c < 256; c++) {
     const v = (c - offset) / scale;
     let b = 0;
@@ -1666,16 +1670,23 @@ function bandEdges(px, codes, nx, ny, pal, scale, offset, outside) {
     band[c] = b;
   }
   const at = (i, j) => (i < 0 || j < 0 || i >= nx || j >= ny) ? (outside ? band[outside(i, j)] : 0) : band[codes[j * nx + i]];
-  for (let j = 0; j < ny; j++) {
-    for (let i = 0; i < nx; i++) {
-      const b = band[codes[j * nx + i]];
-      if (!b) continue;
-      if (at(i - 1, j) < b || at(i + 1, j) < b || at(i, j - 1) < b || at(i, j + 1) < b) {
-        const o = (j * nx + i) * 4;
-        px[o] = px[o + 1] = px[o + 2] = 255; px[o + 3] = 255;
-      }
+  // the side between two cells is the stronger one's; past the patch's edge only this patch's own are its to draw
+  const side = (a, b, aIn, bIn) => (a > b && aIn) || (b > a && bIn);
+  for (let j = 0; j <= ny; j++) {                // the sides along x, straight runs of them as one line
+    for (let i = 0, from = -1; i <= nx; i++) {
+      const on = i < nx && side(at(i, j - 1), at(i, j), j > 0, j < ny);
+      if (on && from < 0) from = i;
+      if (!on && from >= 0) { out.push(from, j, i, j); from = -1; }
     }
   }
+  for (let i = 0; i <= nx; i++) {
+    for (let j = 0, from = -1; j <= ny; j++) {
+      const on = j < ny && side(at(i - 1, j), at(i, j), i > 0, i < nx);
+      if (on && from < 0) from = j;
+      if (!on && from >= 0) { out.push(i, from, i, j); from = -1; }
+    }
+  }
+  return out;
 }
 
 // the "PC explosion" details' warning before one is placed or switched to (size: the box, km); true to go on
@@ -1732,7 +1743,8 @@ function autoZoomAsk() {
   return { on: $('tornadoAuto').checked, detail: ['pc10', 'pc1'].includes(det) ? 'ultra' : det,
            sensitivity: $('tornadoAutoSens').value || 'normal', core: a.core, core_dx: a.core_dx, core_km: a.core_km,
            max: +$('tornadoAutoMax').value || 1, build: $('tornadoAutoBuild').checked,
-           build_from: $('tornadoAutoFrom').value || 'medium' };
+           build_from: $('tornadoAutoFrom').value || 'medium', anti: $('tornadoAnti').checked,
+           core_max: +$('tornadoCoreMax').value || 1 };
 }
 async function sendAutoZoom() {
   S.setup.auto_zoom = autoZoomAsk();                   // the next run starts with it too
@@ -1748,7 +1760,7 @@ function syncZoomMirror() {
     const o = $(m.dataset.mirror);
     if (m === document.activeElement && m.type === 'number') continue;       // (being typed in)
     if (m.type === 'checkbox') m.checked = o.checked; else m.value = o.value;
-    if (o.id === 'tornadoCoreKm') m.disabled = $('tornadoCore').value === 'off';
+    if (o.id === 'tornadoCoreKm' || o.id === 'tornadoCoreMax') m.disabled = $('tornadoCore').value === 'off';
   }
   $('autoZoomRow').classList.toggle('hidden', !$('tornadoAuto').checked);
 }
@@ -2261,6 +2273,12 @@ function drawOneZoom(g, m, tz, count) {
     g.fillStyle = '#ffd38a'; g.font = '11px Segoe UI';
     g.fillText(`tornado zoom${count > 1 ? ' #' + tz.id : ''}: ${tz.waiting || 'placing…'}`, a + 8, b);
   }
+  for (const c of (tz.core && (tz.core.each || [tz.core])) || []) {        // its vortex cores' boxes
+    if (!c.box) continue;
+    const [a, b] = m.toScreen(c.box[0] / 1000, c.box[3] / 1000), [e, d] = m.toScreen(c.box[2] / 1000, c.box[1] / 1000);
+    if (e - a < 6) continue;
+    g.strokeStyle = '#ffd38a'; g.lineWidth = 1; g.strokeRect(a, b, e - a, d - b);
+  }
   const [x, y] = m.toScreen(tz.x / 1000, tz.y / 1000);
   g.strokeStyle = '#ffb02e'; g.lineWidth = 1.5;
   g.beginPath(); g.moveTo(x - 6, y); g.lineTo(x + 6, y); g.moveTo(x, y - 6); g.lineTo(x, y + 6); g.stroke();
@@ -2306,7 +2324,7 @@ function drawTornadoTracks(g, m, tracks) {
     const [sx, sy] = scr[0], [ex, ey] = scr[scr.length - 1];
     g.fillStyle = '#fff'; g.beginPath(); g.arc(sx, sy, 3, 0, 7); g.fill();
     if (tr.active && tNow === Infinity) { g.strokeStyle = '#fff'; g.lineWidth = 2; g.beginPath(); g.arc(ex, ey, 6, 0, 7); g.stroke(); }
-    const label = `T${tr.id} EF${efMax} (est.)`;
+    const label = `T${tr.id} EF${efMax} (est.)${tr.anti ? ' anticyclonic' : ''}`;
     g.font = '600 11px Inter, Segoe UI, sans-serif';
     const w = g.measureText(label).width;
     g.fillStyle = 'rgba(10,14,20,.8)'; g.fillRect(ex + 8, ey - 16, w + 10, 17);
@@ -3474,7 +3492,7 @@ function bindUI() {
   $('tornadoBoxKm').onchange = saveZoomBox;
   showZoomBox();
   $('tornadoAuto').onchange = $('tornadoAutoSens').onchange = $('tornadoAutoMax').onchange = sendAutoZoom;
-  $('tornadoAutoBuild').onchange = $('tornadoAutoFrom').onchange = sendAutoZoom;
+  $('tornadoAutoBuild').onchange = $('tornadoAutoFrom').onchange = $('tornadoAnti').onchange = $('tornadoCoreMax').onchange = sendAutoZoom;
   initZoomMirror();
   for (const id of ['stOn', 'stSpeed', 'stMaxDetail', 'stMinDetail', 'stStorms', 'stRegrid']) $(id).onchange = sendSpeedTarget;
   $('rtOn').onchange = sendRealtime;

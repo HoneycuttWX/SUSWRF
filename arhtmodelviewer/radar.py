@@ -1704,31 +1704,43 @@ def find_vortex_tornadoes(f: "PatchRadarFields", env) -> list:
     maxima (VORTEX_ZETA), each a tornado when its azimuthal-mean tangential wind peaks at VORTEX_VT or more within
     VORTEX_RMAX of it and its strongest ground-relative wind inside VORTEX_REACH_X of that radius is EF0 or more.
     Only pushes and eyewalls still rule one out (no updraft-age or outflow gates).  As find_tornadoes returns them,
-    with "vt" (peak tangential wind) and "rmax" (its radius, m) too."""
+    with "vt" (peak tangential wind) and "rmax" (its radius, m) too.
+    Both spins: one turning against the hemisphere's storms (anticyclonic) has "anti" True and its "vt" and "vrot"
+    along its own spin.  Its wind is not read where a cyclonic tornado beside it is the nearer in core radii: the
+    weak twin of a strong one would have its rating."""
     import cupy as cp
     from . import filters
     dx = f.dx
     u0, v0 = f.uc[0], f.vc[0]
     zeta = f.cyc * (cp.gradient(v0, dx, axis=1) - cp.gradient(u0, dx, axis=0))      # cyclonic positive
     n = min(max(1, int(round(500.0 / dx))), FEATURE_CELLS)
-    peak = (zeta >= VORTEX_ZETA) & (zeta == filters.maximum_filter(zeta, size=2 * n + 1))
-    if not bool(peak.any()):
-        return []
     spd = cp.hypot(u0, v0)
     vt_need = VORTEX_VT + (VORTEX_VT_COARSE - VORTEX_VT) * min(max((dx - 100.0) / (VORTEX_DX - 100.0), 0.0), 1.0)
-    jj, ii = cp.nonzero(peak)
-    order = cp.argsort(-zeta[jj, ii])[:8]
+    cands = []
+    for anti, z in ((False, zeta), (True, -zeta)):       # (the cyclonic ones first: the others look where they are)
+        peak = (z >= VORTEX_ZETA) & (z == filters.maximum_filter(z, size=2 * n + 1))
+        if bool(peak.any()):
+            jj, ii = cp.nonzero(peak)
+            order = cp.argsort(-z[jj, ii])[:8]
+            cands += [(anti, z, j, i) for j, i in zip(cp.asnumpy(jj[order]).tolist(), cp.asnumpy(ii[order]).tolist())]
     found = []
-    for j, i in zip(cp.asnumpy(jj[order]).tolist(), cp.asnumpy(ii[order]).tolist()):
-        x, y = _peak_xy(zeta, j, i, f)
+    for anti, z, j, i in cands:
+        x, y = _peak_xy(z, j, i, f)
         rr, vt = vortex_profile(u0, v0, x, y, f)
-        vt = f.cyc * vt                                  # cyclonic positive
+        vt = (-f.cyc if anti else f.cyc) * vt            # along its own spin positive
         k = int(np.argmax(vt))
         m = max(1, int(math.ceil(VORTEX_REACH_X * rr[k] / dx)))
         blk = spd[max(j - m, 0):j + m + 1, max(i - m, 0):i + m + 1]
-        wmax = float(blk.max()) if blk.size else 0.0
         if vt[k] < vt_need or rr[k] > VORTEX_RMAX:
             continue
+        others = [d for d in found if not d["anti"]] if anti else []
+        if others:
+            X = f.x0 + (max(i - m, 0) + 0.5 + cp.arange(blk.shape[1], dtype=cp.float32)[None, :]) * dx
+            Y = f.y0 + (max(j - m, 0) + 0.5 + cp.arange(blk.shape[0], dtype=cp.float32)[:, None]) * dx
+            own = cp.hypot(X - x, Y - y) / float(rr[k])
+            for d in others:
+                blk = cp.where(cp.hypot(X - d["x"], Y - d["y"]) / d["rmax"] < own, 0.0, blk)
+        wmax = float(blk.max()) if blk.size else 0.0
         if wmax < EF_WIND[0]:
             continue
         # EF0 (29 m/s) damage path width from the resolved ground-relative wind footprint and RMW profile
@@ -1738,7 +1750,7 @@ def find_vortex_tornadoes(f: "PatchRadarFields", env) -> list:
         width_m = min(max(max(d_area, d_prof), max(35.0, 1.5 * dx)), 4200.0)
         found.append({"x": x, "y": y, "s": min(max((wmax - DEBRIS_V0) / (DEBRIS_V1 - DEBRIS_V0), 0.02), 1.0),
                       "ve": None, "vrot": float(vt[k]), "vt": float(vt[k]), "rmax": float(rr[k]), "wmax": wmax,
-                      "width": round(width_m, 1)})
+                      "width": round(width_m, 1), "anti": anti})
     ok = getattr(env, "tornado_forced", None)       # storm-start / nudger pushes, hurricane eyewalls
     return [d for d in _merge_tornadoes(found, within=max(4.0 * dx, 400.0)) if ok is None or not ok(d["x"], d["y"])]
 
@@ -1762,10 +1774,11 @@ def _tornado_allowed(f: "PatchRadarFields", env, d: dict) -> bool:
 
 def _merge_tornadoes(found: list, within: float = 2000.0) -> list:
     """One tornado per circulation: those within ``within`` m of a stronger one join it (a resolved
-    vortex and the TVS of the same circulation; neighbouring patches)."""
+    vortex and the TVS of the same circulation; neighbouring patches).  Two of opposite spins are two."""
     out = []
     for d in sorted(found, key=lambda d: -d["s"]):
-        near = next((o for o in out if math.hypot(o["x"] - d["x"], o["y"] - d["y"]) < within), None)
+        near = next((o for o in out if bool(o.get("anti")) == bool(d.get("anti"))
+                     and math.hypot(o["x"] - d["x"], o["y"] - d["y"]) < within), None)
         if near is None:
             out.append(dict(d))
         elif d["ve"] is not None:
@@ -1819,12 +1832,14 @@ class Tornado:
     wm: float | None = None       # m/s: a resolved one's (find_vortex_tornadoes) peak ground-relative wind now
     width: float = 0.0            # m: current EF0+ damage path width
     pp: float | None = None       # hPa: the lowest surface pressure perturbation at it now (_pp_min)
+    anti: bool = False            # it spins the other way: anticyclonic (find_vortex_tornadoes)
 
     @classmethod
     def grown(cls, d: dict) -> "Tornado":
         """A tornado found once, its debris and winds fully grown (fields built alone)."""
         return cls(d["x"], d["y"], s=d["s"], ve=d["ve"], a=d["s"], g=1.0, aw=1.0, seen=TORNADO_CONFIRM,
-                   vrot=d.get("vrot") or 0.0, wm=d.get("wmax"), width=float(d.get("width") or 0.0), pp=d.get("pp"))
+                   vrot=d.get("vrot") or 0.0, wm=d.get("wmax"), width=float(d.get("width") or 0.0), pp=d.get("pp"),
+                   anti=bool(d.get("anti")))
 
 
 class TornadoTracker:
@@ -1848,7 +1863,8 @@ class TornadoTracker:
             c.x += c.vx * dt
             c.y += c.vy * dt
         pairs = sorted((math.hypot(c.x - d["x"], c.y - d["y"]), ci, di)
-                       for ci, c in enumerate(self.items) for di, d in enumerate(found))
+                       for ci, c in enumerate(self.items) for di, d in enumerate(found)
+                       if c.anti == bool(d.get("anti")))         # (a tornado never turns round)
         reach = TRACK_REACH + 30.0 * dt
         used_c, used_d = set(), set()
         for dist, ci, di in pairs:
@@ -1896,7 +1912,7 @@ class TornadoTracker:
             if di not in used_d:
                 self.items.append(Tornado(d["x"], d["y"], s=d["s"], ve=d["ve"], a=d["s"], vrot=d.get("vrot") or 0.0,
                                           id=self._next, wm=d.get("wmax"), width=float(d.get("width") or 0.0),
-                                          pp=d.get("pp")))
+                                          pp=d.get("pp"), anti=bool(d.get("anti"))))
                 self._next += 1
         self.items = [c for c in self.items if c.found or c.g > 0.0 or c.aw > 0.01 or c.ej > 0.01]
         # what the radar sees: confirmed tornadoes, and the debris and winds of lost ones dying away

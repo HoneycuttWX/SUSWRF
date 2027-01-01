@@ -896,13 +896,16 @@ class Engine:
         """Where a tornado zoom put on at ground point (x, y) m would go (tornado_box's snap, and the page's preview
         under the cursor): onto the near-ground rotation nearest it within ``snap_km`` (low_vortex, prefer_near),
         else its low-level mesocyclone (meso_near), else (x, y) itself.  {x, y, kind: "vortex"|"meso"|None, val}."""
-        from .tornado import CLICK_SNAP_MAX_KM, SNAP_KM, low_vortex, meso_near
+        from .tornado import CLICK_SNAP_MAX_KM, SNAP_KM, anti_near, low_vortex, meso_near
         snap = SNAP_KM if snap_km is None else min(max(float(snap_km), 0.0), CLICK_SNAP_MAX_KM)
         out = {"x": float(x), "y": float(y), "kind": None, "val": None}
         if snap <= 0:
             return out
         here = self._zoom_search_patches()
         got = low_vortex(here, float(x), float(y), snap * 1000.0, prefer_near=True)
+        anti = anti_near(self, float(x), float(y), snap * 1000.0, got)
+        if anti is not None:                      # (the option: an anticyclonic tornado nearer than that)
+            return {"x": anti[0], "y": anti[1], "kind": "vortex", "val": None, "anti": True}
         if got is not None:
             return {"x": got[0], "y": got[1], "kind": "vortex", "val": round(got[2], 4)}
         try:

@@ -103,7 +103,9 @@ class Rollback(unittest.TestCase):
         z = tornado.TornadoZoom.__new__(tornado.TornadoZoom)
         z.eng, z.chain, z.pin, z.x, z.y = e, [outer, inner], "tornado", 12e3, 0.0
         z.track = [[588.0, 4000, 100, -9.0, 0.1, 40.0], [996.0, 12000, 0, -9.0, 0.1, 40.0]]
-        z.core, z.core_xy, z.core_last, z.core_v, z.core_lost = N(pins={"core": (12e3, 0.0)}), (12e3, 0.0), (999.0, 0, 0), (9, 9), None
+        z.core, z.spin = N(pins={"core": (12e3, 0.0), "core2": (14e3, 0.0)}), 1.0
+        z.cores = [tornado.Core(), tornado.Core("core2")]
+        z.cores[0].xy, z.cores[1].xy = (12e3, 0.0), (14e3, 0.0)
         z.core_next, z.next_follow, z.next_seed, z.lost_since, z.found = 1002.0, 1008.0, 1020.0, None, (12e3, 0.0)
         e.zooms = [z]
         e._save_checkpoint()
@@ -114,7 +116,7 @@ class Rollback(unittest.TestCase):
         self.assertEqual([q[0] for q in z.track], [588.0])
         self.assertEqual((z.x, z.y), (4000.0, 100.0))        # where its vortex was then, not 8 km ahead
         self.assertEqual(outer.pins["tornado"], (4000.0, 100.0))
-        self.assertEqual((z.core_xy, z.core.pins), (None, {}))
+        self.assertEqual(([c.xy for c in z.cores], z.core.pins), ([None], {}))
         self.assertTrue(math.isinf(z.core_next))
 
 
