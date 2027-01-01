@@ -227,9 +227,11 @@ class _LiveGrid:
 
 def live_grids(fields: dict, patches: dict) -> dict:
     """For the cloud (chase mode's sky, the 3-D view's cloud): each live grid's radar fields if they are still for
-    its spacing and shape, else its geometry read from the grid now (_LiveGrid).  The radar fields are made every
+    its spacing, shape and place, else its geometry read from the grid now (_LiveGrid).  The radar fields are made every
     20-45 s of model time, and after a regrid, a re-fit or a zoom's nests rebuilt their entries were for grids that
-    are gone (or another shape) and the new grids had none: chase mode's storms vanished until the next ones."""
+    are gone (or another shape) and the new grids had none: chase mode's storms vanished until the next ones.  And
+    a grid that has moved since has its ground there only where it had been: over terrain the strip a tornado zoom had
+    just moved onto had no cloud or rain, a square chop in the storm, until the next ones."""
     out = {}
     for pid, p in (patches or {}).items():
         if _live_patch(patches, pid) is None:
@@ -239,7 +241,9 @@ def live_grids(fields: dict, patches: dict) -> dict:
             continue
         f = fields.get(pid)
         st = p.state
-        if (f is not None and abs(float(f.dx) - float(p.env.grid.dx)) < 1e-6
+        dx = float(p.env.grid.dx)
+        if (f is not None and abs(float(f.dx) - dx) < 1e-6
+                and max(abs(a - b) for a, b in zip((f.x0, f.y0), _live_origin(f, p))) < 0.01 * dx
                 and (int(f.ny), int(f.nx)) == tuple(int(v) for v in st.p.shape[1:])):
             out[pid] = f
             continue

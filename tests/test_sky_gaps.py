@@ -68,5 +68,34 @@ class NestsKeepTheirSides(unittest.TestCase):
             self.assertTrue(bool(ok.all()), step)
 
 
+class MovedNestsKeepTheirCloud(unittest.TestCase):
+    def test_over_terrain_before_the_next_radar_fields(self):
+        """A nest that moved after its radar fields were made: the strip it moved onto has its cloud and rain."""
+        try:
+            import cupy as cp
+            cp.zeros(1)
+        except Exception:
+            self.skipTest("no GPU")
+        dx, n, nz = 100.0, 40, 12
+        zw = np.linspace(0.0, 6000.0, nz + 1)
+        z_h = 0.5 * (zw[1:] + zw[:-1])
+        full = lambda v: cp.full((nz, n, n), v, cp.float32)
+        ht = cp.full((n, n), 300.0, cp.float32)
+        for terrain, moved in ((t, m) for t in (object(), None) for m in ((0.0, 0.0), (900.0, 500.0), (-700.0, 0.0))):
+            with self.subTest(terrain=terrain is not None, moved=moved):
+                f = N(patch_id=7, nx=n, ny=n, nz=nz, dx=dx, x0=0.0, y0=0.0, z_h=z_h, ztop=6000.0, hgt=ht if terrain else None)
+                env = N(grid=N(dx=dx), z_h=z_h, z_w=zw, terrain=terrain, motion=(0.0, 0.0))
+                st = N(p=full(8e4), ht=ht, qc=full(1e-3), qr=full(1e-3))
+                p = N(id=7, state=st, env=env, world_x0=lambda: moved[0], world_y0=lambda: moved[1])
+                patches = {7: p}
+                fields = volume.live_grids({7: f}, patches)
+                xs = (np.arange(n) + 0.5) * dx
+                X, Y = np.meshgrid(xs + moved[0], xs + moved[1])
+                for name in ("cloud", "precip"):
+                    v = cp.asnumpy(volume._sample(fields[7], name, X, Y, np.array([1500.0, 3000.0]), p))
+                    self.assertTrue(np.allclose(v, 1.0, atol=1e-4), (name, np.isnan(v).sum()))
+                self.assertEqual(fields[7] is f, moved == (0.0, 0.0))        # (still its own: nothing made anew)
+
+
 if __name__ == "__main__":
     unittest.main()

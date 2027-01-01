@@ -1719,7 +1719,7 @@ function showCoreSizes(zoom) {
   }
 }
 
-// the tornado zoom's vortex core as asked: off or about 10 to 40 m, and its box (km)
+// the tornado zoom's vortex core as asked: off or about 10 to 50 m, and its box (km)
 function coreAsk() {
   const v = $('tornadoCore').value, km = Math.min(3, Math.max(0.2, +$('tornadoCoreKm').value || 0.8));
   return { core: v !== 'off', core_dx: v === 'off' ? null : +v, core_km: km };

@@ -54,10 +54,12 @@ PIN = "tornado"
 # fields (which resolve the core already), so the vortex carries on and sharpens instead of forming again, and goes
 # CORE_LOST after the vortex weakens (the finest level keeps what it fed back).
 CORE_PIN = "core"
-CORE_DX = 10.0          # m: about the core's spacing (the default; 5-40 m)
+CORE_DX = 10.0          # m: about the core's spacing (the default; 5-50 m)
 CORE_KM = 0.8           # km: its box (the default; at most half the zoom's box)
 CORE_ON_WIND = 29.0     # m/s near the ground at the vortex (EF0)
 CORE_ON_ZETA = 0.1      # 1/s near the ground
+CORE_BLUR = 100.0       # m: that spin is blurred over this far on every grid.  It was 2.8 cells, 230 m on an 83 m grid: a
+                        # small EF2 tornado, 58 m/s for minutes, never reached the 0.1
 CORE_OFF = 0.75         # x those: once placed, it stays until the vortex is weaker than this (no on-off flicker)
 CORE_LOST = 45.0        # s weaker than that before it goes
 CORE_EVERY = 0.5        # s of model time between its searches
@@ -779,7 +781,7 @@ class TornadoZoom:
     def core_fits(self, dx: float | None) -> tuple[float, int]:
         """(the spacing a core of about ``dx`` m is asked for at, its ratio to the finest level); a ValueError where that
         level is too fine for it."""
-        want, fdx = min(40.0, max(5.0, float(dx))) if dx else self.core_dx, self.chain[-1].env.grid.dx
+        want, fdx = min(50.0, max(5.0, float(dx))) if dx else self.core_dx, self.chain[-1].env.grid.dx
         r = core_ratio(fdx, want)
         if r is None:
             raise ValueError(f"the zoom's finest grid is {fdx:.3g} m already: a ~{want:g} m core goes inside a grid of "
@@ -788,7 +790,7 @@ class TornadoZoom:
 
     def set_core(self, on: bool, dx: float | None = None, km: float | None = None) -> None:
         """The vortex core on (it goes onto the vortex whenever there is one) or off: ``dx`` its spacing (m, about;
-        5-40), ``km`` its box (at most half the zoom's).  A running core asked for another spacing or box is built
+        5-50), ``km`` its box (at most half the zoom's).  A running core asked for another spacing or box is built
         again from the level outside it (which carries the tornado into it again)."""
         if not on:
             self._core_remove("turned off")
@@ -851,7 +853,8 @@ class TornadoZoom:
         n = next((m for m in lvl.items if m.pin == CORE_PIN), None)
         ref = self.core_xy or ((self.found[3], self.found[4]) if self.found else (self.x, self.y))
         fside = self.chain[-1]._side_cells() * self.chain[-1].base.grid.dx
-        got = vortex(fin, ref[0], ref[1], SEARCH_FRAC * fside, gaussian_sigma=2.8)
+        got = vortex(fin, ref[0], ref[1], SEARCH_FRAC * fside,
+                     gaussian_sigma=CORE_BLUR / self.chain[-1].env.grid.dx)
         k = CORE_OFF if n is not None else 1.0
         if got is not None and got[6] >= k * CORE_ON_WIND and got[2] >= k * CORE_ON_ZETA:
             # Focus on the Gaussian-smoothed average center of the vortmax (got[0], got[1])

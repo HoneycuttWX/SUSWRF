@@ -35,14 +35,15 @@ def zoom(fine, core=None):
 
 class CoreSizes(unittest.TestCase):
     def test_the_choices(self):
-        self.assertEqual(asks(), [10, 15, 20, 25, 30, 40])
+        self.assertEqual(asks(), [10, 15, 20, 25, 30, 40, 50])
 
     def test_what_each_gives(self):
         got = lambda fine: [fine / r if (r := tornado.core_ratio(fine, a)) else None for a in asks()]
         r1 = lambda v: [x and round(x, 1) for x in v]
-        self.assertEqual(r1(got(62.5)), [10.4, 15.6, 20.8, 20.8, 31.2, 31.2])
-        self.assertEqual(r1(got(1000 / 12)), [10.4, 13.9, 20.8, 27.8, 27.8, 41.7])
-        self.assertEqual(r1(got(1000 / 27)), [9.3, 12.3, 18.5, None, None, None])
+        self.assertEqual(r1(got(62.5)), [10.4, 15.6, 20.8, 20.8, 31.2, 31.2, None])
+        self.assertEqual(r1(got(1000 / 12)), [10.4, 13.9, 20.8, 27.8, 27.8, 41.7, 41.7])
+        self.assertEqual(r1(got(100.0))[-2:], [33.3, 50.0])
+        self.assertEqual(r1(got(1000 / 27)), [9.3, 12.3, 18.5, None, None, None, None])
         for fine in FINE:                                        # 10 and 20 m as they were
             for a in (10, 20):
                 if fine >= 1.5 * a and fine / a % 1 != 0.5:           # (halfway: either)
@@ -63,10 +64,46 @@ class CoreSizes(unittest.TestCase):
     def test_each_is_built(self):
         from arhtmodelviewer import nest
         for a in asks():
-            z = zoom(62.5)
+            z = zoom(100.0)
             with unittest.mock.patch.object(nest, "Nests", lambda eng, r, size, n, parent, vertical: N(ratio=r, size_km=size, vertical=vertical)):
                 z.set_core(True, a, 1.5)
-            self.assertEqual((z.core_dx, z.core.ratio, z.core.size_km), (a, tornado.core_ratio(62.5, a), 1.5))
+            self.assertEqual((z.core_dx, z.core.ratio, z.core.size_km), (a, tornado.core_ratio(100.0, a), 1.5))
+
+    def _tick(self, dx, vmax, r, motion=0.0, km=10.0):
+        """Whether a zoom ``km`` wide on a ``dx`` m grid puts its core on a vortex turning at ``vmax`` m/s ``r`` m from its middle,
+        carried east at ``motion`` m/s."""
+        import numpy as np
+        try:
+            import cupy as cp
+            cp.zeros(1)
+        except Exception:
+            self.skipTest("no GPU")
+        n = int(km * 1000 / dx)
+        at = lambda a: (a - n / 2) * dx
+        def wind(x, y):                                          # (Burgers-Rott, the peak at r)
+            d2 = np.maximum(x * x + y * y, 1.0)
+            k = vmax * r * 1.3983 * (1.0 - np.exp(-1.2564 * d2 / r ** 2)) / d2
+            return -k * y, k * x
+        I, J = np.arange(n + 1.0), np.arange(n + 1.0)
+        u = wind(*np.meshgrid(at(I), at(J[:-1] + 0.5)))[0]
+        v = wind(*np.meshgrid(at(I[:-1] + 0.5), at(J)))[1]
+        two = lambda a: cp.asarray(np.stack([a, a]), cp.float32)
+        fin = N(state=N(u=two(u), v=two(v), p=cp.full((2, n, n), 9e4, cp.float32)),
+                env=N(grid=N(dx=dx), motion=(motion, 0.0)), world_x0=lambda: -n * dx / 2, world_y0=lambda: -n * dx / 2)
+        z = zoom(dx, N(items=[], pins={}, _pins_here=lambda: None, before_step=None))
+        z.id, z.core_next, z.core_xy, z.core_last, z.core_v, z.core_lost = 1, 0.0, None, None, (0.0, 0.0), None
+        z.found, z.x, z.y, z.finest = None, 0.0, 0.0, lambda: fin
+        z.chain[0]._side_cells, z.chain[0].base = lambda: n / 3, N(grid=N(dx=3 * dx))
+        z._core_tick(1.0)
+        return tornado.CORE_PIN in z.core.pins
+
+    def test_it_goes_onto_a_small_tornado_on_every_grid(self):
+        for dx in (20.0, 1000 / 27, 1000 / 18, 62.5, 1000 / 12, 100.0, 1000 / 9, 125.0):
+            with self.subTest(dx=dx):
+                # (a run's own, from its log and saved fields: 52-58 m/s over the ground for three minutes on an 83 m grid)
+                self.assertTrue(self._tick(dx, 25.0, 176.0, 27.0))
+                self.assertFalse(self._tick(dx, 25.0, 176.0))             # (under EF0)
+                self.assertFalse(self._tick(dx, 35.0, 2000.0, 20.0))      # (a mesocyclone: the wind, not the spin)
 
     def test_too_coarse_keeps_the_running_core(self):
         core = N(clear=lambda why: self.fail("taken off"))

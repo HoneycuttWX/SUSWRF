@@ -6,9 +6,11 @@
 
 - **Layers > Tornado zoom tracks** shows or hides the orange line behind each tornado zoom on the map. The zooms keep their boxes.
 - **Updraft swaths** (Max updraft > Swaths) show the strongest updraft each place has had, at any height. **Pressure swaths** (Pressure > Swaths) show the lowest surface pressure perturbation, so tornadoes and mesocyclones leave a track. Nests and tornado zooms leave theirs at their own spacing. Both are in chase mode's map and for GR2Analyst too (Radar tab).
+- **Vortex core:** a 50 m choice, for zooms of 75 m or coarser. The core now goes onto small tornadoes at any zoom detail: the spin it looks for is blurred over 100 m, not over a number of grid cells. An EF2 on an 83 m zoom could go without a core.
 
 ### Chase mode
 
+- Over terrain, a tornado zoom that moves no longer leaves a square gap in the clouds and rain until the radar fields are next made.
 - On a bridge, the trees, poles and fences on the ground below no longer stop your car. The bridge's own railings still do. Poles and street lamps no longer stick up through a bridge deck.
 - In a tunnel, the trees and buildings on the hill above no longer stop you, in the car or on foot.
 - Tunnels longer than one piece of the map no longer have a step in the road where two pieces meet.
