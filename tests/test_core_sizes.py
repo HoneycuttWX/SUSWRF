@@ -75,6 +75,17 @@ class CoreSizes(unittest.TestCase):
             z.set_core(True, 40.0, 0.8)
         self.assertEqual((z.core, z.core_dx, z.core_on), (core, 20.0, True))
 
+    def test_too_coarse_keeps_another_zooms_core(self):
+        from arhtmodelviewer import sim
+        core = N(clear=lambda why: self.fail("taken off"))
+        one, two = zoom(62.5, core), zoom(1000 / 27)
+        one.id, two.id = 1, 2
+        s = sim.Simulation.__new__(sim.Simulation)
+        s.engine = N(zooms=[one, two])
+        with self.assertRaisesRegex(ValueError, "finer core"):
+            s._handle("tornado_core", {"id": 2, "on": True, "dx": 40})
+        self.assertIs(one.core, core)
+
 
 if __name__ == "__main__":
     unittest.main()

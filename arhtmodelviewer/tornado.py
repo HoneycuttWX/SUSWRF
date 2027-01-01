@@ -776,6 +776,16 @@ class TornadoZoom:
                 "twin": bool(getattr(self, "twin", None))}
 
     # ---------------------------------------------------------------- the vortex core
+    def core_fits(self, dx: float | None) -> tuple[float, int]:
+        """(the spacing a core of about ``dx`` m is asked for at, its ratio to the finest level); a ValueError where that
+        level is too fine for it."""
+        want, fdx = min(40.0, max(5.0, float(dx))) if dx else self.core_dx, self.chain[-1].env.grid.dx
+        r = core_ratio(fdx, want)
+        if r is None:
+            raise ValueError(f"the zoom's finest grid is {fdx:.3g} m already: a ~{want:g} m core goes inside a grid of "
+                             f"at least {1.5 * want:.0f} m. Choose a finer core or a coarser zoom detail")
+        return want, r
+
     def set_core(self, on: bool, dx: float | None = None, km: float | None = None) -> None:
         """The vortex core on (it goes onto the vortex whenever there is one) or off: ``dx`` its spacing (m, about;
         5-40), ``km`` its box (at most half the zoom's).  A running core asked for another spacing or box is built
@@ -783,23 +793,18 @@ class TornadoZoom:
         if not on:
             self._core_remove("turned off")
             return
-        want_dx = min(40.0, max(5.0, float(dx))) if dx else self.core_dx
+        want_dx, r = self.core_fits(dx)           # (before a running core is taken off for it)
         want_km = min(5.0, max(0.2, float(km))) if km else self.core_km
-        fin = self.chain[-1]
-        fdx = fin.env.grid.dx
-        r = core_ratio(fdx, want_dx)
-        if r is None:                             # (before a running core is taken off for it)
-            raise ValueError(f"the zoom's finest grid is {fdx:.3g} m already: a ~{want_dx:g} m core goes inside a grid of "
-                             f"at least {1.5 * want_dx:.0f} m. Choose a finer core or a coarser zoom detail")
         if self.core is not None:
             if abs(want_dx - self.core_dx) < 0.5 and abs(want_km - self.core_km) < 0.01:
                 return
             self._core_remove(f"rebuilt at ~{want_dx:g} m, {want_km:g} km")
         self.core_dx, self.core_km = want_dx, want_km
         from .nest import Nests
+        fin = self.chain[-1]
         if fin.inner is not None:
             raise ValueError("the zoom's finest level already has a level inside it")
-        d = fdx / r
+        d = fin.env.grid.dx / r
         g = self.eng.env.grid
         vert = vertical_for(d, g.ztop, g.dz_top)
         size = min(self.core_km, self.size_km / self.out, FINE_CELLS_MAX * d / 1000.0)
