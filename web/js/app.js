@@ -940,6 +940,128 @@ async function loadSounding(spec, onError) {
   } catch (e) { if (onError) onError(e); else notify('Sounding: ' + e.message); return false; }
 }
 
+// soundings by station and time (soundfetch.py): weather balloons, and the models' newest forecasts at airports.
+// The stations are listed from the map centre outward; the date starts as the setup's own
+async function fetchStations() {
+  const source = $('sfSource').value, { lat0, lon0 } = S.setup.map;
+  if (!$('sfDate').value) {
+    const t = ($('startTime').value || '2011-04-27T20:00');
+    $('sfDate').value = t.slice(0, 10); $('sfHour').value = +t.slice(11, 13) >= 12 ? 12 : 0;
+  }
+  try {
+    const d = await getJSON(`/api/sounding/stations?source=${source}&lat=${lat0}&lon=${lon0}`);
+    if ($('sfSource').value !== source) return;
+    S.sfSites = d;
+    const near = sfOffered()[0];
+    if (near && (!$('sfStation').value || $('sfStation').value === S.sfNear)) $('sfStation').value = S.sfNear = near.id;
+    listStations();
+  } catch (e) { $('sfNote').textContent = 'Stations: ' + e.message; }
+}
+
+// the stations that can have a sounding: a forecast's all do; a balloon's only in the years it flew ("last" is empty while it still does)
+function sfOffered() {
+  const year = $('sfSource').value === 'raob' ? +$('sfDate').value.slice(0, 4) : 0;
+  return (S.sfSites || []).filter(s => !year || !((s.first && +s.first > year) || (s.last && +s.last < year)));
+}
+
+// the list under the station: all of them, or those whose id or name has what was typed
+function listStations(search) {
+  const all = sfOffered(), want = (search || '').trim().toLowerCase(), id = $('sfStation').value.trim().toUpperCase();
+  const show = want ? all.filter(s => ('k' + s.id.toLowerCase()).includes(want) || s.name.toLowerCase().includes(want)) : all;
+  const rows = show.slice(0, 300).map(s => new Option(`${s.id} · ${s.km} km · ` + (s.last ? `${s.first}–${s.last} · ` : '') + s.name, s.id));
+  $('sfList').replaceChildren(...rows);
+  $('sfList').value = (show.find(s => s.id === id) || show.find(s => 'K' + s.id === id) || { id: '' }).id;       // (Penn State's OUN is KOUN)
+  $('sfCount').textContent = want ? `${show.length} of ${all.length} stations` : `${all.length} stations` + ($('sfSource').value === 'raob' ? ` in ${$('sfDate').value.slice(0, 4)}` : '');
+  if (S.tool === 'sndsite') map.redraw();
+}
+
+function pickStation(id) { $('sfStation').value = id; listStations(); }
+
+function showStationsOnMap() {
+  setTool('sndsite');
+  if (S.tool === 'sndsite' && map.scale > map.W / 1200) map.center(0, 0, map.W / 1200);      // (at least 1200 km across)
+}
+
+function drawStations(g, m) {
+  const id = $('sfList').value, taken = new Set();
+  g.font = '10px Segoe UI';
+  for (const s of sfOffered()) {                 // the nearest first, so theirs are the ids that find room
+    if (s.km > 6000) break;
+    const [x, y] = m.toScreen(...m.fwd(s.lat, s.lon));
+    if (x < -20 || y < -20 || x > m.W + 20 || y > m.H + 20) continue;
+    const on = s.id === id;
+    g.fillStyle = on ? '#ffffff' : '#4fd08a';
+    g.beginPath(); g.arc(x, y, on ? 5 : 3, 0, 7); g.fill();
+    const cell = `${Math.round(x / 44)},${Math.round(y / 14)}`;
+    if (on || !taken.has(cell)) { taken.add(cell); g.fillText(s.id, x + 6, y + 3); }
+  }
+}
+
+function stationNear(x, y) {
+  let best = null, d = 20 / map.scale;           // (within 20 pixels)
+  for (const s of sfOffered()) {
+    if (s.km > 6000) break;
+    const [a, b] = map.fwd(s.lat, s.lon), r = Math.hypot(a - x, b - y);
+    if (r < d) { d = r; best = s; }
+  }
+  return best;
+}
+
+// a forecast's run: the newest, or one picked by its start. The NAMs ended, so theirs is always picked
+const SF_ENDED = { nam: '2026-11-03T06', nam4km: '2026-11-03T06' };
+function showForecastRun(fill = true) {              // fill: put a date in; not while one is being typed
+  const m = $('sfSource').value, raob = m === 'raob', ended = SF_ENDED[m], every = m === 'hrrr' || m === 'rap' ? 1 : 6;
+  if (ended) { if (!S.sfForced) S.sfRunWas = $('sfRunKind').value; $('sfRunKind').value = 'past'; }
+  else if (S.sfForced) $('sfRunKind').value = S.sfRunWas;
+  S.sfForced = !!ended;
+  $('sfRunKind').disabled = !!ended;
+  const past = !raob && $('sfRunKind').value === 'past';
+  $('sfTimeRow').classList.toggle('hidden', !raob);
+  $('sfRunRow').classList.toggle('hidden', raob); $('sfFhRow').classList.toggle('hidden', raob);
+  $('sfRunAt').classList.toggle('hidden', !past); $('sfRunNote').classList.toggle('hidden', !past);
+  if (!past) return;
+  const was = +$('sfRunHour').value || 0;
+  $('sfRunHour').innerHTML = Array.from({ length: 24 / every }, (_, k) => `<option value="${k * every}">${String(k * every).padStart(2, '0')}</option>`).join('');
+  $('sfRunHour').value = was - was % every;
+  if (fill && ended && (!$('sfRunDate').value || $('sfRunDate').value > ended.slice(0, 10))) { $('sfRunDate').value = ended.slice(0, 10); $('sfRunHour').value = +ended.slice(11); }
+  if (fill && !$('sfRunDate').value) $('sfRunDate').value = new Date(Date.now() - 864e5).toISOString().slice(0, 10);
+  const last = ended ? ended.slice(0, 10) : new Date().toISOString().slice(0, 10);
+  if ($('sfRunDate').max !== last) $('sfRunDate').max = last;
+  const t = new Date(forecastRun());
+  $('sfRunNote').textContent = (isNaN(t) ? '' : `Valid ${new Date(+t + 36e5 * (+$('sfFh').value || 0)).toISOString().slice(0, 13).replace('T', ' ')} UTC. `) +
+    (m === 'hrrr' ? 'Runs since July 2014. One older than about three months is about a 70 MB download.' : ended ? 'Its last runs are from early November 2026, and they go away as they get older than about three months.' : 'Runs of about the last three months.');
+}
+const forecastRun = () => $('sfRunKind').value === 'past' ? `${$('sfRunDate').value}T${String($('sfRunHour').value).padStart(2, '0')}:00:00Z` : '';
+
+async function fetchSounding() {
+  const source = $('sfSource').value, note = $('sfNote'), go = $('sfGo');
+  const ask = { source, station: $('sfStation').value, hour: +$('sfFh').value || 0 };
+  if (source === 'raob') {
+    if (!$('sfDate').value) { note.textContent = 'Pick a date first.'; return; }
+    ask.time = `${$('sfDate').value}T${String($('sfHour').value).padStart(2, '0')}:00:00Z`;
+  } else if ($('sfRunKind').value === 'past') {
+    if (!$('sfRunDate').value) { note.textContent = "Pick the run's date first."; return; }
+    ask.run = forecastRun();
+  }
+  go.disabled = true; note.textContent = 'Asking for it…';
+  try {
+    const d = await getJSON('/api/sounding/fetch', ask);
+    await refreshLibraryLists();
+    if (!await loadSounding({ file: d.path }, e => { throw e; })) return;
+    const syn = S.setup.synoptic;                         // (an HRRR run's start is its cycle's, synoptic.js)
+    if (!(syn && syn.on && syn.source === 'hrrr')) $('startTime').value = d.valid.slice(0, 16);
+    if ($('sfMove').checked && d.lat != null) {
+      $('lat0').value = d.lat.toFixed(2); $('lon0').value = d.lon.toFixed(2);       // (the storms keep their places around the centre)
+      readSetupFromForm();
+      if (!runActive()) await recenterSetup();
+      renderLists(); renderPockets(); map.redraw();
+    }
+    setupSummary();
+    note.textContent = `${d.title}, ${d.levels} levels. It is in the library under Imported.` + (d.notes.length ? ` Note: ${d.notes.join('; ')}.` : '') +
+      (d.run ? ` From the run of ${d.run.slice(0, 13).replace('T', ' ')} UTC` + (d.last ? `, which goes to hour ${d.last}.` : '.') : '');
+  } catch (e) { note.textContent = e.message; } finally { go.disabled = false; }
+}
+
 // the parameters under the skew-T (and in the sounding editor, with the change from ``ref``)
 const DIAG = [
   ['MLCAPE', g => g.mlcape, 0], ['MUCAPE', g => g.mucape, 0], ['MLCIN', g => g.mlcin, 0],
@@ -1746,6 +1868,7 @@ function drawOverlay(g, m) {
       g.fillRect(x - 1.5, y - 1.5, 3, 3); g.fillText(c.name, x + 4, y - 3);
     }
   }
+  if (S.tool === 'sndsite') drawStations(g, m);
   // radar sites while choosing
   if (S.tool === 'radar') {
     const want = +$('radarKind').value;
@@ -2245,7 +2368,7 @@ function setTool(t) {
   if (S.tool !== 'ruler') map.rulerClear();
   for (const [id, name] of [['toolRuler', 'ruler'], ['toolStorm', 'storm'], ['toolZone', 'zone'], ['toolRadar', 'radar'], ['pickCenter', 'center'],
                             ['toolFront', 'front'], ['toolFire', 'fire'], ['toolBrush', 'brush'], ['ndSend', 'nudger'],
-                            ['synSndTool', 'synsnd'], ['synDomainTool', 'fire'], ['toolLow', 'tclow'], ['toolIgnite', 'ignite'], ['toolVolume', 'volume'], ['toolTornado', 'tornado'], ['toolMove', 'move'], ['toolDow', 'dow'], ['toolPocket', 'pocket'], ['toolDomShape', 'domshape']]) {
+                            ['synSndTool', 'synsnd'], ['synDomainTool', 'fire'], ['toolLow', 'tclow'], ['toolIgnite', 'ignite'], ['toolVolume', 'volume'], ['toolTornado', 'tornado'], ['toolMove', 'move'], ['toolDow', 'dow'], ['toolPocket', 'pocket'], ['toolDomShape', 'domshape'], ['sfMap', 'sndsite']]) {
     $(id).classList.toggle('on', S.tool === name);
   }
   $('zoomPanel').classList.toggle('hidden', S.tool !== 'tornado');
@@ -2259,6 +2382,7 @@ function setTool(t) {
     volume: 'Drag a box around a storm: its 3-D view',
     tornado: 'Drag a small box (2-10 km) around a tornado or the low-level mesocyclone: a ~100 m grid follows it',
     move: 'Drag a patch or a nest to move it (Shift when dropping a patch: lock it there) · click a storm: add a nest on it',
+    sndsite: 'Click a green station to pick it for the sounding (Atmosphere tab), Esc to cancel',
     synsnd: 'Click anywhere: the simulated sounding there (Weather tab)',
     ignite: 'Click where to light a fire',
     tclow: 'Click over warm water to place a surface low (Tropics tab settings)',
@@ -2416,6 +2540,11 @@ async function onMapClick(x, y, e) {
     return;
   }
   if (S.tool === 'synsnd') { Syn.soundingAt(x, y); return; }
+  if (S.tool === 'sndsite') {
+    const s = stationNear(x, y);
+    if (s) { pickStation(s.id); $('sfNote').textContent = `${s.id}, ${s.name}. Now press Get this sounding.`; setTool('pan'); }
+    return;
+  }
   if (S.tool === 'move') { await addNestAt(x, y); return; }
   if (S.tool === 'pocket') { await placePocket(x, y); return; }
   if (S.tool === 'domshape') { (S.shapeDraft = S.shapeDraft || []).push([x, y]); map.redraw(); return; }
@@ -2471,6 +2600,7 @@ async function recenterSetup() {
   if (S.snd && (S.snd.lat0 !== S.setup.map.lat0 || S.snd.lon0 !== S.setup.map.lon0))
     await loadSounding(S.setup.sounding);
   S.centered = false; S.mapKey = ''; await reloadMap();
+  if ($('sndSource').value === 'fetch') fetchStations();                        // the nearest ones to the new centre
   showFrame();                                  // the sea temperature map: again for the new place
 }
 
@@ -2771,8 +2901,9 @@ function onHover(x, y) {
   if (S.tool === 'front') Fronts.hover(x, y);
   let txt = `x ${x.toFixed(1)}  y ${y.toFixed(1)} km`;
   if (map.proj) { const [lat, lon] = map.inv(x, y); txt += `\n${lat.toFixed(3)}°, ${lon.toFixed(3)}°`; }
-  const v = valueAt(x, y);
+  const v = valueAt(x, y), site = S.tool === 'sndsite' && stationNear(x, y);
   if (v) txt += `\n${v}`;
+  if (site) txt += `\n${site.id} ${site.name}`;
   $('readout').textContent = txt;
 }
 
@@ -3055,6 +3186,8 @@ function bindUI() {
     const v = $('sndSource').value;
     $('sndLibrary').classList.toggle('hidden', v !== 'library');
     $('sndPaste').classList.toggle('hidden', v !== 'paste');
+    $('sndFetch').classList.toggle('hidden', v !== 'fetch');
+    if (v === 'fetch') fetchStations();
     $('sndWK').classList.toggle('hidden', v !== 'wk');
   };
   SndEdit.init();
@@ -3079,6 +3212,23 @@ function bindUI() {
   $('sndFilter').oninput = () => fillSoundingList($('sndFilter').value);
   $('sndList').onchange = () => loadSounding({ file: $('sndList').value });
   $('sndParse').onclick = () => loadSounding({ text: $('sndText').value });
+  $('sfHour').innerHTML = Array.from({ length: 24 }, (_, h) => `<option value="${h}">${String(h).padStart(2, '0')}</option>`).join('');
+  $('sfSource').onchange = () => {
+    showForecastRun();
+    fetchStations();
+  };
+  $('sfRunKind').onchange = () => showForecastRun();
+  $('sfRunDate').onchange = $('sfRunHour').onchange = $('sfFh').oninput = () => showForecastRun(false);
+  $('sfStation').onkeydown = e => {               // Enter after a name takes the list's first
+    if (e.key !== 'Enter') return;
+    if (!$('sfList').value && $('sfList').options.length) pickStation($('sfList').options[0].value); else $('sfGo').click();
+  };
+  $('sfStation').oninput = () => listStations($('sfStation').value);
+  $('sfList').onchange = () => pickStation($('sfList').value);
+  $('sfList').ondblclick = () => $('sfGo').click();
+  $('sfDate').onchange = () => listStations();
+  $('sfMap').onclick = showStationsOnMap;
+  $('sfGo').onclick = fetchSounding;
   $('wkApply').onclick = () => loadSounding({ analytic: { theta_sfc: +$('wkTh').value, qv0: +$('wkQv').value,
     shear: +$('wkShear').value, hodograph: $('wkHodo').value } });
   $('persist').oninput = () => { $('persistVal').textContent = (+$('persist').value).toFixed(2); };
