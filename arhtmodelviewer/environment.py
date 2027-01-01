@@ -132,7 +132,7 @@ class PhysicsOptions:
     soil_type: int = 6              # STATSGO category (6 = loam)
 
 
-# Every microphysics scheme ArWen (gpuwm 3.1.4) runs, by WRF number and by its name in the WRF Users' Guide (its physics page, "Microphysics Option
+# Every microphysics scheme ArWen (gpuwm 3.1.5) runs, by WRF number and by its name in the WRF Users' Guide (its physics page, "Microphysics Option
 # Details and References"); 106 and 900 are not in there.
 MICROPHYSICS = {
     1: "Kessler",
@@ -462,6 +462,7 @@ class Environment:
         from . import aerosols
         aerosols.start(s, lat, lon, (self.start_time or _dt.datetime(2011, 4, 27, 18)).strftime("%Y-%m-%d"), float(cfg.dx))
         drv = initialize_physics(s, cfg, **kw)
+        aerosols.start_bins(s, (getattr(drv, "fields", None) or {}).get("xland"))
         aerosols.keep_edges(s)
         if getattr(s, "physics", None) is None:
             s.physics = drv

@@ -65,6 +65,7 @@ static inline __cc_fpstate __cc_ftz(bool on) {
 #define __forceinline__ inline __attribute__((always_inline))
 #define __restrict__ __restrict
 #define __launch_bounds__(...)
+#define __maxnreg__(...)
 #define __constant__ static
 #define __shared__ thread_local
 #define __align__(n) alignas(n)
@@ -142,6 +143,20 @@ static inline float __frsqrt_rn(float a) { return 1.0f / std::sqrt(a); }
 static inline float __fmaf_rn(float a, float b, float c) { return std::fma(a, b, c); }
 static inline float __fadd_rz(float a, float b) { return a + b; }
 static inline float __fmul_rz(float a, float b) { return a * b; }
+// Rounded up (ru) or down (rd): the nearest float, moved one on where it lies on the wrong side of the exact result.
+static inline float __fadd_ru(float a, float b) {
+    const float s = a + b, t = s - a, e = (a - (s - t)) + (b - t);      // (e: what the sum lost, exactly)
+    return e > 0.0f ? std::nextafter(s, INFINITY) : s;
+}
+static inline float __fadd_rd(float a, float b) { return -__fadd_ru(-a, -b); }
+static inline float __fsub_ru(float a, float b) { return __fadd_ru(a, -b); }
+static inline float __fsub_rd(float a, float b) { return __fadd_rd(a, -b); }
+static inline float __fmul_ru(float a, float b) {
+    const double p = (double)a * b;                                     // (exact)
+    const float f = (float)p;
+    return (double)f < p ? std::nextafter(f, INFINITY) : f;
+}
+static inline float __fmul_rd(float a, float b) { return -__fmul_ru(-a, b); }
 static inline double __dadd_rn(double a, double b) { return a + b; }
 static inline double __dsub_rn(double a, double b) { return a - b; }
 static inline double __dmul_rn(double a, double b) { return a * b; }

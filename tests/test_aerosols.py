@@ -55,6 +55,24 @@ class Edges(unittest.TestCase):
             st = SimpleNamespace(**dict.fromkeys(("qc", "qr", "qg", "qnn", "nwfa", "nifa"), 1))
             self.assertEqual(forcing.hydrometeor_fields(st), ("qc", "qr", "qg"))
 
+    def test_the_edge_rim_leaves_bin_and_ntu_aerosols_alone(self):
+        names = ("qc", "qr", "ff1i01", *aerosols.NTU, *aerosols.BINS)
+        from gpuwm.core import moist
+        with mock.patch.object(moist, "_extra_water_species", lambda st: names[2:]):
+            self.assertEqual(forcing.hydrometeor_fields(SimpleNamespace(**dict.fromkeys(names, 1))), names[:3])
+
+    def test_a_new_state_has_hujis_aerosol(self):
+        """As the scheme's first step leaves it: its spectrum at the lowest level's density, over land and over water."""
+        nz, ny, nx = 3, 2, 4
+        rho = cp.asarray([1.2, 0.9, 0.5], cp.float32)[:, None, None]
+        st = SimpleNamespace(alt=cp.broadcast_to(1 / rho, (nz, ny, nx)), **{n: cp.zeros((nz, ny, nx), cp.float32) for n in aerosols.BINS})
+        land = cp.ones((ny, nx)); land[:, 0] = 2.0
+        self.assertTrue(aerosols.start_bins(st, land))
+        cm3 = cp.asnumpy(sum(getattr(st, n) for n in aerosols.BINS) * rho * 1e-6)
+        con, mar = (a.sum() for a in aerosols._bin_spectra())
+        np.testing.assert_allclose(cm3[:, :, 1:], np.broadcast_to(con * np.array([1.2, 0.9, 0.5])[:, None, None] / 1.2, (nz, ny, nx - 1)), rtol=1e-5)
+        np.testing.assert_allclose(cm3[0, :, 0], mar, rtol=1e-5)
+
     def test_spread_is_bilinear(self):
         jj, ii = np.array([0, 5, 10]), np.array([0, 4, 9])
         f = lambda j, i: 2.0 * j + 3.0 * i + 1.0  # noqa: E731

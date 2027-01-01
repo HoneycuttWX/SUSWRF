@@ -193,8 +193,8 @@ _ASM_TRAP = re.compile(r'\basm\s*(?:volatile\s*)?\(\s*"trap;"\s*\)')            
 _EXTERN_SHARED = re.compile(r"extern\s+__shared__\s+(?:__align__\s*\(\s*\d+\s*\)\s+)?"
                             r"((?:unsigned\s+|signed\s+|const\s+)*[A-Za-z_]\w*)\s+(?:__align__\s*\(\s*\d+\s*\)\s+)?"
                             r"([A-Za-z_]\w*)\s*\[\s*\]\s*;")
-_GLOBAL_FN = re.compile(r"__global__\s+(?:__launch_bounds__\s*\([^()]*\)\s*)?(?:static\s+|inline\s+)*void\s+"
-                        r"(?:__launch_bounds__\s*\([^()]*\)\s*)?([A-Za-z_]\w*)\s*\(")
+_GLOBAL_FN = re.compile(r"__global__\s+(?:__(?:launch_bounds|maxnreg)__\s*\([^()]*\)\s*)?(?:static\s+|inline\s+)*void\s+"
+                        r"(?:__(?:launch_bounds|maxnreg)__\s*\([^()]*\)\s*)?([A-Za-z_]\w*)\s*\(")
 _SYNC = re.compile(r"\b(__syncthreads|__syncthreads_count|__syncthreads_or|__syncthreads_and|__syncwarp|__shfl\w*_sync|__ballot_sync|__any_sync|__all_sync)\b")
 _FN_DEF = re.compile(r"([A-Za-z_]\w*)\s*\([^;{}]*\)\s*(?:const\s*)?\{")
 #: a default argument with braces (``const T topo = YsuTopo<>{}``), which hides its function from _FN_DEF: ArWen's YSU then ran
@@ -318,7 +318,7 @@ def _preprocessed(code: str, options: tuple) -> str:
     defines = [o for o in options if o.startswith("-D")]
     includes = [o for o in options if o.startswith("-I")]
     r = subprocess.run([*_cxx(), "-std=c++17", "-E", "-P", "-x", "c++",
-                        "-D__launch_bounds__(...)=", "-D__align__(n)=", "-w",
+                        "-D__launch_bounds__(...)=", "-D__maxnreg__(...)=", "-D__align__(n)=", "-w",
                         *defines, *includes, "-"],
                        input=_CUDA_PRELUDE + code, capture_output=True, text=True, env=_zig_env())
     pre = r.stdout if r.returncode == 0 and r.stdout.strip() else _strip_comments(code)

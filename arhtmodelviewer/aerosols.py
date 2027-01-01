@@ -7,6 +7,10 @@ Without the file a run takes the one profile thompson_init makes up, the same ev
 EDGES.  gpuwm lets nothing but the driving fields in through a specified edge.  Rain is right to start at none there; aerosol is not: an hour's storm
 lost 99 % of it at mid levels behind its inflow edges, and its clouds formed too few drops.  So the outermost cells keep what they started with.
 
+NTU'S AND HUJI'S.  The NTU scheme (56) carries five aerosol fields of its own, HUJI's spectral bins (30) a spectrum of 43: the edges keep both.  gpuwm
+fills HUJI's in on a run's first step only, so a patch made later, or the cells a re-fit adds, had none and its storms almost no cloud drops:
+:func:`start_bins` fills it in with every new state.
+
     python -m arhtmodelviewer.aerosols      fetches the file (155 MB, 225 MB unpacked) from NCAR, held to ArWen's size and SHA-256
 """
 from __future__ import annotations
@@ -21,6 +25,9 @@ import numpy as np
 log = logging.getLogger(__name__)
 
 FIELDS = ("nwfa", "nifa")
+BINS = tuple(f"ff8i{i:02d}" for i in range(1, 44))                  # HUJI's aerosol spectrum (mp_physics 30)
+NTU = ("qdcn", "qtcn", "qccn", "qrcn", "qnin")                      # NTU's aerosols (56)
+KEPT = FIELDS + NTU + BINS                                          # what the edges keep
 RING = 3                    # cells: as far as the advection scheme reads
 STRIDE = 25e3               # m between the columns the climatology (1 degree) is worked out in; bilinear between
 MOST = 12                   # of them along a side
@@ -105,13 +112,41 @@ def start(st, lat, lon, date: str, dx: float) -> bool:
         return False
 
 
+@functools.lru_cache(maxsize=1)
+def _bin_spectra():
+    """HUJI's two aerosol spectra, (continental, maritime), cm-3 at the lowest level's density."""
+    from gpuwm.core.fast_sbm_cuda import DATA
+    from gpuwm.io import npfiles
+    from gpuwm.tables import table_path
+    with npfiles.load(table_path("fast-sbm", DATA / "tables-float64.npz")) as t:
+        return np.asarray(t["fccnr_con"], np.float64), np.asarray(t["fccnr_mar"], np.float64)
+
+
+def start_bins(st, xland=None) -> bool:
+    """A new state's HUJI aerosol, as the scheme's own first step sets it (fsbm_aerosol_init_point): per kg the same at every height, so its number
+    goes with the air's density.  And the temperature and vapour it compares a step with: the state's own."""
+    if getattr(st, BINS[0], None) is None:
+        return False
+    import cupy as cp
+    con, mar = _bin_spectra()
+    per_kg = 1.0e6 * st.alt[0].astype(cp.float64)                    # cm-3 -> per kg of the lowest level's air
+    land = cp.ones(per_kg.shape, bool) if xland is None else xland == 1
+    for n, c, m in zip(BINS, con, mar):
+        getattr(st, n)[...] = (cp.where(land, float(c), float(m)) * per_kg)[None]
+    if getattr(st, "th_old", None) is not None:
+        thb = st.thb if st.thb.ndim == 3 else st.thb[:, None, None]
+        st.th_old[...] = st.total_theta() if getattr(st, "use_theta_m", 0) else thb + st.thp
+        st.qv_old[...] = st.qv
+    return True
+
+
 # ------------------------------------------------------------------ edges
 def _sides(ny: int, nx: int):
     r = min(RING, ny // 2, nx // 2)
     return ((slice(0, r), slice(None)), (slice(ny - r, ny), slice(None)), (slice(None), slice(0, r)), (slice(None), slice(nx - r, nx)))
 
 
-def keep_edges(st, names=FIELDS) -> None:
+def keep_edges(st, names=KEPT) -> None:
     """Note a new state's edge cells, for :func:`hold_edges`."""
     st._aerosol_edges = [(n, s, getattr(st, n)[(slice(None), *s)].copy()) for n in names if getattr(st, n, None) is not None
                          for s in _sides(*getattr(st, n).shape[1:])]
