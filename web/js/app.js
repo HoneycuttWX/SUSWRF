@@ -96,7 +96,7 @@ async function boot() {
     const sub = document.querySelector('.brand .sub');
     sub.textContent = d.cpu ? 'ArWen WRF core · CPU' : 'ArWen WRF core · GPU';
     sub.classList.toggle('cpu', !!d.cpu);
-    sub.title = d.backend + (d.cpu ? ': no NVIDIA card, so the model runs on the processor (much slower: use 2-3 km grids)' : '');
+    sub.title = d.backend + (!d.cpu ? '' : /^CPU \(Apple/.test(d.backend) ? ': the model runs on the processor (slower than on the GPU)' : ': no NVIDIA card, so the model runs on the processor (much slower: use 2-3 km grids)');
   }
   showPollLinks(d.poll);
   S.setup = JSON.parse(JSON.stringify(d.settings));
@@ -263,10 +263,11 @@ function applySetupToForm() {
   $('physSuite').value = s.physics.suite || '';
   const mpWant = String(s.physics.mp_physics || 28);
   if (![...$('physMp').options].some(o => o.value === mpWant))    // a setup with a scheme no longer listed
-    $('physMp').add(new Option(`Scheme ${mpWant} (no longer listed)`, mpWant));
+    $('physMp').add(new Option(mpOld[mpWant] || `Scheme ${mpWant} (no longer listed)`, mpWant));
   $('physMp').value = mpWant;
   $('soilMoist').value = s.physics.soil_moisture ?? 0.25;
   $('vegFrac').value = s.physics.vegetation ?? 50;
+  $('rainEvap').value = Math.round(100 * (s.physics.rain_evap ?? 0.6)); showRainEvap();
   showSuite();
   const gm = s.grid_motion || 'rm';
   $('gridMotion').value = Array.isArray(gm) ? 'custom' : gm;
@@ -373,7 +374,8 @@ function readSetupFromForm() {
   s.physics = { coriolis: $('optCor').checked, surface_drag: $('optDrag').checked, z0: 0.1,
     mp_physics: +$('physMp').value, suite: $('physSuite').value || null, les: $('optLes').checked,
     weno_scalars: $('optWeno').checked,
-    soil_moisture: Math.min(0.45, Math.max(0.02, +($('soilMoist').value || 0.25))), vegetation: +$('vegFrac').value };
+    soil_moisture: Math.min(0.45, Math.max(0.02, +($('soilMoist').value || 0.25))), vegetation: +$('vegFrac').value,
+    rain_evap: +$('rainEvap').value / 100 };
   s.engine = { ...(s.engine || {}), steady_environment: $('optSteady').checked, overlap_nests: $('overlapNests').checked };
   s.speed_target = speedTargetAsk();
   s.realtime_chase = realtimeAsk();
@@ -580,7 +582,7 @@ function setupSummary() {
   if (nb) add('fronts', `${nb} front${nb > 1 ? 's' : ''}`);
   const nr = (s.radars || []).length;
   add('radars', nr ? `${nr} radar${nr > 1 ? 's' : ''}` : 'no radar', !nr);
-  add('physics', ($('physMp').selectedOptions[0]?.text || '').split(/[(,]/)[0].trim());
+  add('physics', ($('physMp').selectedOptions[0]?.text || '').split(/[(,·]/)[0].trim());
   const html = `<div>${parts.join('')}</div>`;
   if (el.innerHTML !== html) el.innerHTML = html;
 }
@@ -647,6 +649,7 @@ function showTerrain() {
 }
 
 function showDomain() {
+  showSpeeds();                          // (a suite's cumulus scheme is on or off by the grid)
   const fixed = $('domainMode').value === 'fixed';
   $('domainSizeRow').classList.toggle('hidden', !fixed);
   $('domainMaxRow').classList.toggle('hidden', fixed);
@@ -773,9 +776,12 @@ async function onAutoChange() {
 }
 
 // ------------------------------------------------------------------ physics menu
+const mpOld = {};      // the names of schemes the menu no longer offers, for a saved setup that has one
 function fillPhysics(d) {
+  for (const m of d.microphysics_old || []) mpOld[m.id] = m.label;
   const mp = $('physMp');
   for (const m of d.microphysics || []) mp.add(new Option(m.label, m.id));
+  mp.addEventListener('mouseenter', () => { mp.title = mp.selectedOptions[0]?.text || ''; });     // (WRF's longer names do not fit the closed menu)
   const sel = $('physSuite');
   sel.add(new Option('Built-in core', ''));
   const groups = {};
@@ -791,7 +797,40 @@ function fillPhysics(d) {
     sel.appendChild(og);
   }
   S.suites = d.suites || [];
+  S.speeds = d.speeds || null;
+  for (const o of [...mp.options, ...sel.options]) o.dataset.name = o.text;
   sel.onchange = showSuite;
+  mp.onchange = () => { showRainEvap(); showSpeeds(); };
+  $('rainEvap').oninput = showRainEvap;
+}
+
+// On a Mac's GPU: how fast each scheme and suite ran one small storm (environment.mac_speeds, tests/mac_speeds.py), and which of them leave a part
+// to the processor. A suite's cumulus scheme only runs on grids of 3 km and coarser, so the mark follows the Grid.
+function speedOf(suite, mp) {
+  const d = S.speeds;
+  if (!d) return null;
+  return suite ? ($('grid').value === '3km' && (d.suites_3km || {})[suite]) || (d.suites || {})[suite] : (d.core || {})[mp];
+}
+
+function showSpeeds() {
+  const el = $('speedInfo');
+  el.classList.toggle('hidden', !S.speeds);
+  if (!S.speeds) return;
+  const mark = v => v ? ` · ${Math.round(v.x)}×${v.cpu.length ? ' · part on CPU' : ''}` : '';
+  const at = suite => (S.speeds.suites || {})[suite] && { x: S.speeds.suites[suite].x, cpu: speedOf(suite).cpu };     // (one grid's speeds in one menu)
+  for (const o of $('physMp').options) o.text = (o.dataset.name || (o.dataset.name = o.text)) + ($('physSuite').value ? '' : mark(speedOf('', o.value)));   // (the built-in core's speeds)
+  for (const o of $('physSuite').options) o.text = o.dataset.name + (o.value ? mark(at(o.value)) : '');
+  const suite = $('physSuite').value, v = speedOf(suite, $('physMp').value), coarse = v && suite && v === (S.speeds.suites_3km || {})[suite];
+  el.textContent = !v ? 'The speed of this choice was not measured.' :
+    `About ${Math.round(v.x)}× real time for one storm on ${coarse ? '192 × 192 km at 3 km' : '64 × 64 km at 1 km'}, on an ${S.speeds.mac.replace(/^Apple /, '')} with nothing else running. ` +
+    'More storms, finer grids, zooms and chase mode are slower. ' +
+    (v.cpu.length ? `The processor (CPU) runs ${v.cpu.join(' and ')}; the rest runs on the GPU.` : 'All of it runs on the GPU.');
+}
+
+// Thompson's rain evaporation against WRF's own rate (microtweaks.py); the other schemes have no such setting
+function showRainEvap() {
+  $('rainEvapVal').textContent = $('rainEvap').value + '%' + (+$('rainEvap').value === 100 ? ' (WRF)' : '');
+  $('evapRow').classList.toggle('hidden', !['8', '28', '38'].includes($('physMp').value));
 }
 
 // the sounding's Surface heating is skipped for a land-surface suite without the steady environment (sim._double_heating)
@@ -813,6 +852,8 @@ function showSuite() {
   const s = (S.suites || []).find(x => x.id === id);
   $('physMp').disabled = !!s;
   if (s) $('physMp').value = String(s.mp_physics);
+  showRainEvap();
+  showSpeeds();
   $('landRow').classList.toggle('hidden', !(s && s.surface));
   $('lesRow').classList.toggle('hidden', !(s && s.surface));   // the built-in core has no PBL scheme to switch off
   // a suite with surface physics runs on a ground-fixed grid (sim.py): say so where the grid motion is set

@@ -572,7 +572,8 @@ def _interp(a, jpos: np.ndarray, ipos: np.ndarray):
     import cupy as cp
     j0, j1, wj = _axis(jpos, a.shape[-2])
     i0, i1, wi = _axis(ipos, a.shape[-1])
-    if a.dtype == cp.float32 and FAST_INTERP and isinstance(a, cp.ndarray) and not getattr(cp, "__cpu_backend__", False):
+    if a.dtype == cp.float32 and FAST_INTERP and isinstance(a, cp.ndarray) and (
+            not getattr(cp, "__cpu_backend__", False) or getattr(cp, "__metal_backend__", False)):
         return _interp_one(a, j0, j1, wj, i0, i1, wi)
     if not cp.issubdtype(a.dtype, cp.floating):
         jj = cp.where(wj >= 0.5, j1, j0)

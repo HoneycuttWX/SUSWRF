@@ -59,6 +59,11 @@ def _https_certificates():
 
 _https_certificates()
 
+# a test's process ends itself before it fills the computer's memory (memguard.py); the app's own has no such limit
+from . import memguard  # noqa: E402
+
+memguard.begin()
+
 
 def _backend_argument():
     """``--backend cpu`` / ``--backend=cpu`` on the command line (python -m arhtmodelviewer ...)."""

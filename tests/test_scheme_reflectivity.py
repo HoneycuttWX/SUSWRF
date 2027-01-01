@@ -1,4 +1,4 @@
-"""The radar reads each microphysics scheme's own reflectivity on the processor, not the fallback estimate."""
+"""The radar reads each microphysics scheme's own reflectivity on the Mac's backends, not the fallback estimate."""
 import os
 import subprocess
 import sys
@@ -39,6 +39,12 @@ class SchemeReflectivity(unittest.TestCase):
         for mp in (28, 18):
             with self.subTest(mp=mp):
                 self.own(mp, "cpu")
+
+    @unittest.skipUnless(sys.platform == "darwin", "needs a Mac")
+    def test_metal(self):
+        for mp in (28, 18, 8, 38, 9, 16):
+            with self.subTest(mp=mp):
+                self.own(mp, "metal")
 
 
 if __name__ == "__main__":
