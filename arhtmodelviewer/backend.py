@@ -79,6 +79,7 @@ def activate(requested: str | None = None) -> str:
         if shim not in sys.path:
             sys.path.insert(0, shim)
         cpu.no_gpu_images()
+        cpu.yield_to_others()              # (the browser on this PC goes first)
     elif name == "metal":
         from . import cpu, metal
         if not metal.available():

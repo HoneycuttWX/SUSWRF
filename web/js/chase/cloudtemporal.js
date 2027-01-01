@@ -314,6 +314,19 @@ const CloudTemporal = (() => {
     vec4 h = r / max(ws, 1e-4);
     return fin4(h) ? h : textureLod(uHistCol, uv, 0.0);
   }
+  // The history of the open pixel (sky, or far ground: ter) nearest to hp, or x < 0: where a piece of debris, a wire or a
+  // twig has just been there is none of its own, and the cloud goes on behind it
+  const ivec2 RING[8] = ivec2[8](ivec2(1, 0), ivec2(-1, 0), ivec2(0, 1), ivec2(0, -1), ivec2(1, 1), ivec2(-1, -1), ivec2(1, -1), ivec2(-1, 1));
+  ivec2 openNear(ivec2 hp, ivec2 top, bool ter) {
+    for (int i = 0; i < 32; i++) {                 // (rings of 1, 2, 4 and 6 pixels; one loop of a fixed count: Direct3D's compiler)
+      int r = i < 8 ? 1 : i < 16 ? 2 : i < 24 ? 4 : 6;
+      ivec2 q = hp + r * RING[i & 7];
+      if (any(lessThan(q, ivec2(0))) || any(greaterThan(q, top))) continue;
+      vec4 h = texelFetch(uHistAux, q, 0);
+      if (fin4(h) && h.a == 0.0 && h.y >= 1.0 && (h.x < 0.0) == ter) return q;
+    }
+    return ivec2(-1);
+  }
   vec3 show(vec4 s) { vec3 c = s.rgb + s.a * vec3(0.55, 0.60, 0.70); return pow(c / (1.0 + c), vec3(1.0 / 2.2)); }
   void main() {
     vec2 uv = ndc * 0.5 + 0.5;
@@ -436,6 +449,7 @@ const CloudTemporal = (() => {
     if (cloudW <= 1e-4 && skyPix && pd == 0.0 && uReset == 0) {
       ivec2 hp = clamp(ivec2(uv * uFull), ivec2(0), fullMax);
       vec4 h0 = texelFetch(uHistAux, hp, 0);
+      if (h0.a > 0.0) { ivec2 q = openNear(hp, fullMax, false); if (q.x >= 0) { hp = q; h0 = texelFetch(uHistAux, hp, 0); } }
       if (fin4(h0) && h0.a == 0.0 && h0.x > 0.0 && h0.x < uFarT && texelFetch(uHistCol, hp, 0).a < 0.99) { tRep = h0.x; tFr = min(tFr, tRep); }
     }
     if (!(tRep > 0.0 && tRep < 6.0e4)) tRep = 1e4;
@@ -473,8 +487,27 @@ const CloudTemporal = (() => {
     if (uReset == 1) rej = 1;
     else if (offs) rej = 2;
     else {
-      hist = sane(histCR(uvPrev));
-      hAux = texelFetch(uHistAux, clamp(ivec2(uvPrev * uFull), ivec2(0), fullMax), 0);
+      ivec2 hp = clamp(ivec2(uvPrev * uFull), ivec2(0), fullMax);
+      hAux = texelFetch(uHistAux, hp, 0);
+      // An open pixel takes the history of open ones only: at a piece of debris the cloud's was cut short, or is none,
+      // and where many fly about the sky shone through thin cloud in patches
+      bool mixed = false;
+      if (pd == 0.0) {
+        vec2 sp = uvPrev * uFull - 0.5, f = fract(sp);
+        ivec2 b = ivec2(floor(sp));
+        vec4 sum = vec4(0.0); float ws = 0.0;
+        for (int k = 0; k < 4; k++) {
+          ivec2 o = ivec2(k & 1, k >> 1), q = clamp(b + o, ivec2(0), fullMax);
+          if (texelFetch(uHistAux, q, 0).a > 0.0) { mixed = true; continue; }
+          float w = (o.x == 1 ? f.x : 1.0 - f.x) * (o.y == 1 ? f.y : 1.0 - f.y);
+          sum += sane(texelFetch(uHistCol, q, 0)) * w; ws += w;
+        }
+        if (hAux.a > 0.0) {
+          ivec2 q = openNear(hp, fullMax, terPix);
+          if (q.x >= 0) { hAux = texelFetch(uHistAux, q, 0); hist = sane(texelFetch(uHistCol, q, 0)); }
+        } else if (mixed) hist = ws > 1e-3 ? sum / ws : sane(texelFetch(uHistCol, hp, 0));
+      }
+      if (!mixed) hist = sane(histCR(uvPrev));
       if (!fin4(hAux)) rej = 3;
       float hf = hAux.a;
       if (rej == 0) {

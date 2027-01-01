@@ -33,6 +33,21 @@ def threads() -> int:
     return max(1, os.cpu_count() or 1)
 
 
+def yield_to_others() -> bool:
+    """Windows: this process (and the compilers it starts) below normal priority.  The model has a thread on every
+    logical CPU, and at the browser's own priority it holds up the chase page's shader compiling and its frames; below
+    it, the model still has all the time nothing else wants.  ARHT_CPU_PRIORITY=normal leaves it alone."""
+    if os.name != "nt" or os.environ.get("ARHT_CPU_PRIORITY", "").strip().lower() == "normal":
+        return False
+    try:
+        k = ctypes.WinDLL("kernel32", use_last_error=True)
+        k.GetCurrentProcess.restype = ctypes.c_void_p
+        k.SetPriorityClass.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+        return bool(k.SetPriorityClass(k.GetCurrentProcess(), 0x00004000))       # BELOW_NORMAL_PRIORITY_CLASS
+    except Exception:                        # noqa: BLE001 - never worth the start
+        return False
+
+
 def no_gpu_images() -> None:
     """ArWen 3.1 puts its ready-made NVIDIA kernel images in front of CuPy's compiler at the first kernel it asks for.
     The processor has no use for them (and must never be handed one): that step does nothing here."""

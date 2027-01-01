@@ -3333,6 +3333,7 @@ const Chase = (() => {
   // ---------------------------------------------------------------- the page
   function loadDecalDataUrl(url, save) {
     if (!url) {
+      st.decalImg = null;
       Render.setDecal(null);
       Net.sendDecal(null);
       if (save) try { localStorage.removeItem('chase.decal'); } catch (e) {}
@@ -3340,6 +3341,7 @@ const Chase = (() => {
     }
     const img = new Image();
     img.onload = () => {
+      st.decalImg = img;
       Render.setDecal(img);
       try {
         const cv = document.createElement('canvas');
@@ -3492,10 +3494,12 @@ const Chase = (() => {
     st.vis.temporalDebug = 'off';
     // (3.4.11) the shaders made side by side with their count on the start panel, then the rest of the page. What
     // prepare() cannot do, Render.init does as before and says why it failed
+    // (the page's own buttons work meanwhile, and if the 3-D view cannot start at all: only Drive waits for the shaders)
+    $('go').disabled = true;
+    bindPage();
     if (typeof Render.prepare !== 'function') { begin(); return; }
     const went = shaderProgress();
-    $('go').disabled = true;
-    Render.prepare($('view'), { temporal: st.vis.temporal }, went).catch(e => console.warn('chase start:', e)).then(() => { went(null); $('go').disabled = false; begin(); });
+    Render.prepare($('view'), { temporal: st.vis.temporal }, went).catch(e => console.warn('chase start:', e)).then(() => { went(null); begin(); });
   }
   // "Compiling shaders: 27 of 31 ready (12 s)": programs really done, of those the start waits for. still: one is being
   // made in the graphics driver's own thread, when the page cannot be redrawn
@@ -3506,7 +3510,8 @@ const Chase = (() => {
       const s = Math.round((performance.now() - t0) / 1000);
       $('startMsg').textContent = (m ? `Compiling shaders: ${n} of ${m} ready` : 'Compiling shaders') + (s >= 2 ? ` (${s} s)` : '')
         + (still ? '. The largest ones are being finished: this page may stand still until then.' : '')
-        + (s >= 4 ? ' The first start after an update or a new graphics driver takes longest.' : '');
+        + (s >= 4 ? ' The first start after an update or a new graphics driver takes longest.' : '')
+        + (s >= 45 && GpuChoice.usable && GpuChoice.now === 'webgl2' ? ' Too slow? Menu, Display and performance, Renderer: WebGPU (experimental) prepares them another way.' : '');
     };
     show();
     const timer = setInterval(show, 500);
@@ -3537,8 +3542,7 @@ const Chase = (() => {
       if (typeof Render.resetTemporal === 'function') { try { Render.resetTemporal('context restored'); } catch (e) { /* (a dead resource) */ } }
       say('WebGL is back after a driver reset: reload the page (F5) to draw the 3-D view again', 30000);
     });
-    bindDecalAndSpeed();
-    bindChat();
+    if (st.decalImg) Render.setDecal(st.decalImg);             // (read before there was anything to draw with)
     if (Net.local) poll().then(() => {
       if (st.run && st.run.settings && $('chaseSpeedCap')) {
         $('chaseSpeedCap').value = String(+(st.run.settings.speed_limit || 0));
@@ -3548,8 +3552,14 @@ const Chase = (() => {
         $('chaseRealtime').value = rv; st.rtSel = rv;
       }
     }).catch(() => {});
-    $('go').onclick = start;
     perfInit();
+    $('go').disabled = false;
+  }
+  // The page's buttons, menu, settings and keys: nothing here needs the 3-D view to be ready
+  function bindPage() {
+    bindDecalAndSpeed();
+    bindChat();
+    $('go').onclick = start;
     window.addEventListener('keydown', e => {
       // driving keys always reach the car, unless a text box is being typed in: a menu control that still has
       // the keyboard (a dropdown, a slider, a button) lets go of it instead of eating W A S D and the arrows
