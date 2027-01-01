@@ -85,6 +85,16 @@
 - Satellite towers and updraft mergers only happen with Auto outbreak on. Before, storms from fronts, drylines and initiation areas got them with it off too, so those runs come out different.
 - **Restart on it now** keeps the setup on the page. The run itself still ends.
 
+### GR2Analyst
+
+- **Share with other computers and Parallels**, in the Radar tab, lets GR2Analyst on another computer or in a virtual machine poll the run. Starting with `--lan` is no longer needed. They get the feeds, not the controls of your runs.
+- The Radar tab's GR2Analyst section can add, switch and remove the simulated radars while a run is going.
+- The station plots (`metars.txt`) now follow the radar loop with a new reading for every radar volume (they used to change every 10 minutes), show only stations inside the model's domain at that time, and are larger on high-DPI screens.
+- Airport radars (TDWRs) now send dealiased velocities by default, as the WSR-88Ds do. Untick **Dealias velocity** when adding one for the raw, folded data.
+- In runs faster than real time, warnings and station plots no longer jump back and forth along GR2Analyst's loop.
+- Wind barbs for strong winds no longer run past the station.
+- 1,749 state mesonet sites join the airports, among them the Oklahoma, West Texas and Kansas mesonets. On the map, zoom in to see them.
+
 ### Radar
 
 - In a fast run, GR2Analyst could sit on an old volume for half an hour of model time. It now gets the newest finished volume every 20 seconds.

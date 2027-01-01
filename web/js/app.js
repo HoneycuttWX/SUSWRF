@@ -1205,21 +1205,23 @@ function showPollLinks(p) {
   $('placeVort').textContent = 'vorttrack.txt';
   $('placeWarn').textContent = $('pollUrl').textContent + 'warnings.txt';
   $('placeMetar').textContent = $('pollUrl').textContent + 'metars.txt';
-  const el = $('pollLan');
+  const el = $('pollLan'), share = (p && p.share) || {};
+  $('gr2Share').checked = !!share.on; $('gr2Share').disabled = !!share.forced;
   el.textContent = '';
   const lan = (p && p.lan) || [];
   if (!lan.length) {
-    el.textContent = 'Other computers: this PC has no network address right now.';
+    el.textContent = !share.on ? 'Off: only programs on this computer can use the feeds.'
+      : 'This computer has no network address right now' + (share.error ? ` (${share.error})` : '') + '.';
     return;
   }
-  el.append('Other computers: ');
+  el.append('In GR2Analyst there, use ');
   lan.forEach((u, i) => {
     if (i) el.append(' or ');
     const c = document.createElement('code');
     c.textContent = u;
     el.append(c);
   });
-  el.append(' (only the feed is shared).');
+  el.append(' instead of the address above' + (lan.some(u => u.includes('//10.211.55.')) ? ' (in Parallels, the one that starts with 10.211.55)' : '') + '.');
 }
 
 // ------------------------------------------------------------------ polling
@@ -2565,16 +2567,7 @@ async function onMapClick(x, y, e) {
     const want = +$('radarKind').value;
     for (const s of S.sites) { const d = Math.hypot(s.x - x, s.y - y); if (d < bd && siteOfKind(s, want)) { bd = d; best = s; } }
     if (!best || bd > 150) { notify(`No ${want === 3 ? 'TDWR' : want === 4 ? 'international radar' : 'WSR-88D'} within 150 km of that point.`); return; }
-    const legacy = $('radarEra').value === 'legacy' && want === 1;        // a 1990s WSR-88D (radar.LEGACY_VCPS)
-    const r = { icao: best.icao, kind: want === 3 ? 'tdwr' : best.type === 5 ? 'cband' : legacy ? 'legacy' : 'wsr88d',
-      vcp: +$('radarVcp').value, sails: legacy ? 0 : +$('radarSails').value,
-      dealias: $('radarDealias').checked, volume_min: +$('radarVolume').value, floor: +$('radarFloor').value,
-      noise: $('radarNoise').checked, clear_air: Math.max(0, Math.min(3, +$('radarClearAir').value || 0)), export: true };
-    if (runActive()) await api('/api/run/radar', r);
-    // a radar added during a run stays for the next run too
-    S.setup.radars = S.setup.radars.filter(q => q.icao !== r.icao).concat([r]);
-    renderLists(); fillRadarSelect();
-    S.radar = r.icao;
+    await addRadar(best);
   } else if (S.tool === 'dow') {
     setTool('pan');
     await deployDow(x, y);
@@ -2966,6 +2959,60 @@ async function deployDow(x, y) {
   setTimeout(() => { if (S.tool === 'pan') hint.classList.add('hidden'); }, 12000);
 }
 
+// a radar site simulated from now on, as the Radar tab's form has it; one added during a run stays for the next run too
+async function addRadar(site) {
+  const legacy = $('radarEra').value === 'legacy' && site.type === 1;        // a 1990s WSR-88D (radar.LEGACY_VCPS)
+  const vcp = +$('radarVcp').value, old = vcp === 11 || vcp === 21;           // (the form's VCPs are of its own kind and era)
+  const r = { icao: site.icao, kind: site.type === 3 ? 'tdwr' : site.type === 5 ? 'cband' : legacy ? 'legacy' : 'wsr88d',
+    vcp: old && !legacy ? 212 : vcp, sails: legacy ? 0 : +$('radarSails').value,
+    dealias: $('radarDealias').checked, volume_min: +$('radarVolume').value, floor: +$('radarFloor').value,
+    noise: $('radarNoise').checked, clear_air: Math.max(0, Math.min(3, +$('radarClearAir').value || 0)), export: true };
+  if (runActive()) await api('/api/run/radar', r);
+  S.setup.radars = S.setup.radars.filter(q => q.icao !== r.icao).concat([r]);
+  renderLists(); fillRadarSelect();
+  S.radar = r.icao;
+}
+
+async function removeRadar(icao) {
+  if (runActive()) await api('/api/run/radar/remove', { icao });
+  S.setup.radars = S.setup.radars.filter(r => r.icao !== icao);       // the next run's too
+  renderLists(); fillRadarSelect();
+}
+
+// the GR2Analyst section's own radar controls: what is simulated now, and the nearest sites to add or switch to
+function gr2Radars(run, radars) {
+  $('gr2RadarsHead').textContent = run ? 'Radars in this run' : 'Radars in the next run';
+  const p = run && (run.patches || [])[0];
+  const cx = p ? (p.x0 + p.x1) / 2000 : 0, cy = p ? (p.y0 + p.y1) / 2000 : 0;       // km
+  const far = (x, y) => Math.round(Math.hypot(x - cx, y - cy));
+  setHTML('gr2RadarList', radars.map(r => {
+    const s = S.sites.find(q => q.icao === r.icao), d = r.kind === 'dow' && r.x !== undefined ? far(r.x / 1000, r.y / 1000) : s ? far(s.x, s.y) : null;
+    return `<div class="item"><div><b>${esc(r.icao)}</b> <span class="meta">${s ? esc(s.name || '') + ' · ' : ''}${d === null ? '' : d + ' km away'}` +
+      `${r.volumes !== undefined ? ' · ' + esc(r.volumes) + ' volumes' : ''}</span></div><button data-radar="${esc(r.icao)}">Remove</button></div>`;
+  }).join('') || '<div class="hint">None: GR2Analyst has nothing to poll. Add one below.</div>');
+  const sel = $('gr2Site');
+  if (document.activeElement === sel) return;                          // (the list stays put while it is open)
+  const was = sel.value, on = new Set(radars.map(r => r.icao));
+  const near = S.sites.map(s => ({ s, d: far(s.x, s.y) })).filter(q => !on.has(q.s.icao)).sort((a, b) => a.d - b.d).slice(0, 40);
+  setHTML('gr2Site', near.map(({ s, d }) => `<option value="${esc(s.icao)}">${esc(s.icao)} · ${esc(s.name || '')}${s.type === 3 ? ' (TDWR)' : ''} · ${d} km</option>`).join(''));
+  if (near.some(q => q.s.icao === was)) sel.value = was;
+}
+
+async function gr2Change(only) {
+  const site = S.sites.find(s => s.icao === $('gr2Site').value);
+  if (!site) return;
+  const run = runActive(), others = (run ? S.run.radars : S.setup.radars).map(r => r.icao).filter(i => i !== site.icao);
+  $('gr2Add').disabled = $('gr2Switch').disabled = true;
+  try {
+    await addRadar(site);
+    if (only) for (const icao of others) await removeRadar(icao);
+    $('gr2RadarNote').textContent = run
+      ? `${site.icao} is scanning. In GR2Analyst, pick ${site.icao}: its first volume comes when this scan is done, and its loop starts from now.`
+      : `${site.icao} will be in the next run.`;
+  } catch (e) { $('gr2RadarNote').textContent = `${site.icao}: ` + e.message; }
+  $('gr2Add').disabled = $('gr2Switch').disabled = false;
+}
+
 // ------------------------------------------------------------------ lists / log
 // the Radar tab's era: a 1990s WSR-88D scans VCP 11 or 21 without SAILS (TDWRs and international radars have none)
 function radarEraUI() {
@@ -2989,6 +3036,7 @@ function renderLists() {
     `${r.noise === false ? ' · clean' : ''}` +
     `${r.volumes !== undefined ? ' · ' + esc(r.volumes) + ' volumes' : ''}</span></div>` +
     `<button data-radar="${esc(r.icao)}">${r.kind === 'dow' ? 'Pick up' : 'Remove'}</button></div>`).join('') || '<div class="hint">No radars yet.</div>');
+  gr2Radars(run, radars);
   const starts = run ? (run.starts || []).filter(s => s.why !== 'tower' && s.why !== 'thermal' && s.why !== 'latch') : S.setup.storms;   // not the satellites
   const zones = run ? (run.zones || []) : S.setup.zones;
   setHTML('stormList',
@@ -3500,18 +3548,23 @@ function bindUI() {
   $('showWarnings').onchange = () => map.redraw();
   $('showChasers').onchange = () => { if (!$('showChasers').checked) { S.chasers.list = []; S.chasers.follow = null; } map.redraw(); pollChasers(); };
   $('showStarts').onchange = () => map.redraw();
-  // a TDWR's velocities come folded (its Nyquist is ~20 m/s): dealiasing off by default for one
   // the world radars into GR2Analyst's own site list (gr2sites.py): one Windows permission prompt
   const gr2Note = d => { $('gr2SitesNote').textContent = !d.found ? 'GR2Analyst was not found on this PC.'
     : d.missing ? `${d.missing} of ${d.world} world radars are not in GR2Analyst's site list yet.`
     : `All ${d.world} world radars are in GR2Analyst's site list (restart GR2Analyst if it was open).`; };
   getJSON('/api/gr2/sites', {}).then(gr2Note).catch(() => {});
+  $('gr2Add').onclick = () => gr2Change(false);
+  $('gr2Switch').onclick = () => gr2Change(true);
+  $('gr2Share').onchange = async () => {
+    const on = $('gr2Share').checked;
+    try { showPollLinks(await getJSON('/api/share', { on })); } catch (e) { $('gr2Share').checked = !on; notify('Sharing: ' + e.message); }
+  };
   $('gr2Sites').onclick = async () => {
     $('gr2SitesNote').textContent = 'Waiting for the Windows permission prompt...';
     try { gr2Note(await getJSON('/api/gr2/sites', { install: true })); }
     catch (e) { $('gr2SitesNote').textContent = 'Could not add them: ' + e.message; }
   };
-  $('radarKind').onchange = () => { $('radarDealias').checked = $('radarKind').value !== '3'; radarEraUI(); map.redraw(); };
+  $('radarKind').onchange = () => { radarEraUI(); map.redraw(); };
   $('radarEra').onchange = radarEraUI;
   radarEraUI();
   $('rpSlider').oninput = () => { S.live = false; $('rpLive').classList.remove('on'); S.frameIdx = +$('rpSlider').value; showFrame(); };
@@ -3537,10 +3590,7 @@ function bindUI() {
     const b = e.target.closest('button');
     if (!b) return;
     if (b.dataset.radar) {
-      const icao = b.dataset.radar;
-      if (runActive()) await api('/api/run/radar/remove', { icao });
-      S.setup.radars = S.setup.radars.filter(r => r.icao !== icao);       // the next run's too
-      renderLists(); fillRadarSelect();
+      await removeRadar(b.dataset.radar);
     } else if (b.dataset.storm !== undefined) {
       S.setup.storms.splice(+b.dataset.storm, 1); renderLists(); map.redraw();
     } else if (b.dataset.ndplan !== undefined) {
