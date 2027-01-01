@@ -115,6 +115,16 @@ const Chase = (() => {
   const priority = ChasePriority.create();
   const policy = () => priority.read(Net.local, st.vis?.hostLite, Net.st.hosting, performance.now(),
     st.vis && temporalMode() !== 'off' && Render.temporalStats?.()?.active, Render.gpuMs?.());
+  // the last key, mouse, touch or gamepad input, and the last answer of the server (priority.js rest)
+  let inputAt = performance.now(), heardAt = performance.now();
+  for (const k of ['keydown', 'pointermove', 'pointerdown', 'wheel', 'touchstart', 'focus']) window.addEventListener(k, () => { inputAt = performance.now(); }, { capture: true, passive: true });
+  const padUsed = () => [...(navigator.getGamepads ? navigator.getGamepads() : [])].some(p => p && p.connected && (p.axes.some(a => Math.abs(a) > 0.15 && Math.abs(a) <= 1) || p.buttons.some(b => b.pressed)));
+  function resting(now) {
+    if (now - inputAt > 1000 && (st.keys.size || padUsed())) inputAt = now;
+    const rp = typeof ChaseReplay !== 'undefined' ? ChaseReplay.st.rp : null, c = st.car;
+    return ChasePriority.rest({ run: st.run, replay: rp, heard: heardAt, input: inputAt, watching: st.cinema || (st.spec && st.spec.mode === 'tornado'),
+                                busy: Rec.on || st.waitGround || (!st.spec && (!st.spawned || (c && Math.abs(c.speed) > 0.5))) || !!(st.lastOthers && st.lastOthers.length) }, now);
+  }
   const hostCap = (budget = policy()) => Math.min(+st.vis.hostFps || 60, budget?.fixed ? 60 : budget?.fps || 60);
   // 3.4.8: a camera cut (view switch, teleport, respawn, replay seek, new run, tab back ...): the temporal clouds must not
   // reproject their history across it. Render.frame gets view.camCut = {n, reason}; a changed n resets the history.
@@ -472,6 +482,7 @@ const Chase = (() => {
       if (Net.local && vis) hdr['X-Chase-Open'] = '1';
       if (policy()?.fixed && vis) hdr['X-Chase-Host-Page'] = '1';
       st.run = await getJSON('/api/state', Object.keys(hdr).length ? hdr : undefined);
+      heardAt = performance.now();
       priority.update(st.run, performance.now());
     } catch (e) { /* no answer this time: the run as last heard of (it was dropped, its warnings and tracks too, until the next) */ }
     // 3.4.8: a new run, a restarted one or a test drive taking over (or ending): the temporal clouds start afresh
@@ -1638,9 +1649,12 @@ const Chase = (() => {
     // the cap and a 60 Hz one at a 60 cap drops nothing
     // (3.4.3: the player's own frame limit too, Display page; the lower of the two)
     const budget = policy(), lite = budget?.level >= 2, own = +st.vis.fpsCap || 0;
-    const cap = budget ? Math.min(own || Infinity, hostCap(budget)) : own;
-    if (cap > 0) {
-      const I = 1000 / cap;
+    const rest = resting(now);
+    // (a stopped run: the host's frame cap goes on, or a 120 Hz screen had the page draw twice as much as with the storm)
+    const cap = budget ? Math.min(own || Infinity, hostCap(budget)) : rest.quiet && Net.local && st.vis.hostLite !== 'off' ? Math.min(own || Infinity, hostCap(null)) : own;
+    st.resting = rest.fps > 0;
+    if (cap > 0 || rest.fps) {
+      const I = 1000 / Math.min(cap || Infinity, rest.fps || Infinity);
       if (st.drawAt && now < st.drawAt + I - 2) { requestAnimationFrame(tick); return; }
       st.drawAt = (!st.drawAt || now - st.drawAt > 2 * I) ? now : st.drawAt + I;
     } else st.drawAt = now;
@@ -1782,7 +1796,7 @@ const Chase = (() => {
     // Settings, Experimental graphics (the 3.3.2-test build): 'next' turns on the new effects (gfx below, and the map's)
     const gfx = st.vis.gfx !== 'off';
     const world = detailed() && WorldLink.ready() ? WorldLink.drawer({ ...view, wet: st.wet, gfx }, sun) : null;
-    const scene = { ...view, res: q.res, autoLines: macLines(), leastScale: ON_MAC && (q.res === '720' || q.res === 'auto' && st.res720) ? .5 : .625, dynRes: q.dynRes !== 'off', loadLevel: budget?.level || 0, frameBudget: 1000 / (cap || 60), vortices: sources, gfx, sun, world, treeWind: tw, scale: q.scale, trees: q.trees !== 'off', density: 2 * q.density, rain: q.rain, detail: q.detail, relief: q.relief, haze: q.haze * (1 - 0.78 * wx.dust) * (1 - 0.3 * wx.humid), dustHaze: wx.dust, base: q.base, wet: st.wet, contrast: q.contrast, stormTint: Number.isFinite(+q.stormTint) ? +q.stormTint : 1, bounce: q.bounce, far: q.far !== 'off', nestStep: Number.isFinite(+q.nestStep) ? +q.nestStep : 2, tdust: Number.isFinite(+q.tdust) ? +q.tdust : 1, quality: q.tricubic, blend: q.blend, seed: (now / 16.7) % 64, precip: q.precip === 'off' ? null : precipView(view),
+    const scene = { ...view, res: q.res, autoLines: macLines(), leastScale: ON_MAC && (q.res === '720' || q.res === 'auto' && st.res720) ? .5 : .625, dynRes: q.dynRes !== 'off', loadLevel: budget?.level || 0, frameBudget: 1000 / (cap || 60), resting: st.resting, vortices: sources, gfx, sun, world, treeWind: tw, scale: q.scale, trees: q.trees !== 'off', density: 2 * q.density, rain: q.rain, detail: q.detail, relief: q.relief, haze: q.haze * (1 - 0.78 * wx.dust) * (1 - 0.3 * wx.humid), dustHaze: wx.dust, base: q.base, wet: st.wet, contrast: q.contrast, stormTint: Number.isFinite(+q.stormTint) ? +q.stormTint : 1, bounce: q.bounce, far: q.far !== 'off', nestStep: Number.isFinite(+q.nestStep) ? +q.nestStep : 2, tdust: Number.isFinite(+q.tdust) ? +q.tdust : 1, quality: q.tricubic, blend: q.blend, seed: (now / 16.7) % 64, precip: q.precip === 'off' ? null : precipView(view),
                               night, flash: flashAt(now, view.eye), heads: headlights(night), bolts: lightningOn() ? Lightning.bolts(now, view.eye, wx.rainI, ltgInt()) : [],
                               wild: Wild.view(view.eye, wx.u, wx.v, night), wildGz: surfAt(view.eye[0], view.eye[1]).h, wildGround,
                               dust: st.vis.gdust === 'off' ? null : dustView(view, night),   // (Settings, Ground dust)
@@ -2404,7 +2418,7 @@ const Chase = (() => {
       }
     }
     const glc = Render.gl() && Render.gl().canvas;
-    if (st.vis.perfLine !== 'off') g.fillText(`${Math.round(st.fps)} fps · ${st.gpu ? st.gpu + ' · ' : ''}${glc ? `${glc.width}×${glc.height} · ` : ''}${st.spec ? `${specCamName()} (${keyLabel('KeyC')}) · [,] [.] chaser` : `${st.cam.mode} camera (${keyLabel('KeyC')})`} · H: help${policy() ? ` · host profile ${hostCap()} fps cap` : ''}`, W - 16, 22);
+    if (st.vis.perfLine !== 'off') g.fillText(`${Math.round(st.fps)} fps${st.resting ? ' (resting: no storm running)' : ''} · ${st.gpu ? st.gpu + ' · ' : ''}${glc ? `${glc.width}×${glc.height} · ` : ''}${st.spec ? `${specCamName()} (${keyLabel('KeyC')}) · [,] [.] chaser` : `${st.cam.mode} camera (${keyLabel('KeyC')})`} · H: help${policy() ? ` · host profile ${hostCap()} fps cap` : ''}`, W - 16, 22);
     // 3.4.8: Settings -> HUD -> Cloud diagnostics (developer): the temporal clouds' figures, under the line above
     if (st.vis.temporalDiag) temporalDiagLines(fr).forEach((l, i) => g.fillText(l, W - 16, 38 + i * 15));
     g.shadowColor = 'transparent'; g.shadowBlur = 0;

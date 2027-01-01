@@ -6748,6 +6748,7 @@ ${pass === 'near' ? `    float th = float[7](0.02, 0.05, 0.02, 0.012, 0.17, 0.4,
   }
   function budget(view) {
     if (perf.ext === undefined) perf.ext = gl.getExtension('EXT_disjoint_timer_query_webgl2');
+    if (view.resting) { perf.last = perf.over = perf.low = 0; return perf.scale; }     // (few frames on purpose: they say nothing of the GPU)
     const ext=perf.ext, now = performance.now(), target = targetMs(view);
     let ms=0;
     perf.dis = ext ? !!gl.getParameter(ext.GPU_DISJOINT_EXT) : false;   // (read once a frame: reading clears it)

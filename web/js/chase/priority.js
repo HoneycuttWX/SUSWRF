@@ -79,6 +79,16 @@ const ChasePriority = (() => {
     }
     return {read,update};
   }
-  return {create, cloudCap};
+  // No storm being made: none, stopped, paused, a replay on hold, or a server not heard from for QUIET_AFTER ms.  The page
+  // then has nothing new to show, and with no hand on it for REST_AFTER ms it draws REST_FPS (WATCH_FPS in a view that
+  // moves by itself) until the next key, mouse, touch or gamepad.  Without this a stopped run took the GPU whole: the
+  // levels above hold the page back only while the model needs the room
+  const QUIET_AFTER = 15000, REST_AFTER = 20000, REST_FPS = 10, WATCH_FPS = 30;
+  const IDLE = new Set(['none', 'stopped', 'stopping', 'paused', 'error']);
+  function rest({run, replay, heard, input, busy, watching}, now) {
+    const quiet = replay ? !!replay.paused : run?.testdrive ? false : now - heard > QUIET_AFTER || !run || IDLE.has(run.status);
+    return {quiet, fps: quiet && !busy && now - input > REST_AFTER ? watching ? WATCH_FPS : REST_FPS : 0};
+  }
+  return {create, cloudCap, rest};
 })();
 if (typeof module !== 'undefined') module.exports=ChasePriority;
