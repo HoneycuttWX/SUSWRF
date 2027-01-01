@@ -203,8 +203,13 @@ def under(patch, nests) -> list:
 
 def _holes(patch, nests) -> tuple:
     """(int32 boxes on the device, how many): under()'s."""
-    import cupy as cp
     out = under(patch, nests)
+    return on_card(out), len(out) // 4
+
+
+def on_card(out: list):
+    """Boxes [i0, j0, i1, j1, ...] as an int32 array on the device (none: one empty box)."""
+    import cupy as cp
     key = tuple(out)
     if key not in _HOLES:
         if len(_HOLES) > 64:
@@ -212,7 +217,7 @@ def _holes(patch, nests) -> tuple:
         boxes = cp.asarray(out or [0, 0, 0, 0], dtype=cp.int32)
         cp.cuda.get_current_stream().synchronize()         # (ready before another nest's stream reads them, as nest._axis)
         _HOLES[key] = boxes
-    return _HOLES[key], len(out) // 4
+    return _HOLES[key]
 
 
 class MinSwath:

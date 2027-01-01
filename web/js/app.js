@@ -48,6 +48,7 @@ const PRODUCT_TIP = { ow: OW_TIP, ow01: OW_TIP + ' The lowest value of any level
   owtrack: 'The lowest (most rotation-dominated) lowest-level Okubo-Weiss each place has had since the run began. Each grid at its own spacing: ' +
     'a finer grid gives stronger values, and the pointer shows whose value it is. Not a tornado or damage track.',
   uhtrack: SWATH_TIP, windtrack: SWATH_TIP,
+  rain: 'All the rain that has fallen on each place since the run began, melted snow and hail included. Each place counts the finest grid that was there at the time.',
   vorttrack: 'The strongest cyclonic (positive; south of the equator, clockwise) vorticity at the lowest level each place has had. ' + SWATH_TIP };
 const LEGEND_RANGE = {
   dbz: [-10, 80, 10], vel: [-60, 60, 20], zdr: [-2, 6, 1], cc: [0.2, 1.05, 0.1], sw: [0, 20, 4], thp: [-12, 5, 3], pprime: [-20, 10, 5],

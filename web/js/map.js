@@ -389,12 +389,14 @@ class MapView {
       // bg: the product's own colour everywhere outside the grids (the IR satellite's clear sky round a run's
       // storm patches), over the base map
       if (this.raster.bg) { g.setTransform(dpr, 0, 0, dpr, 0, 0); g.fillStyle = this.raster.bg; g.fillRect(0, 0, W, H); }
-      g.save(); g.setTransform(dpr * s, 0, 0, -dpr * s, dpr * ox, dpr * oy);
+      // edges on whole screen pixels: between them, tiles that lie side by side showed a line where they meet
+      g.save(); g.setTransform(1, 0, 0, -1, 0, 0);
+      const px = x => Math.round(dpr * (s * x + ox)), py = y => Math.round(dpr * (s * y - oy));
       g.imageSmoothingEnabled = !!this.raster.smooth;
       for (const p of this.raster.patches) {
         if (!p.canvas) continue;
         // image row 0 is the patch's south edge; the y-flip puts it at the bottom
-        g.drawImage(p.canvas, p.x0, p.y0, p.x1 - p.x0, p.y1 - p.y0);
+        g.drawImage(p.canvas, px(p.x0), py(p.y0), px(p.x1) - px(p.x0), py(p.y1) - py(p.y0));
       }
       g.restore();
     }

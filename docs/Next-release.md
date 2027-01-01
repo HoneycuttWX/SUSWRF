@@ -77,6 +77,8 @@
 ### Map
 
 - Swaths show at the resolution of the nest or tornado zoom that had the highest value at each place, not always the coarsest grid's. Finer grids give stronger values, so tracks through nests read higher than before. GR2Analyst's placefiles do the same.
+- Accumulated rain is now the total that fell on each place on the ground. Before, a nest or tornado zoom started from zero and hid the rain under it, the total dropped each time one moved, and the rain behind a domain that followed its storms disappeared. On grids coarse enough for a physics suite's cumulus scheme, its rain is now included.
+- Swaths and nests on the map no longer show thin lines where their tiles meet.
 - The EF swath keeps the strongest wind each place has had. A tornado zoom that passed later with weaker wind used to hide a stronger path from before, because the finest grid always won.
 - New vorticity swaths show the strongest cyclonic vorticity near the ground. They are under Vorticity, on the chase map, and in GR2Analyst (`/poll/vorttrack.txt`).
 - On past frames, the outlines of patches, nests and tornado zooms are where they were then. A zoom's track stops at that time too.

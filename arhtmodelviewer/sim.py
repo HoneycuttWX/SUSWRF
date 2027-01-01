@@ -666,6 +666,8 @@ class Simulation:
         self.efswath = EFSwath()                 # the tornadoes' EF swath on the fine grids (efswath.py)
         from . import okubo
         self.owswath = okubo.MinSwath()         # the run-min Okubo-Weiss of every grid (okubo.py)
+        from .rain import RainTotal
+        self.rain = RainTotal()                 # the rain fallen on the ground, whichever grids were there (rain.py)
         from . import swaths
         self.tracks = {name: swaths.MaxSwath(name) for name in swaths.NAMES}    # the run-max swaths (swaths.py)
         self.swath_tiles = (0, {})              # (version, {name: tiles}) of the newest map frame, for the placefiles
@@ -4762,7 +4764,7 @@ class Simulation:
             blobs["owtrack"] = self.owswath.snapshot()       # (packed with the frame, _add_frame)
         except Exception as exc:
             self._swath_note("owtrack", exc)
-        for name, store in self.tracks.items():
+        for name, store in [*self.tracks.items(), ("rain", self.rain)]:
             try:
                 blobs[name] = store.snapshot()
             except Exception as exc:
@@ -4814,11 +4816,13 @@ class Simulation:
         for name, lst in per.items():
             sm = self._storm_motion_json() if name == "wspdsr" else None
             fr.products[name] = products.compress(products.pack_frame_product(fr.t, name, lst, sm))
-        from . import okubo, swaths
+        from . import okubo, rain, swaths
         tracks = {}
         for dst, layers in blobs.items():
             if dst == "owtrack":
                 blob = okubo.pack(fr.t, layers)
+            elif dst == "rain":
+                blob = rain.pack(fr.t, layers)
             else:
                 tracks[dst] = tiles = swaths.map_tiles(layers, dst)
                 blob = products.pack_frame_product(fr.t, dst, tiles) if tiles else None
@@ -4996,6 +5000,11 @@ class Simulation:
                 store.add(patch, nests=nests)
             except Exception as exc:          # (out of memory included)
                 self._swath_note(name, exc)
+        eng = self.engine
+        try:
+            self.rain.sub_step(patch, eng.nests, eng._checkpoint[0] if eng._checkpoint is not None else None)
+        except Exception as exc:
+            self._swath_note("rain", exc)
 
     def _step_swaths(self) -> tuple:
         return (("owtrack", self.owswath), ("windtrack", self.tracks["windtrack"]), ("vorttrack", self.tracks["vorttrack"]))
@@ -5013,6 +5022,13 @@ class Simulation:
         """Those swaths after each model step: the run's own patches (the nests come by sub-step)."""
         for name, store in self._step_swaths():
             self._swath_step(name, store, self.engine.patches, self.engine.nest_patches())
+        eng = self.engine
+        try:
+            self.rain.step(eng.t, eng.patches, {p.id for p in eng.patches + eng.nest_patches()},
+                           eng._checkpoint[0] if eng._checkpoint is not None else None,
+                           eng._ovl.owned_mask if eng._overlaps_now() else None)
+        except Exception as exc:
+            self._swath_note("rain", exc)
 
     def _swath_note(self, name, exc) -> None:
         failed = self.__dict__.setdefault("_swath_failed", set())

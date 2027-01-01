@@ -217,9 +217,7 @@ def patch_products(patch, fields=None) -> dict:
     out["vort"] = _encode(z0, "vort")
     out["conv"] = _encode(surface_convergence(patch), "conv")
     out.update(okubo.patch_codes(patch))
-    rain = st._scratch.get("mp_rainnc") if hasattr(st, "_scratch") else None
-    if rain is not None and rain.shape == (patch.rect.ny, patch.rect.nx):
-        out["rain"] = _encode(cp.log2(1.0 + rain), "rain", rain > 0.05)
+    # (the accumulated rain is not a grid's own: rain.py)
     from . import hurricane
     # the simulated IR satellite in every run (its anvils, overshooting tops and cold rings), not only hurricanes
     try:
