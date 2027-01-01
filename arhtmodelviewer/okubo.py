@@ -181,10 +181,9 @@ def patch_codes(patch) -> dict:
 _HOLES = {}
 
 
-def _holes(patch, nests) -> tuple:
-    """(int32 boxes on the device, how many) of the cells of ``patch`` that lie whole inside a finer grid, its outer EDGE
-    cells aside."""
-    import cupy as cp
+def under(patch, nests) -> list:
+    """[i0, j0, i1, j1, ...]: the boxes of the cells of ``patch`` that lie whole inside a finer grid, its outer EDGE cells
+    aside."""
     dx, dy = _spacing(patch.env)
     ny, nx = patch.state.w.shape[1:]
     out = []
@@ -199,6 +198,13 @@ def _holes(patch, nests) -> tuple:
         i0, i1, j0, j1 = max(i0, 0), min(i1, nx), max(j0, 0), min(j1, ny)
         if i1 > i0 and j1 > j0:
             out += [i0, j0, i1, j1]
+    return out
+
+
+def _holes(patch, nests) -> tuple:
+    """(int32 boxes on the device, how many): under()'s."""
+    import cupy as cp
+    out = under(patch, nests)
     key = tuple(out)
     if key not in _HOLES:
         if len(_HOLES) > 64:

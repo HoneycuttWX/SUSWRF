@@ -18,6 +18,23 @@ function form() {
   return id => E[id] || (E[id] = { value: '', checked: false, classList: { toggle() {} } });
 }
 
+test("a warm bubble's strength is in K, 3 by default; a typed one stays", () => {
+  const E = {}, $ = id => E[id] || (E[id] = { value: '', style: {} });
+  const pick = (kind, typed) => {
+    if (typed) $('stormStrength').value = typed;
+    $('stormKind').value = kind;
+    new Function('$', part('function showStormKind') + ';showStormKind();')($);
+    return [+$('stormStrength').value, $('stormUnit').textContent];
+  };
+  $('stormRadius').value = '10';
+  assert.deepEqual(pick('nudge', '10'), [10, 'm/s']);
+  assert.deepEqual(pick('bubble'), [3, 'K']);
+  assert.deepEqual(pick('tendency'), [10, 'm/s']);
+  assert.deepEqual(pick('bubble'), [3, 'K']);
+  assert.deepEqual(pick('nudge'), [10, 'm/s']);
+  assert.deepEqual(pick('bubble', '5'), [5, 'K']);
+});
+
 test("a setup loaded while the last run is stopping keeps its auto-outbreak settings", () => {
   const $ = form(), S = { defaults: { settings: { auto_storms: { on: false, rate: 1.2, area_km: 400, start_min: 15, end_min: 270, push: 10, radius_km: 12 } } },
     run: { status: 'stopping', settings: { auto_storms: { on: false, rate: 1.2 } } }, setup: { auto_storms: { on: true, rate: 6, texture: 2 } } };

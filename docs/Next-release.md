@@ -64,6 +64,8 @@
 - **Nests at once** now starts at 1. It was 2. Saved setups keep their own number.
 - The tornado zoom's and auto zoom's settings are in the Domain panel too, not only beside the map's zoom tool.
 - The Domain panel also sets the size of the vortex core, the finest grid that goes onto the tornado itself. A change during a run now also applies to the zooms the auto zoom puts on later.
+- With a physics suite, all nests and the tornado zoom could vanish for a moment and start again from coarser air, just after the time step got shorter ("RRTMGP input validation failed: qv is non-finite or negative" in the Log). Fixed.
+- The vortex core can also be 15, 25, 30 or 40 m. Its cells divide the zoom's finest grid evenly, so with a zoom running the list says which spacing each choice gives. A core too coarse for its zoom no longer stops the zoom, and no longer takes a running core away.
 
 ### Moving domains
 
@@ -75,6 +77,7 @@
 ### Map
 
 - Swaths show at the resolution of the nest or tornado zoom that had the highest value at each place, not always the coarsest grid's. Finer grids give stronger values, so tracks through nests read higher than before. GR2Analyst's placefiles do the same.
+- The EF swath keeps the strongest wind each place has had. A tornado zoom that passed later with weaker wind used to hide a stronger path from before, because the finest grid always won.
 - New vorticity swaths show the strongest cyclonic vorticity near the ground. They are under Vorticity, on the chase map, and in GR2Analyst (`/poll/vorttrack.txt`).
 - On past frames, the outlines of patches, nests and tornado zooms are where they were then. A zoom's track stops at that time too.
 - Coarse blocks no longer show through nests where a run's patches overlap, and overlapping patches and nests are drawn once.
@@ -84,6 +87,8 @@
 
 - Satellite towers and updraft mergers only happen with Auto outbreak on. Before, storms from fronts, drylines and initiation areas got them with it off too, so those runs come out different.
 - **Restart on it now** keeps the setup on the page. The run itself still ends.
+- The Storms tab's list shows each placed storm's strength, radius, duration and motion, or a tendency nudging's heating and times.
+- A warm bubble's strength is its warmth in K. The form said m/s and started at 10, so a bubble left at the default was 10 K warm; it now says K and starts at 3. Saved setups keep their own value.
 
 ### GR2Analyst
 

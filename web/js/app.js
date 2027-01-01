@@ -1666,7 +1666,26 @@ async function changeZoomDetail() {
   catch (e) { notify('Tornado zoom: ' + e.message); $('tornadoDetail').value = tz.detail; syncZoomMirror(); }
 }
 
-// the tornado zoom's vortex core as asked: off, ~10 or ~20 m, and its box (km)
+// the spacing (m) a vortex core of about ``ask`` m gets inside a zoom's finest grid: that grid's divided by a whole
+// number, 2 or more; null where it is too fine for such a core (tornado.core_ratio)
+function coreSpacing(fine, ask) {
+  if (fine < 1.5 * ask) return null;
+  const r = Math.max(2, Math.floor(fine / ask));
+  return fine / (fine / ask <= Math.sqrt(r * (r + 1)) ? r : r + 1);
+}
+// the core choices, with what each gives in the running zoom where that is another spacing
+function showCoreSizes(zoom) {
+  for (const sel of document.querySelectorAll('#tornadoCore, [data-mirror="tornadoCore"]')) {
+    for (const o of sel.options) {
+      if (o.value === 'off') continue;
+      const d = zoom ? coreSpacing(zoom.dx, +o.value) : +o.value;
+      const t = `${o.value} m core` + (d === null ? ' (too coarse for this zoom)' : fmtM(d) === o.value ? '' : ` (${fmtM(d)} m here)`);
+      if (o.text !== t) o.text = t;
+    }
+  }
+}
+
+// the tornado zoom's vortex core as asked: off or about 10 to 40 m, and its box (km)
 function coreAsk() {
   const v = $('tornadoCore').value, km = Math.min(3, Math.max(0.2, +$('tornadoCoreKm').value || 0.8));
   return { core: v !== 'off', core_dx: v === 'off' ? null : +v, core_km: km };
@@ -2141,6 +2160,7 @@ function drawTornadoZoom(g, m, run) {
   showSpeedTarget(run);
   const list = run && !S.detached ? (run.tornadoes || (run.tornado ? [run.tornado] : [])) : [];
   zoomButtons(list);
+  showCoreSizes(list.find(z => z.core && z.core.on) || list[0]);
   // the nest levels' time a model step (nest.Nests._timing) on the overlap switch's tooltip
   const ol = $('overlapLabel'), nm = run && run.nest_ms;
   if (ol.dataset.tip === undefined) ol.dataset.tip = Tips.of(ol);
@@ -2283,11 +2303,16 @@ function stormForm(x, y) {
   return st;
 }
 
-// the Place-a-cell form for the chosen start kind: tendency nudging has its own heating inputs, in place of Strength
+// the Place-a-cell form for the chosen start kind: tendency nudging has its own heating inputs, in place of Strength;
+// a bubble's strength is its warmth in K, a push's its updraft in m/s
 function showStormKind() {
-  const tend = $('stormKind').value === 'tendency';
+  const tend = $('stormKind').value === 'tendency', bubble = $('stormKind').value === 'bubble';
   $('stormTendRow').style.display = tend ? '' : 'none';
   $('stormStrengthLbl').style.display = tend ? 'none' : '';
+  $('stormUnit').textContent = bubble ? 'K' : 'm/s';
+  const w = $('stormStrength');
+  if (bubble && +w.value === 10) w.value = 3;            // the other kind's default, not a value typed in
+  else if (!bubble && +w.value === 3) w.value = 10;
   const r = $('stormRadius');
   if (tend && +r.value === 10) r.value = 5;              // the paper's 5 km, while the radius is still the push default
   else if (!tend && +r.value === 5) r.value = 10;
@@ -3025,6 +3050,30 @@ function radarEraUI() {
   $('radarSails').disabled = legacy;
 }
 
+// a storm start's settings for the list: the setup's own (motion, peak_min, end_min), or a run's (vx and vy in m/s,
+// ramp and duration in s; "asked" is the strength placed, "strength" maybe only the lift under its thermals)
+const START_KINDS = { nudge: 'updraft push', bubble: 'warm bubble', tendency: 'tendency nudging', vortex: 'hurricane' };
+function startSettings(s) {
+  if (s.strength === 0) return '';                       // (a fire's or a winter storm's marker: nothing is pushed)
+  const num = v => v === undefined || v === null || v === '' || !isFinite(v) ? null : +v, out = [];
+  const add = (v, f) => { if (num(v) !== null) out.push(f(num(v))); };
+  const n1 = v => +v.toFixed(1), tend = s.kind === 'tendency';
+  add(s.asked ?? s.strength, v => tend ? `peak heating ${+v.toFixed(4)} K/s` : s.kind === 'vortex' ? `top wind ${n1(v)} m/s`
+    : `strength ${n1(v)} ${s.kind === 'bubble' ? 'K' : 'm/s'}`);
+  add(s.radius, v => `radius ${n1(v / 1000)} km`);
+  if (tend) {
+    add(s.peak_min ?? s.ramp / 60, v => `peaks at ${n1(v)} min`);
+    add(s.end_min ?? s.duration / 60, v => `ends at ${n1(v)} min`);
+  } else if (s.kind === 'nudge') add(s.duration / 60, v => `lasts ${Math.round(v)} min`);
+  const way = { rm: 'Bunkers right', lm: 'Bunkers left', mean: '0–6 km mean wind', none: 'stationary' }[s.motion];
+  if (way) out.push(way);
+  else if ((s.kind === 'nudge' || tend) && num(s.vx) !== null && num(s.vy) !== null) {
+    const v = Math.hypot(s.vx, s.vy), to = (Math.atan2(s.vx, s.vy) * 180 / Math.PI + 360) % 360;
+    out.push(v < 0.5 ? 'stationary' : `moves ${['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round(to / 45) % 8]} at ${Math.round(v)} m/s`);
+  }
+  return out.join(' · ');
+}
+
 function renderLists() {
   const run = runActive() ? S.run : null;
   const radars = run ? run.radars : S.setup.radars;
@@ -3040,9 +3089,9 @@ function renderLists() {
   const starts = run ? (run.starts || []).filter(s => s.why !== 'tower' && s.why !== 'thermal' && s.why !== 'latch') : S.setup.storms;   // not the satellites
   const zones = run ? (run.zones || []) : S.setup.zones;
   setHTML('stormList',
-    starts.map((s, i) => `<div class="item"><div>Storm ${esc(s.id || i + 1)} <span class="meta">${esc(s.why || (s.kind === 'tendency' ? 'tendency nudging' : s.kind))} at ${(s.x / 1000).toFixed(0)}, ` +
+    starts.map((s, i) => `<div class="item"><div>Storm ${esc(s.id || i + 1)} <span class="meta">${esc(s.why || START_KINDS[s.kind] || s.kind)} at ${(s.x / 1000).toFixed(0)}, ` +
       `${(s.y / 1000).toFixed(0)} km${s.t0 !== undefined ? ', +' + fmtDur(s.t0) : ''}` +
-      `${s.waiting ? ' · waiting for GPU memory' : ''}</span></div>` +
+      `${s.waiting ? ' · waiting for GPU memory' : ''}${startSettings(s).replace(/^(?=.)/, '<br>')}</span></div>` +
       (run ? '' : `<button data-storm="${i}">Remove</button>`) + '</div>').join('') +
     zones.map((z, i) => `<div class="item"><div>Zone ${esc(z.id || i + 1)} <span class="meta">${esc(z.rate)}/h, ` +
       `${((z.x1 - z.x0) / 1000).toFixed(0)}×${((z.y1 - z.y0) / 1000).toFixed(0)} km</span></div>` +

@@ -54,7 +54,7 @@ PIN = "tornado"
 # fields (which resolve the core already), so the vortex carries on and sharpens instead of forming again, and goes
 # CORE_LOST after the vortex weakens (the finest level keeps what it fed back).
 CORE_PIN = "core"
-CORE_DX = 10.0          # m: about the core's spacing (the default; 5-25 m)
+CORE_DX = 10.0          # m: about the core's spacing (the default; 5-40 m)
 CORE_KM = 0.8           # km: its box (the default; at most half the zoom's box)
 CORE_ON_WIND = 29.0     # m/s near the ground at the vortex (EF0)
 CORE_ON_ZETA = 0.1      # 1/s near the ground
@@ -68,6 +68,16 @@ CORE_LEAD = 2.0         # s of the vortex's motion it is placed ahead
 # but does not wander off to the strongest rotation within MESO_REACH meanwhile.
 NEAR_WEIGHT = 0.35
 HAND_HOLD = 120.0
+
+
+def core_ratio(fine_dx: float, ask_dx: float) -> int | None:
+    """How many of the vortex core's cells go across one of the zoom's finest (``fine_dx`` m) for a core of about
+    ``ask_dx`` m: the whole number whose spacing is the nearest, at least 2; None where that grid is too fine already
+    for a core as coarse as this.  (The page says the same beside its choices: app.js coreSpacing.)"""
+    if fine_dx < 1.5 * ask_dx:
+        return None
+    r = max(2, math.floor(fine_dx / ask_dx))
+    return r if fine_dx / ask_dx <= math.sqrt(r * (r + 1)) else r + 1
 
 
 def _levels(eng, top=None) -> list:
@@ -226,7 +236,10 @@ class TornadoZoom:
         self.chain = have + self.created
         self._extra_init(eng, snap_km)
         if core:
-            self.set_core(True, core_dx, core_km)
+            try:
+                self.set_core(True, core_dx, core_km)
+            except ValueError as exc:             # (too coarse for this zoom, or no room: the zoom goes on without it)
+                eng.note("nest", f"no vortex core: {exc}")
 
     def _extra_init(self, eng, snap_km) -> None:
         """Its own track, parcels and placement (on the strongest rotation near where it was put) on its chain."""
@@ -763,14 +776,24 @@ class TornadoZoom:
                 "twin": bool(getattr(self, "twin", None))}
 
     # ---------------------------------------------------------------- the vortex core
+    def core_fits(self, dx: float | None) -> tuple[float, int]:
+        """(the spacing a core of about ``dx`` m is asked for at, its ratio to the finest level); a ValueError where that
+        level is too fine for it."""
+        want, fdx = min(40.0, max(5.0, float(dx))) if dx else self.core_dx, self.chain[-1].env.grid.dx
+        r = core_ratio(fdx, want)
+        if r is None:
+            raise ValueError(f"the zoom's finest grid is {fdx:.3g} m already: a ~{want:g} m core goes inside a grid of "
+                             f"at least {1.5 * want:.0f} m. Choose a finer core or a coarser zoom detail")
+        return want, r
+
     def set_core(self, on: bool, dx: float | None = None, km: float | None = None) -> None:
         """The vortex core on (it goes onto the vortex whenever there is one) or off: ``dx`` its spacing (m, about;
-        5-25), ``km`` its box (at most half the zoom's).  A running core asked for another spacing or box is built
+        5-40), ``km`` its box (at most half the zoom's).  A running core asked for another spacing or box is built
         again from the level outside it (which carries the tornado into it again)."""
         if not on:
             self._core_remove("turned off")
             return
-        want_dx = min(25.0, max(5.0, float(dx))) if dx else self.core_dx
+        want_dx, r = self.core_fits(dx)           # (before a running core is taken off for it)
         want_km = min(5.0, max(0.2, float(km))) if km else self.core_km
         if self.core is not None:
             if abs(want_dx - self.core_dx) < 0.5 and abs(want_km - self.core_km) < 0.01:
@@ -779,14 +802,9 @@ class TornadoZoom:
         self.core_dx, self.core_km = want_dx, want_km
         from .nest import Nests
         fin = self.chain[-1]
-        fdx = fin.env.grid.dx
         if fin.inner is not None:
             raise ValueError("the zoom's finest level already has a level inside it")
-        if fdx < 1.5 * self.core_dx:
-            raise ValueError(f"the zoom's finest grid is {fdx:.3g} m already: a ~{self.core_dx:g} m core goes inside a "
-                             f"grid of at least {1.5 * self.core_dx:.0f} m (Ultra ~55 m or Extreme ~37 m)")
-        r = max(2, int(round(fdx / self.core_dx)))
-        d = fdx / r
+        d = fin.env.grid.dx / r
         g = self.eng.env.grid
         vert = vertical_for(d, g.ztop, g.dz_top)
         size = min(self.core_km, self.size_km / self.out, FINE_CELLS_MAX * d / 1000.0)

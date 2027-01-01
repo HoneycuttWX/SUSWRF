@@ -1403,7 +1403,8 @@ class Simulation:
             z = next((q for q in zs if q.id == int(kw["id"])), None) if kw.get("id") is not None else (zs[0] if zs else None)
             if z is None:
                 raise ValueError("no tornado zoom for a vortex core")
-            if kw.get("on"):                  # one vortex core at a time: off the other zooms first
+            if kw.get("on"):                  # one vortex core at a time: off the other zooms first, if this one can have it
+                z.core_fits(kw.get("dx"))
                 for q in zs:
                     if q is not z and q.core is not None:
                         q._core_remove("moved to another zoom")
@@ -4015,7 +4016,7 @@ class Simulation:
                                             zc=r.uniform(1000, 1500), depth=r.uniform(1000, 1400), duration=dur,
                                             ramp=ramp, vx=vx, vy=vy, why=why,
                                             **dict(self._shape(axis, noise=(0.3, 0.6)), tau=10.0)))
-        lift = eng.add_start(StormStart(x=float(x), y=float(y), t0=now, kind="nudge", radius=rh, strength=LIFT_W * wt,
+        lift = eng.add_start(StormStart(x=float(x), y=float(y), t0=now, kind="nudge", radius=rh, strength=LIFT_W * wt, asked=wt,
                                         zc=r.uniform(800, 1100), depth=r.uniform(700, 900), duration=dur,
                                         ramp=ramp, vx=vx, vy=vy, why=why, **dict(self._shape(axis), tau=LIFT_TAU)))
         if lift is None:
