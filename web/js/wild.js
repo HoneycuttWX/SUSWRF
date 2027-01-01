@@ -2,6 +2,7 @@
 // Winter mode and wildfires on the main page (winter.py, fire.py): the Snow and Fire tabs, its one-click setups, the tool that
 // lights a fire, and the map's picture of the lake, the burnt ground and the flames at the frame shown.
 const WildTab = (() => {
+  const GPU = GpuChoice.query && '&' + GpuChoice.query;   // (the previews on the renderer this page's address asks for)
   const num = (id, lo, hi, d) => { const v = parseFloat($(id).value); return isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d; };
   // the lakes offered: the map's centre, the wind along the lake (from), the domain that holds it and its lee shore
   const LAKES = { ontario: { at: [43.62, -77.2], wind: 275, km: 400 }, erie: { at: [42.35, -80.6], wind: 245, km: 460 } };
@@ -165,7 +166,7 @@ const WildTab = (() => {
     for (const id of ['winOn', 'winKind', 'winLake', 'winLen', 'winWid', 'winDomain', 'winLakeC', 'fireOn']) $(id).addEventListener('change', () => { if (S.setup) { S.setup.winter = winter(); S.setup.fire = fire(); } map.redraw(); });
     $('toolIgnite').onclick = () => setTool('ignite');
     $('fireList').addEventListener('click', e => { const b = e.target.closest('button[data-fireremove]'); if (b) { S.setup.fire.ignitions.splice(+b.dataset.fireremove, 1); render(); map.redraw(); } });
-    $('winTry').onclick = () => window.open('/chase?scene=snow'); $('fireTry').onclick = () => window.open('/chase?scene=fire');
+    $('winTry').onclick = () => window.open('/chase?scene=snow' + GPU); $('fireTry').onclick = () => window.open('/chase?scene=fire' + GPU);
   }
   const starts = s => !!((s.winter || {}).on || ((s.fire || {}).on && (s.fire.ignitions || []).length));
   return { init, apply, winter, fire, place, draw, onPoll, render, starts };

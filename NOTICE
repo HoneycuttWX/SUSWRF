@@ -34,6 +34,9 @@ Chase mode:
 - Car models: Kenney's Car Kit 3.1 (www.kenney.nl), Creative Commons Zero (CC0) 1.0.
 - Mesonet probe vehicles (web/models/cars/probes: SUV, pickup, sedan, minivan; unbranded glTF models from the
   Mesonet Chase Fleet configurator), supplied by the author for Atmos-WRF.
+- WebGPU (web/js/gpu/vendor): glslang 0.0.15 for the browser (@webgpu/glslang; the Khronos Group, 3Dlabs, Google and others;
+  its licences are in glslang-LICENSE.txt; glslang.js changed to report a failed start) and naga (the gfx-rs developers; MIT or Apache License 2.0, in naga/), which turn
+  the shaders into WebGPU's language.
 - three.js (MIT License, (c) three.js authors) and earcut (ISC License, (c) Mapbox), loaded from jsDelivr.
 - Fetched while running (not included): FEMA USA Structures (public domain, U.S. Government); OpenFreeMap vector
   tiles ((c) OpenMapTiles, data (c) OpenStreetMap contributors, ODbL); AWS Terrain Tiles (Mapzen terrarium: SRTM,

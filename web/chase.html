@@ -467,6 +467,7 @@
       <h3>Screen</h3>
       <div class="card">
         <div class="set"><span class="lbl" title="The whole window for the game, without the browser's bars (F11 does the same; Esc leaves it)">Full screen <kbd class="keyhint">F11</kbd></span><button id="fsMenu" type="button">Enter full screen</button></div>
+        <div class="set"><span class="lbl" title="What draws the 3-D views. WebGL2: as always. WebGPU: the same picture through the newer graphics interface; shaders are ready sooner. It needs a browser with WebGPU, and friends who join over a plain http link don't have it. Kept in this browser">Renderer</span><span><select id="rendererSel"><option value="webgl2">WebGL2</option><option value="webgpu">WebGPU (experimental)</option></select> <button id="rendererGo" class="hidden" type="button" title="The renderer is changed when the page loads again">Reload to use it</button></span></div>
         <div class="set"><span class="lbl" title="The picture's size in pixels, before the render scale. Window: the window's own size (sharpest, heaviest on a high-DPI screen). Automatic (on a Mac): up to 1080p, or 720p if this Mac cannot keep up; a fixed height draws at that many lines whatever the window and scales it up to fill it">Resolution</span><select data-k="res"><option value="auto">Window size</option><option value="2160">2160p (4K)</option><option value="1440">1440p</option><option value="1080">1080p</option><option value="900">900p</option><option value="720">720p</option></select></div>
         <div class="set"><span class="lbl" title="A share of the resolution above to draw at (lighter below 100 %)">Render scale</span><select data-k="scale"><option value="0.5">50 %</option><option value="0.66">66 %</option><option value="0.75">75 %</option><option value="0.9">90 %</option><option value="1">100 %</option></select></div>
         <div class="set"><span class="lbl" title="Drops the render scale to as low as 62.5 % while the GPU falls behind, and brings it back as it catches up. Off: always the scale you set">Dynamic resolution</span><select data-k="dynRes"><option value="on">On</option><option value="off">Off</option></select></div>
@@ -607,6 +608,7 @@
   </div>
 </div>
 
+<script src="/static/js/gpu/choice.js"></script>
 <script src="/static/js/chase/bugreport.js"></script>
 <script src="/static/js/colors.js"></script>
 <script src="/static/js/volume.js"></script>

@@ -18,6 +18,7 @@
 
 ### Chase graphics
 
+- **WebGPU (experimental):** chase mode and the 3-D window can draw with WebGPU, the browser's newer graphics interface. The picture looks the same, and on the PC we measured the shaders were ready in about 5 seconds instead of 22. Switch it on in **Menu > Display > Renderer**, or in the 3-D window. WebGL2 stays the default, and takes over if WebGPU can't start. So far it has only been tested on one NVIDIA card, in Edge.
 - **Temporal clouds** is now on Automatic for everyone who has not saved display settings. It was Off. Saved settings stay as they are.
 - A new storm volume is prepared over several frames, so there is less stutter once a second.
 - Driving on into new roads no longer freezes the picture for up to a tenth of a second: they are built a little at a time.

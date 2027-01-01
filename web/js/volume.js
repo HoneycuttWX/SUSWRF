@@ -608,10 +608,59 @@ const Vol = (() => {
     if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
     return p;
   }
+  // on WebGPU (gpu/choice.js) the context is the layer's (gpu/gl2.js), which opening the window waits for; else WebGL2
+  let webgpu = typeof GpuChoice !== 'undefined' && GpuChoice.now === 'webgpu';
+  const GL_ATTRS = { antialias: false, preserveDrawingBuffer: true, powerPreference: 'high-performance' };
+  let gpuGl = null, gpuJob = null, gpuThen = null, gpuOff = [];
+  const say = e => 'WebGPU could not start: ' + (e && e.message || e);
+  // started with the page; a start that failed is tried again by the next opening
+  function gpuStart() {
+    const go = () => {
+      for (const e of gpuOff.splice(0)) e.disabled = false;
+      const f = gpuThen; gpuThen = null;
+      if (f) f();
+    };
+    gpuJob = gpuJob || import('/static/js/gpu/gl2.js').then(m => m.create($('volCanvas'), GL_ATTRS)).then(g => { gpuGl = g; go(); }, e => {
+      gpuJob = null;
+      console.error('WebGPU could not start:', e);
+      if (GpuChoice.fallBack(e)) { webgpu = false; notify(say(e) + '. The 3-D view uses WebGL2.'); go(); return; }
+      if (gpuThen) $('volStatus').textContent = say(e); else notify(say(e));
+    });
+  }
+  // true: not there yet; then() is called once it is (the last asked for; not after a close). Until then the window
+  // shows only how it goes, its controls off.
+  function gpuWait(then) {
+    if (!webgpu || gpuGl) return false;
+    gpuThen = then;
+    $('volWin').classList.remove('hidden');
+    $('volStatus').textContent = 'Starting WebGPU…';
+    for (const e of $('volWin').querySelectorAll('input, select, button')) if (e.id !== 'volX' && !e.disabled) { e.disabled = true; gpuOff.push(e); }
+    gpuStart();
+    return true;
+  }
+  function broken(e) {
+    if (!webgpu) { $('volStatus').textContent = 'WebGL error: ' + e.message; return; }
+    gl = null;                                     // (opened again: tried again)
+    const next = GpuChoice.giveUp(e);              // (the canvas is WebGPU's until the page loads again)
+    $('volStatus').textContent = 'WebGPU error: ' + e.message + (next ? '. Reload the page to use WebGL2.' : '');
+    if (next) ask('WebGPU broke down in the 3-D view. Reload the page to draw it with WebGL2?\n\nA running storm goes on.', 'Reload').then(ok => { if (ok) GpuChoice.reload(); });
+  }
+  // the layer's pipelines are made in the background: one refused is known only then
+  function watchPrograms() {
+    const g = gl, list = [prog, cloudProg, lightProg].filter(Boolean);
+    const look = () => {
+      if (gl !== g || g.isContextLost()) return;
+      if (list.some(p => !g.getProgramParameter(p, 0x91b1))) { setTimeout(look, 250); return; }       // COMPLETION_STATUS_KHR
+      const bad = list.find(p => !g.getProgramParameter(p, g.LINK_STATUS));
+      if (bad && !box) { gl = null; return; }          // closed meanwhile: it says so when it is opened again
+      if (bad) { close(); $('volWin').classList.remove('hidden'); broken(Error(g.getProgramInfoLog(bad) || 'a shader was refused')); }
+    };
+    look();
+  }
   function initGL() {
     if (gl) return true;
     // (high-performance: on a PC with two GPUs, the dedicated one -- the browser picks, this asks for it)
-    gl = $('volCanvas').getContext('webgl2', { antialias: false, preserveDrawingBuffer: true, powerPreference: 'high-performance' });
+    gl = webgpu ? gpuGl : $('volCanvas').getContext('webgl2', GL_ATTRS);
     if (!gl) return false;
     prog = link(FS);
     cloudProg = link(FS_CLOUD);
@@ -621,6 +670,7 @@ const Vol = (() => {
     noiseTex = makeNoise();
     for (let i = 0; i < 4; i++) insTex.push(gl.createTexture());
     try { Land.init(gl, () => { if (head) draw(); }); } catch (e) { console.warn('3-D landscape:', e); }
+    if (webgpu) watchPrograms();
     return true;
   }
 
@@ -1206,6 +1256,7 @@ const Vol = (() => {
 
   // ---------------------------------------------------------------- the window
   function open(b) {
+    if (gpuWait(() => open(b))) return;
     if (tor) {                                   // a dragged box: the ordinary radar view again
       tor = false; paths = null;
       if (want() === 'pp') $('volField').value = 'dbz';
@@ -1217,6 +1268,8 @@ const Vol = (() => {
   function openTornado() {
     const tz = S.run && S.run.tornado;
     if (!tz || !tz.box) { notify('The tornado zoom is still being placed: try again in a few seconds.'); return; }
+    // (not opened later by itself: the zoom may have moved or gone by then)
+    if (webgpu && !gpuGl) { gpuStart(); notify('WebGPU is still starting: try again in a few seconds.'); return; }
     tor = true; paths = null;
     if ($('volField').value === 'dbz') $('volField').value = 'pp';
     $('volMode').value = 'cloud'; $('volMode').dispatchEvent(new Event('change'));
@@ -1231,7 +1284,7 @@ const Vol = (() => {
     $('volWin').classList.remove('hidden');
     try {
       if (!initGL()) { $('volStatus').textContent = 'This browser has no WebGL2: the 3-D view needs it.'; return; }
-    } catch (e) { $('volStatus').textContent = 'WebGL error: ' + e.message; return; }
+    } catch (e) { broken(e); return; }
     cam.px = 0; cam.py = 0;
     if (cam.mode !== 'orbit') { cam.mode = 'orbit'; $('volCam').value = 'orbit'; cam.fp = null; }
     head = null; setSlider(false); draw();
@@ -1254,6 +1307,7 @@ const Vol = (() => {
     }, every);
   }
   function close() {
+    gpuThen = null;
     $('volWin').classList.add('hidden');
     clearInterval(timer); timer = null; box = null; tor = false; paths = null;
     Land.reset();
@@ -1525,6 +1579,7 @@ const Vol = (() => {
         drawQ = 1; acc = 0;
         const n = cloudMode() ? ACC_MAX : 1;
         for (let k = 0; k < n; k++) render();
+        if (gl.isWebGPU) gl.flush();               // (the layer shows a frame on the canvas at the task's end, or here)
         g.fillStyle = '#0b0e13'; g.fillRect(0, 0, W, H);
         g.drawImage(cv, 0, 0, W, H); g.drawImage($('volOverlay'), 0, 0, W, H);
         if (stamp) caption(g, W, H, times[i]);
@@ -1749,6 +1804,10 @@ const Vol = (() => {
   }
 
   function init() {
+    if (webgpu) gpuStart();
+    if ($('volRenderer')) GpuChoice.bind($('volRenderer'), async (v, other) => {
+      if (other && await ask(`Reload the page to draw with ${v === 'webgpu' ? 'WebGPU' : 'WebGL2'}?\n\nA running storm goes on. If you cancel, it is used from the next time the page loads.`, 'Reload')) GpuChoice.reload(v);
+    });
     $('volX').onclick = close;
     $('volField').onchange = () => { setSlider(false); load(true); };
     let lastMode = $('volMode').value;
@@ -1843,6 +1902,6 @@ const Vol = (() => {
     cam: { mode: cam.mode, dist: cam.dist, speed: cam.speed, fp: cam.fp && { ...cam.fp } } });
   // for other pages that draw the same cloud (web/js/chase): the shaders and the detail noise, made in their own context
   const lib = { VS, FS_CLOUD, FS_LIGHT, makeNoise, perspective, lookAt, invert, mul };
-  return { init, open, close, drawBox, openTornado, closeTornado, followTime, state, lib };
+  return { init, open, close, drawBox, openTornado, closeTornado, followTime, state, lib, gl: () => gl };
 })();
 window.Vol = Vol;

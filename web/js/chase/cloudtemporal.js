@@ -595,7 +595,7 @@ const CloudTemporal = (() => {
   const compile = (gl, vsSrc, fsSrc) => compileFinish(gl, compileStart(gl, vsSrc, fsSrc));
 
   function precheck(gl) {
-    if (!gl || typeof WebGL2RenderingContext === 'undefined' || !(gl instanceof WebGL2RenderingContext))
+    if (!gl || !(gl.isWebGPU || (typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext)))
       return { supported: false, reason: 'WebGL2 not available' };
     if (gl.isContextLost()) return { supported: false, reason: 'context lost' };
     if (!gl.getExtension('EXT_color_buffer_float')) return { supported: false, reason: 'EXT_color_buffer_float missing' };
