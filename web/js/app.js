@@ -2237,7 +2237,7 @@ function showZoomState(run, tz) {
 function drawOneZoom(g, m, tz, count) {
   g.save();
   const tr = tz.track || [];
-  if (tr.length > 1) {
+  if (tr.length > 1 && $('showZoomTracks').checked) {
     g.strokeStyle = 'rgba(0,0,0,.6)'; g.lineWidth = 4; g.beginPath();
     tr.forEach((p, i) => { const [a, b] = m.toScreen(p[1] / 1000, p[2] / 1000); i ? g.lineTo(a, b) : g.moveTo(a, b); });
     g.stroke();
@@ -3630,6 +3630,7 @@ function bindUI() {
     };
   }
   $('showTorTracks').onchange = () => map.redraw();
+  $('showZoomTracks').onchange = () => map.redraw();
   $('showWarnings').onchange = () => map.redraw();
   $('showChasers').onchange = () => { if (!$('showChasers').checked) { S.chasers.list = []; S.chasers.follow = null; } map.redraw(); pollChasers(); };
   $('showStarts').onchange = () => map.redraw();

@@ -2,6 +2,10 @@
 
 # Not released yet | Chase mode fixes, and touch
 
+### Map
+
+- **Layers > Tornado zoom tracks** shows or hides the orange line behind each tornado zoom on the map. The zooms keep their boxes.
+
 ### Chase mode
 
 - On a bridge, the trees, poles and fences on the ground below no longer stop your car. The bridge's own railings still do. Poles and street lamps no longer stick up through a bridge deck.
