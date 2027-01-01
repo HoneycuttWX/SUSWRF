@@ -155,6 +155,7 @@ MICROPHYSICS = {
     52: "P3 2-ice categories plus double-moment cloud water",
     53: "P3 1-ice category, 3-moment ice, plus double-moment cloud water",
     55: "Jensen-ISHMAEL (Ice-Spheroids Habit Model with Aspect-ratio Evolution)",
+    56: "NTU multi-moment",
     106: "WSM6R (revised WSM6)",
     900: "TEMPO",
 }
@@ -169,7 +170,7 @@ MP_REMARKS = {
 # older schemes (Kessler, Lin, WSM3/5/6/6R/7, WDM6, Ferrier-Aligo) are left out as obsolete for storm-scale
 # work.  NSSL is offered last, labelled slow: in this model it set off spurious cells across the domain and
 # ran 15x slower (docs/PROGRESS.md, 2026-10-24).  A saved setup with one of the others still runs it.
-MICROPHYSICS_MENU = (8, 9, 10, 18, 28, 38, 50, 51, 52, 53, 55, 900)
+MICROPHYSICS_MENU = (8, 9, 10, 18, 28, 38, 50, 51, 52, 53, 55, 56, 900)
 #: What a Mac cannot start: TEMPO's tables and library are not planned there.  P3's (50-53) are made by p3_mac.py.
 #: Jensen-ISHMAEL (55) runs where its tables are (wrf_tables_mac.py); those of 38 are made when a run first asks for them (sim._hail_tables).
 MP_NOT_ON_MAC = (900,)
@@ -415,7 +416,7 @@ class Environment:
         radiation, by WDM6 and NSSL (they keep state in it), and by Thompson
         aerosol-aware, its graupel / hail form and TEMPO (it initializes their aerosols)."""
         from gpuwm.core.physics_inventory import physics_enabled
-        return bool(physics_enabled(cfg) or int(cfg.mp_physics) in (16, 18, 28, 30, 38, 900))
+        return bool(physics_enabled(cfg) or int(cfg.mp_physics) in (16, 18, 28, 30, 38, 56, 900))
 
     def _thermal_inertia(self, lat) -> float:
         """What the five-layer slab soil keeps its heat by (THERIN / 100 of WRF's LANDUSE.TBL), for the run's land and season, by landuse_init's rule."""
