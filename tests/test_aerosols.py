@@ -37,6 +37,17 @@ class Edges(unittest.TestCase):
         now[:, r:-r, r:-r] = was[:, r:-r, r:-r]
         np.testing.assert_array_equal(now, was)
 
+    def test_edge_cells_in_cloud_are_not_filled_up_again(self):
+        """NTU and HUJI turn their aerosol into drops there: refilled every step it made drops without end."""
+        st = SimpleNamespace(qnin=cp.ones((4, 9, 12), cp.float32), qc=cp.zeros((4, 9, 12), cp.float32))
+        aerosols.keep_edges(st)
+        st.qnin[...] = 0
+        st.qc[1, 4, 0] = 1e-3
+        aerosols.hold_edges(st)
+        self.assertEqual(float(st.qnin[1, 4, 0]), 0.0)
+        self.assertEqual(float(st.qnin[1, 5, 0]), 1.0)
+        self.assertEqual(float(st.qnin[1, 4, 5]), 0.0)
+
     def test_a_scheme_without_aerosols(self):
         st = SimpleNamespace()
         aerosols.keep_edges(st)

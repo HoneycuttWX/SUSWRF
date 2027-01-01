@@ -153,8 +153,18 @@ def keep_edges(st, names=KEPT) -> None:
 
 
 def hold_edges(st) -> None:
+    """The edge cells back to what they started with.  NTU's and HUJI's in clear air only: in cloud these schemes turn aerosol into drops, and
+    cells filled up again every step made drops without end."""
+    import cupy as cp
+    clear = {}
     for n, s, was in getattr(st, "_aerosol_edges", ()):
-        getattr(st, n)[(slice(None), *s)] = was
+        cells = getattr(st, n)[(slice(None), *s)]
+        if n in FIELDS:
+            cells[...] = was
+            continue
+        if str(s) not in clear:
+            clear[str(s)] = st.qc[(slice(None), *s)] < 1e-6
+        cells[...] = cp.where(clear[str(s)], was, cells)
 
 
 # ------------------------------------------------------------------ the file
