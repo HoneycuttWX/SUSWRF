@@ -137,40 +137,42 @@ class PhysicsOptions:
 MICROPHYSICS = {
     1: "Kessler",
     2: "Purdue Lin",
-    3: "WRF Single-moment 3-class (WSM3)",
-    4: "WRF Single-moment 5-class (WSM5)",
+    3: "WRF single-moment 3-class (WSM3)",
+    4: "WRF single-moment 5-class (WSM5)",
     5: "Ferrier Eta",
-    6: "WRF Single-moment 6-class (WSM6)",
+    6: "WRF single-moment 6-class (WSM6)",
     8: "Thompson et al.",
-    9: "Milbrandt-Yau Double-moment 7-class",
-    10: "Morrison Double-moment",
-    16: "WRF Double-moment 6-class (WDM6)",
-    18: "NSSL 2-moment scheme with hail and CCN prediction",
-    24: "WRF Single-moment 7-class (WSM7)",
+    9: "Milbrandt-Yau double-moment 7-class",
+    10: "Morrison double-moment",
+    16: "WRF double-moment 6-class (WDM6)",
+    18: "NSSL double-moment scheme with hail and CCN prediction",
+    24: "WRF single-moment 7-class (WSM7)",
+    26: "WRF double-moment 7-class (WDM7)",
     28: "Thompson Aerosol-aware",
-    30: "HUJI spectral bin",
+    30: "HUJI spectral bin microphysics",
     38: "Thompson Hail/Graupel/Aerosol",
-    50: "P3 1-ice category, 1-moment cloud water",
+    50: "P3 1-ice category, single-moment cloud water",
     51: "P3 1-ice category plus double-moment cloud water",
     52: "P3 2-ice categories plus double-moment cloud water",
     53: "P3 1-ice category, 3-moment ice, plus double-moment cloud water",
     55: "Jensen-ISHMAEL (Ice-Spheroids Habit Model with Aspect-ratio Evolution)",
     56: "NTU multi-moment",
     106: "WSM6R (revised WSM6)",
-    900: "TEMPO",
+    900: "TEMPO (Thompson-Eidhammer Microphysics Parameterization for Operations)",
 }
 #: What the menu adds after a name.
 MP_REMARKS = {
     9: "best without tables",
     10: "recommended",
     18: "very slow: ~15x; may set off stray cells",
+    30: "very slow: ~15x; bin scheme",
     900: "double precision: very slow on this GPU",
 }
 # What the page offers: the current research-grade two-moment schemes, best first.  The single-moment and
 # older schemes (Kessler, Lin, WSM3/5/6/6R/7, WDM6, Ferrier-Aligo) are left out as obsolete for storm-scale
 # work.  NSSL is offered last, labelled slow: in this model it set off spurious cells across the domain and
 # ran 15x slower (docs/PROGRESS.md, 2026-10-24).  A saved setup with one of the others still runs it.
-MICROPHYSICS_MENU = (8, 9, 10, 18, 28, 38, 50, 51, 52, 53, 55, 56, 900)
+MICROPHYSICS_MENU = (8, 9, 10, 18, 26, 28, 30, 38, 50, 51, 52, 53, 55, 56, 900)
 #: What a Mac cannot start: TEMPO's tables and library are not planned there.  P3's (50-53) are made by p3_mac.py.
 #: Jensen-ISHMAEL (55) runs where its tables are (wrf_tables_mac.py); those of 38 are made when a run first asks for them (sim._hail_tables).
 MP_NOT_ON_MAC = (900,)
@@ -367,6 +369,8 @@ class Environment:
             # gpuwm's HAILCAST hail-size diagnostic off: nothing here reads it and it never feeds back on the storm,
             # but it cost mature 1 km storms ~12 % of their speed (-1 = gpuwm's automatic: on up to 4 km)
             hailcast_opt=0,
+            # Polarimetric radar output from SBM scheme
+            sbm_diagnostics=1 if ph.mp_physics == 30 else 0,
             # Thompson's record of the cloud water that settles out (CLOUDNC): nothing here reads it, and gpuwm
             # documents it as output only
             thompson_cloud_surface_booking=not SKIP_UNREAD,
