@@ -16,7 +16,7 @@ class Spot(unittest.TestCase):
         def box(x, y, size, put, **k):
             self.put.append((x, y, k.get("snap_km")))
             return N(id=3)
-        s.engine = N(zooms=zooms, tornado_aim=lambda x, y, km: self.aim, tornado_box=box, note=lambda *a: None)
+        s.engine = N(zooms=zooms, tornado_aim=lambda x, y, km, both=True: self.aim, tornado_box=box, note=lambda *a: None)
         s.gov, s._az_zooms, s._az_declined = None, {}, []
         s._az_affordable = lambda d, z=None: d
         s._az_builds = lambda az, d=None: None

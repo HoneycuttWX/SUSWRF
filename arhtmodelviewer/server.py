@@ -2117,6 +2117,8 @@ class Handler(BaseHTTPRequestHandler):
                 sim.command("auto_zoom", **body)
             elif path == "/api/run/storm_patches":
                 sim.command("storm_patches", on=bool(body.get("on")))
+            elif path == "/api/run/push_tornadoes":
+                sim.command("push_tornadoes", **body)
             elif path == "/api/run/overlap":
                 sim.command("overlap_nests", **body)
             elif path == "/api/run/speed_target":

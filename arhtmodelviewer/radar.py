@@ -1415,7 +1415,7 @@ TVS_UPDRAFT = 4.0             # m/s at ~1 km within TVS_RADIUS: the circulation 
 # RFD's outflow wrapped round the low-level mesocyclone.  A circulation is a tornado only with
 # outflow air (theta' TORNADO_COLD or colder) within TORNADO_COLD_KM of it and, in a run, under a storm
 # whose deep updraft has been followed for TORNADO_MIN_AGE and that no storm-start push is still
-# forcing (env.tornado_ok, set by the simulation); and TornadoTracker gives it winds and debris only
+# forcing, where that is asked for (env.tornado_ok, set by the simulation: "push_tornadoes" off); and TornadoTracker gives it winds and debris only
 # once it has been found for TORNADO_CONFIRM, so a one-refresh spin-up never drops one.
 # A strong circulation needs less: the RFDs of strongly tornadic supercells are often only slightly cold
 # (Markowski et al. 2002: theta deficits of ~1 K or less), and a strong storm's RFD here read -0.6 to -0.8 K
@@ -1437,7 +1437,8 @@ TORNADO_CONFIRM = 120.0       # s
 # tracking").  A vortex there is a tornado when, at the lowest level, its azimuthal-mean tangential wind reaches
 # VORTEX_VT (it turns: no straight-line RFD gust passes) at a radius of at most VORTEX_RMAX (tornado-scale, not the
 # mesocyclone), and its strongest ground-relative wind within VORTEX_REACH_X of that radius reaches EF0 (EF_WIND[0]).
-# Only storm-start and nudger pushes and hurricane eyewalls still rule one out (Simulation._tornado_ok(forced_only)).
+# Only hurricane eyewalls still rule one out, and storm-start and nudger pushes with "push_tornadoes" off
+# (Simulation._tornado_forced).
 VORTEX_DX = 200.0             # m: grids this fine or finer
 VORTEX_ZETA = 0.03            # 1/s at the lowest level: a candidate's core
 VORTEX_VT = 18.0              # m/s of azimuthal-mean tangential wind (grids of 100 m or finer) ...
@@ -1751,7 +1752,7 @@ def find_vortex_tornadoes(f: "PatchRadarFields", env) -> list:
         found.append({"x": x, "y": y, "s": min(max((wmax - DEBRIS_V0) / (DEBRIS_V1 - DEBRIS_V0), 0.02), 1.0),
                       "ve": None, "vrot": float(vt[k]), "vt": float(vt[k]), "rmax": float(rr[k]), "wmax": wmax,
                       "width": round(width_m, 1), "anti": anti})
-    ok = getattr(env, "tornado_forced", None)       # storm-start / nudger pushes, hurricane eyewalls
+    ok = getattr(env, "tornado_forced", None)       # hurricane eyewalls (and storm-start pushes, if asked for)
     return [d for d in _merge_tornadoes(found, within=max(4.0 * dx, 400.0)) if ok is None or not ok(d["x"], d["y"])]
 
 

@@ -103,6 +103,26 @@ class SeveralCores(unittest.TestCase):
         self.most(1)                                                 # fewer: the strongest stays
         self.assertEqual(len(self.look()), 1)
 
+    def test_one_zooms_own_settings(self):
+        """The zoom bar's controls: one zoom's spacing, box and number, kept from the auto zoom's."""
+        r, z = self.r, self.z
+        self.paint((-1800.0, 0.0, 60.0, 250.0), (1800.0, 0.0, 50.0, 250.0))
+        self.most(1)
+        r._handle("tornado_core", {"id": z.id, "max": 2})                  # (only how many: the core stays as it is)
+        self.assertEqual((z._core_json()["max"], z.core_dx, z.core_km), (2, 50.0, 1.5))
+        self.assertEqual(len(self.look()), 2)
+        r._handle("tornado_core", {"id": z.id, "on": False})
+        self.assertFalse(z._core_json()["on"])
+        r._az_core(z, {"core": True, "core_dx": 30, "core_km": 1.0})
+        self.assertIsNone(z.core)                                          # off by hand stays off
+        r._handle("tornado_core", {"id": z.id, "on": True, "dx": 30, "km": 1.0})
+        j = z._core_json()
+        self.assertEqual((j["on"], j["ask_dx"], j["ask_km"], j["max"]), (True, 30.0, 1.0, 2))
+        r._handle("auto_zoom", {"core_max": 1})                            # (unchanged: the zoom keeps its own)
+        self.assertEqual(z.core_max, 2)
+        r._handle("auto_zoom", {"core_max": 3})                            # every zoom's number changed
+        self.assertEqual((z.core_max, z._core_json()["max"]), (None, 3))
+
     def test_only_what_is_a_tornado_itself(self):
         # weak spin elsewhere, though the strong one's wind is near; and one tornado's own flank
         self.paint((0.0, 0.0, 75.0, 400.0), (1300.0, 0.0, 9.0, 150.0))

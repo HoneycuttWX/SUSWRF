@@ -223,6 +223,7 @@ function applySetupToForm() {
   }
   const s = S.setup;
   $('overlapNests').checked = !!(s.engine && s.engine.overlap_nests);
+  $('pushTornadoes').checked = !s.engine || s.engine.push_tornadoes !== false;
   if (s.auto_zoom) { $('tornadoAuto').checked = !!s.auto_zoom.on; $('tornadoAutoSens').value = s.auto_zoom.sensitivity || 'normal';
                      $('tornadoAutoMax').value = String(s.auto_zoom.max || 1);
                      $('tornadoAutoBuild').checked = s.auto_zoom.build !== false;
@@ -384,7 +385,8 @@ function readSetupFromForm() {
     weno_scalars: $('optWeno').checked,
     soil_moisture: Math.min(0.45, Math.max(0.02, +($('soilMoist').value || 0.25))), vegetation: +$('vegFrac').value,
     rain_evap: +$('rainEvap').value / 100 };
-  s.engine = { ...(s.engine || {}), steady_environment: $('optSteady').checked, overlap_nests: $('overlapNests').checked };
+  s.engine = { ...(s.engine || {}), steady_environment: $('optSteady').checked, overlap_nests: $('overlapNests').checked,
+    push_tornadoes: $('pushTornadoes').checked };
   s.speed_target = speedTargetAsk();
   s.realtime_chase = realtimeAsk();
   // a chase replay's recording (arhtmodelviewer/chaserec.py; the Chase tab)
@@ -2021,9 +2023,58 @@ function drawOverlay(g, m) {
 const ZOOM_DETAILS = [['lite', 'Lite ~350 m'], ['medium', 'Medium ~200 m'], ['high', 'High ~110 m'], ['high100', 'High+ 100 m'],
                       ['high83', 'High++ 83 m'], ['ultra67', 'Ultra- 67 m'], ['ultra62', 'Ultra- 62 m'], ['ultra', 'Ultra ~55 m'],
                       ['extreme', 'Extreme ~37 m'], ['pc10', 'PC ~10 m'], ['pc1', 'PC ~1 m']];
+// a zoom's vortex cores in its chip: their spacing (or off), box, the most at once, and how many are on a tornado now
+const coreKey = z => { const c = z.core || {}; return [!!c.on, c.ask_dx, c.ask_km, c.max, z.dx, coresOn(z)].join('/'); };
+const coresOn = z => (z.core && (z.core.each || [z.core]) || []).filter(c => c.placed).length;
+function zoomCoreControls(z) {
+  const c = z.core || {}, name = `Tornado zoom #${z.id}`, out = document.createElement('span');
+  out.className = 'zoomCores';
+  const sel = document.createElement('select');
+  sel.add(new Option('No core', 'off'));
+  for (const o of $('tornadoCore').options) {
+    if (o.value === 'off') continue;
+    const d = coreSpacing(z.dx, +o.value), p = new Option(`${o.value} m core` + (d === null || fmtM(d) === o.value ? '' : ` (${fmtM(d)} m)`), o.value);
+    p.disabled = d === null;                           // (the zoom is already too fine for it)
+    sel.add(p);
+  }
+  const ask = String(Math.round(c.ask_dx || 0));
+  if (c.on && ![...sel.options].some(o => o.value === ask)) sel.add(new Option(`${ask} m core`, ask));
+  sel.value = c.on ? ask : 'off';
+  sel.title = `${name}'s vortex core: a finer grid that goes onto each tornado in this zoom while it is EF0 or stronger. This zoom only. ` +
+    'Changing it builds the core again from the zoom around it';
+  sel.setAttribute('aria-label', `Tornado ${z.id} vortex core`);
+  const km = document.createElement('input');
+  km.type = 'number'; km.min = '0.2'; km.max = '3'; km.step = '0.1'; km.className = 'zoomKm';
+  km.value = String(+(+(c.ask_km || 0.8)).toFixed(2));
+  km.title = `${name}'s core box, km a side: bigger than the tornado, at most half the zoom's box. Twice the size costs about four times as much`;
+  km.setAttribute('aria-label', `Tornado ${z.id} core box size in km`);
+  const most = document.createElement('select');
+  for (const n of [1, 2, 3]) most.add(new Option(n === 1 ? '1 core' : `up to ${n}`, String(n)));
+  most.value = String(c.max || 1); most.className = 'zoomMost';
+  most.title = `The most cores in ${name.toLowerCase()} at once, one on each tornado in it. Each costs as much as the first while it is on`;
+  most.setAttribute('aria-label', `Most vortex cores in tornado zoom ${z.id}`);
+  const send = async body => {
+    try { await api('/api/run/tornado/core', { id: z.id, ...body }); }
+    catch (e) { notify(`${name}: ` + e.message); sel.value = c.on ? ask : 'off'; }
+  };
+  const boxKm = () => Math.min(3, Math.max(0.2, +km.value || c.ask_km || 0.8));
+  sel.onchange = () => { sel.blur(); send(sel.value === 'off' ? { on: false } : { on: true, dx: +sel.value, km: boxKm() }); };
+  km.onchange = () => { km.value = String(boxKm()); if (sel.value !== 'off') send({ on: true, dx: +sel.value, km: boxKm() }); };
+  most.onchange = () => { most.blur(); send({ max: +most.value }); };
+  out.append(sel);
+  if (c.on) {
+    const unit = document.createElement('span'); unit.className = 'zoomKmUnit'; unit.textContent = 'km';
+    const pair = document.createElement('span'); pair.className = 'zoomField'; pair.append(km, unit);
+    const n = coresOn(z), now = document.createElement('span');
+    now.className = 'zoomKmUnit'; now.textContent = n ? `${n} on` : 'waiting';
+    now.title = n ? `${n} vortex core${n > 1 ? 's' : ''} on a tornado now` : 'No tornado of EF0 or more in this zoom now: a core goes on when there is one';
+    out.append(pair, most, now);
+  }
+  return out;
+}
 function zoomButtons(list) {
   const el = $('tornadoList');
-  const key = list.map(z => `${z.id}:${z.detail}:${z.max_detail || ''}:${(+z.size_km || 0).toFixed(2)}:${z.pinned ? 1 : 0}:${z.out || 2}:${z.twin ? 1 : 0}`).join(',');
+  const key = list.map(z => `${z.id}:${z.detail}:${z.max_detail || ''}:${(+z.size_km || 0).toFixed(2)}:${z.pinned ? 1 : 0}:${z.out || 2}:${z.twin ? 1 : 0}:${coreKey(z)}`).join(',');
   if (el.dataset.key === key || el.contains(document.activeElement)) return;
   el.dataset.key = key;
   el.innerHTML = '';
@@ -2100,7 +2151,7 @@ function zoomButtons(list) {
     km.setAttribute('aria-label', 'Tornado '+z.id+' box size in km');
     out.setAttribute('aria-label', 'Tornado '+z.id+' outer grid multiplier');
     x.setAttribute('aria-label', 'Remove tornado zoom '+z.id);
-    box.append(lab, sel, field(km, kmLab), field(out, outLab), x);
+    box.append(lab, sel, field(km, kmLab), field(out, outLab), zoomCoreControls(z), x);
     el.appendChild(box);
   }
 }
@@ -3531,6 +3582,11 @@ function bindUI() {
   $('stormPatches').onchange = async () => {      // the next run starts with it too; a running one switches now
     if (S.setup) S.setup.domain = { ...(S.setup.domain || {}), storm_patches: $('stormPatches').checked };
     if (runActive()) { try { await api('/api/run/storm_patches', { on: $('stormPatches').checked }); } catch (e) { notify('Storm-sized patches: ' + e.message); } }
+  };
+  $('pushTornadoes').onchange = async () => {       // (the running run too)
+    const on = $('pushTornadoes').checked;
+    S.setup.engine = { ...(S.setup.engine || {}), push_tornadoes: on };
+    if (runActive()) { try { await api('/api/run/push_tornadoes', { on }); } catch (e) { notify('Tornadoes during a push: ' + e.message); } }
   };
   $('overlapNests').onchange = async () => {        // the next run starts with it too; a running one switches now
     S.setup.engine = { ...(S.setup.engine || {}), overlap_nests: $('overlapNests').checked };

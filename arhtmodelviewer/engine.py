@@ -693,7 +693,8 @@ class Engine:
         # the zooms and the run's own nests first: their levels are built on the old grid
         kept = [(z.id, z.x, z.y, z.detail, bool(z.core is not None), z.size_km, getattr(z, "max_detail", None),
                  getattr(z, "box_max", z.size_km), getattr(z, "pinned", False), getattr(z, "out", 2.0),
-                 getattr(z, "out_max", 2.0), z.core_dx, z.core_km) for z in self.zooms]
+                 getattr(z, "out_max", 2.0), z.core_dx, z.core_km,
+                 getattr(z, "core_max", None), getattr(z, "core_hand", False)) for z in self.zooms]
         # what the zooms resolved (their own nests, on the host): their new levels are seeded from it, so a tornado
         # in progress keeps its detail through the regrid (nest.Nests._seed_from_snapshots)
         try:
@@ -802,12 +803,13 @@ class Engine:
                 self.note("nest", f"{back} of {len(refine_keep)} refinement nest(s) back on their storms, seeded from "
                                   "what they had resolved")
         ids = {}
-        for zid, x, y, detail, core, size, ceil, box_max, pinned, out, out_max, core_dx, core_km in kept:   # each zoom back where it was, onto its vortex
+        for zid, x, y, detail, core, size, ceil, box_max, pinned, out, out_max, core_dx, core_km, core_max, core_hand in kept:   # each zoom back where it was, onto its vortex
             try:
                 z = self.tornado_box(x, y, size, detail, core=core, core_dx=core_dx, core_km=core_km,
                                      add=bool(self.zooms), snap_km=0.0, seeds=zoom_seeds)
                 z.max_detail = ceil                       # (its ceiling picked by hand goes with it)
                 z.box_max = max(z.size_km, box_max)       # (and the box it was put on with)
+                z.core_max, z.core_hand = core_max, core_hand
                 z.pinned = pinned                         # (and whether it is held as set by hand)
                 z.out_max = out_max
                 if abs(out - z.out) > 0.01:
@@ -892,10 +894,11 @@ class Engine:
         here += [n.patch for lvl in reversed(lv) for n in lvl.items if n.pin is None]
         return here + list(self.patches)
 
-    def tornado_aim(self, x: float, y: float, snap_km: float | None = None) -> dict:
+    def tornado_aim(self, x: float, y: float, snap_km: float | None = None, both: bool = True) -> dict:
         """Where a tornado zoom put on at ground point (x, y) m would go (tornado_box's snap, and the page's preview
         under the cursor): onto the near-ground rotation nearest it within ``snap_km`` (low_vortex, prefer_near),
-        else its low-level mesocyclone (meso_near), else (x, y) itself.  {x, y, kind: "vortex"|"meso"|None, val}."""
+        else its low-level mesocyclone (meso_near), else (x, y) itself.  {x, y, kind: "vortex"|"meso"|None, val}.
+        ``both``: anticyclonic rotation too, with that option on."""
         from .tornado import CLICK_SNAP_MAX_KM, SNAP_KM, anti_near, low_vortex, meso_near
         snap = SNAP_KM if snap_km is None else min(max(float(snap_km), 0.0), CLICK_SNAP_MAX_KM)
         out = {"x": float(x), "y": float(y), "kind": None, "val": None}
@@ -903,8 +906,8 @@ class Engine:
             return out
         here = self._zoom_search_patches()
         got = low_vortex(here, float(x), float(y), snap * 1000.0, prefer_near=True)
-        anti = anti_near(self, float(x), float(y), snap * 1000.0, got)
-        if anti is not None:                      # (the option: an anticyclonic tornado nearer than that)
+        anti = anti_near(self, float(x), float(y), snap * 1000.0, got, click=True) if both else None
+        if anti is not None:                      # (the option: anticyclonic rotation nearer or stronger than that)
             return {"x": anti[0], "y": anti[1], "kind": "vortex", "val": None, "anti": True}
         if got is not None:
             return {"x": got[0], "y": got[1], "kind": "vortex", "val": round(got[2], 4)}

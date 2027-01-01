@@ -99,7 +99,7 @@ class Anticyclonic(unittest.TestCase):
             s.tornadoes.update(30.0 * i, [dict(x=1000.0 + 400.0 * i, y=0.0, s=0.4, ve=None, vrot=40.0, wmax=52.0, width=300.0,
                                                anti=spin < 0)])
             s._record_tornadoes(30.0 * i)
-        s.engine = N(t=330.0)
+        s.engine = N(_zoom_search_patches=lambda: [], t=330.0)
         return s
 
     def test_track_and_survey(self):
@@ -181,9 +181,17 @@ class RealGrid(unittest.TestCase):
         ny, nx = p.rect.ny, p.rect.nx
         st.u[:6] += cp.asarray(swirl(nx + 1, ny, 0.0, 0.5)[0], st.u.dtype)
         st.v[:6] += cp.asarray(swirl(nx, ny + 1, 0.5, 0.0)[1], st.v.dtype)
-        self.assertTrue(r.env.tornado_forced(cx, cy))               # (inside the storm start's push: none is counted there)
-        e.starts.clear()
         nests = e.nest_patches()
+        def seen():
+            got = rd.TornadoTracker()
+            rd.build_fields(e.patches, r.env, got, nests=nests, holes=e.nests.holes())
+            return [c.anti for c in got.items if c.found]
+        self.assertEqual(seen(), [True])        # inside the storm start's push: counted ...
+        r._handle("push_tornadoes", {"on": False})
+        self.assertTrue(r.env.tornado_forced(cx, cy))
+        self.assertEqual(seen(), [])                                 # ... unless that is switched off
+        r._handle("push_tornadoes", {"on": True})
+        self.assertTrue(e.starts and e.starts[0].t1 > e.t)           # (still pushing at all the looks below)
         for k in range(8):
             r.env.clock = e.t + 30.0 * k
             rd.build_fields(e.patches, r.env, r.tornadoes, nests=nests, holes=e.nests.holes())
@@ -216,6 +224,111 @@ class RealGrid(unittest.TestCase):
         z.follow()
         self.assertEqual(z.spin, 1.0)
         self.assertNotIn("anti", e.tornado_aim(cx + 400.0, cy, 3.0))
+
+
+class PairInAPush(unittest.TestCase):
+    """A cyclonic tornado with the zoom on it and an anticyclonic one 6 km off, just outside the zoom's box, while the
+    storm start still pushes (the radar counts no tornado there): zooms go onto it all the same, with the option on."""
+    def setUp(self):
+        import tempfile
+        from pathlib import Path
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        r = self.r = sim.Simulation(dict(
+            radars=[], grid="250m", seed=7, sounding=dict(analytic=dict(cape=2500)), storms=[dict(x=0, y=0, t0_min=0)],
+            physics=dict(suite="", mp_physics=28), domain=dict(mode="fixed", size_km=24, size_km_y=24, storm_patches=False),
+            auto_storms=dict(on=False), auto_zoom=dict(on=False), refine=dict(ratio=1)))
+        r.run_dir = Path(tmp.name)
+        r.build()
+        self.addCleanup(lambda: setattr(r, "engine", None))
+        e = self.e = r.engine
+        e.step()
+        self.cyc, self.anti = (0.0, -3000.0), (-2000.0, 2700.0)
+        self.z = e.tornado_box(*self.cyc, 8, "high", snap_km=0)
+        e.step()
+        self.paint()
+        r.settings["engine"] = dict(r.settings.get("engine") or {}, push_tornadoes=False)   # (none on the radar's list)
+        self.assertTrue(r.env.tornado_forced(*self.anti))
+        self.option(True)
+
+    def option(self, on):
+        self.r.settings["auto_zoom"] = dict(self.r.settings["auto_zoom"], anti=on)
+
+    def paint(self, anti=55.0):
+        for p in self.e._zoom_search_patches():
+            st, dx = p.state, float(p.env.grid.dx)
+            nx, ny = p.rect.nx, p.rect.ny
+
+            def wind(ni, nj, oi, oj):
+                u = v = 0.0
+                for (x, y), vm in ((self.cyc, 55.0), (self.anti, -anti)):
+                    X = p.world_x0() + (np.arange(ni) + oi) * dx - x
+                    Y = (p.world_y0() + (np.arange(nj) + oj) * dx - y)[:, None]
+                    rr = np.hypot(X, Y) + 1e-6
+                    vt = vm * 2.0 * (rr / 300.0) / (1.0 + (rr / 300.0) ** 2) * np.exp(-(rr / 1500.0) ** 2)
+                    u, v = u - vt * Y / rr, v + vt * X / rr
+                return u, v
+            st.u[:6] = cp.asarray(wind(nx + 1, ny, 0.0, 0.5)[0], st.u.dtype)
+            st.v[:6] = cp.asarray(wind(nx, ny + 1, 0.5, 0.0)[1], st.v.dtype)
+
+    def near(self, p, q, m=300.0):
+        self.assertLess(math.hypot(p[0] - q[0], p[1] - q[1]), m, (p, q))
+
+    def test_put_on_by_hand(self):
+        e, at = self.e, lambda a: (a["x"], a["y"])
+        for dx, dy in ((0, 0), (600, 400), (-900, 0), (0, -1500)):       # (the last: inside the zoom's box)
+            a = e.tornado_aim(self.anti[0] + dx, self.anti[1] + dy, 12.0)
+            self.assertTrue(a.get("anti"), (dx, dy, a))
+            self.near(at(a), self.anti)
+        a = e.tornado_aim(self.cyc[0] + 500.0, self.cyc[1] + 500.0, 12.0)
+        self.assertNotIn("anti", a)
+        self.near(at(a), self.cyc)
+        z = e.tornado_box(self.anti[0] + 500.0, self.anti[1], 4, "high", snap_km=12.0, add=True)
+        self.assertEqual(z.spin, -1.0)
+        self.near((z.x, z.y), self.anti)
+        e.tornado_clear(z.id)
+        a = e.tornado_aim(*self.anti, 12.0)                               # (as the page sends it: where it was shown)
+        z = e.tornado_box(a["x"], a["y"], 4, "high", snap_km=0.0, add=True)
+        self.assertEqual(z.spin, -1.0)
+        e.tornado_clear(z.id)
+        self.z.move_to(self.anti[0] + 800.0, self.anti[1], 3.0)            # the running one dragged there, and back
+        self.assertEqual(self.z.spin, -1.0)
+        self.near((self.z.x, self.z.y), self.anti)
+        self.z.move_to(*self.cyc, 3.0)
+        self.assertEqual(self.z.spin, 1.0)
+        self.option(False)
+        a = e.tornado_aim(*self.anti, 12.0)
+        self.assertNotIn("anti", a)
+        self.near(at(a), self.cyc)
+
+    def looks(self):
+        r, e = self.r, self.e
+        self.z.follow()
+        r._az_zooms = {self.z.id: {"storm": 1, "born": e.t, "alive": e.t, "seen": e.t}}
+        st = {"storm": 1, "x": 0.0, "y": 0.0, "rx": self.cyc[0], "ry": self.cyc[1], "vrot": 25.0, "vx": 0.0, "vy": 0.0}
+        notes = []
+        e.note, t0 = (lambda kind, text: notes.append(text)), e.t
+        for k in range(3):
+            e.t = t0 + 60.0 * k
+            self.assertTrue(k or not r._az_vortices(st, self.z, start=True)[1:])   # (not at its first look)
+            r._az_twins([st], e.t, r.settings["auto_zoom"])
+        e.t = t0
+        return notes
+
+    def test_the_auto_zoom_takes_it_in(self):
+        notes = self.looks()
+        held = self.z.twin is not None and self.r._az_in_box(self.z, *self.anti) and self.r._az_in_box(self.z, *self.cyc)
+        comp = [z for z in self.e.zooms if z is not self.z and z.spin < 0 and math.hypot(z.x - self.anti[0], z.y - self.anti[1]) < 400.0]
+        self.assertTrue(held or comp, notes)
+
+    def test_the_auto_zoom_leaves_it(self):
+        self.option(False)
+        self.looks()
+        self.assertEqual((len(self.e.zooms), getattr(self.z, "twin", None)), (1, None))
+        self.option(True)
+        self.paint(anti=12.0)                                            # (a gust front's spin)
+        self.looks()
+        self.assertEqual((len(self.e.zooms), getattr(self.z, "twin", None)), (1, None))
 
 
 if __name__ == "__main__":

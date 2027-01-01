@@ -118,7 +118,8 @@ DEFAULT_SETTINGS = {
     # everywhere, or 0 for the land cover's
     "fire": {"on": False, "curing": 95.0, "heat": True, "spotting": True, "crown": False, "fuel": 0, "ignitions": []},
     # overlap_nests: a level's nests stepped together on the GPU, each on its own CUDA stream (nest.py, experimental)
-    "engine": {"steady_environment": True, "overlap_nests": False},
+    # push_tornadoes: tornadoes are counted in the air a storm start still pushes too (False: only once it has ended)
+    "engine": {"steady_environment": True, "overlap_nests": False, "push_tornadoes": True},
     # auto tornado zoom (_auto_zoom_step): off; when on, a tornado zoom of ``detail`` (a box size_km a side, or the
     # detail's usual box; the vortex core as core / core_dx / core_km) goes by itself onto a storm whose tornadogenesis
     # looks imminent, and is taken off again once its rotation has been gone release_min minutes
@@ -293,6 +294,7 @@ AZ_TWIN_REACH = 12000.0
 AZ_TWIN_BOX = 1.75
 AZ_TWIN_MARGIN = 1500.0
 AZ_TWIN_MATCH = 3000.0     # m a vortex may move between looks and still be the same one
+AZ_ANTI_AGE = (30.0, 150.0)  # s ago an anticyclonic vortex must have been seen before (_az_anti)
 AZ_TOR_HOLD = 240.0        # s a zoom still counts as on a tornado after one was last seen in it
 AZ_OWN_DP = 3.0            # hPa its vortex must be down, with EF0 winds and the vortex core's spin, on its own grid
 AZ_LEAD = {"low": 120.0, "normal": 240.0, "high": 420.0}   # s before genesis
@@ -1255,7 +1257,8 @@ class Simulation:
         return min(max(w, STORM_W_FLOOR), 12.0) / 12.0
 
     def _tornado_forced(self, x: float, y: float) -> bool:
-        """Is the air at (x, y) not the model's own: a storm-start push still forcing it, or a hurricane's eyewall
+        """Is the air at (x, y) not the model's own: a hurricane's eyewall, or (with the engine setting
+        "push_tornadoes" off; it is on by default) a storm-start push still forcing it
         (its spin and small vortices read as tornadoes but are the hurricane's winds; rainband tornadoes farther out
         stay possible).  The only test a grid that resolves its tornadoes keeps (radar.find_vortex_tornadoes)."""
         eng = self.engine
@@ -1265,6 +1268,8 @@ class Simulation:
             if c["active"] and math.hypot(x - c["x"], y - c["y"]) < max(EYEWALL_NO_TORNADO,
                                                                        4.0 * min(c.get("rmw") or 0.0, 60000.0)):
                 return True
+        if (self.settings.get("engine") or {}).get("push_tornadoes", True):
+            return False
         t = eng.t
         for s in eng.starts:
             if s.kind in ("nudge", "tendency") and s.t0 <= t <= s.t1:
@@ -1427,6 +1432,13 @@ class Simulation:
                 raise ValueError("no tornado zoom for a vortex core")
             no = []
             for z in zs:
+                z.core_hand = kw.get("id") is not None      # (one zoom's own: the auto zoom leaves it so)
+                if z.core_hand and kw.get("max") is not None:
+                    z.core_max = min(3, max(1, int(kw["max"])))
+                elif not z.core_hand:
+                    z.core_max = None
+                if kw.get("on") is None:                     # (only how many)
+                    continue
                 try:
                     z.set_core(bool(kw.get("on")), kw.get("dx"), kw.get("km"))
                 except ValueError as exc:     # (too coarse for this zoom, or no room: the others still have theirs)
@@ -1525,6 +1537,8 @@ class Simulation:
             self.settings.setdefault("domain", {})["storm_patches"] = on
             self.engine.note("patch", "storm-sized patches " + ("on: only living storms hold space, patches split "
                                       "when their storms part, trimmed sooner" if on else "off: patches as before"))
+        elif name == "push_tornadoes":
+            self.settings["engine"] = dict(self.settings.get("engine") or {}, push_tornadoes=bool(kw.get("on")))
         elif name == "overlap_nests":
             on = bool(kw.get("on"))
             self.engine.overlap_nests = on
@@ -1533,8 +1547,12 @@ class Simulation:
                                      f"{'stepped together, each on its own CUDA stream' if on else 'stepped one after another'}")
         elif name == "auto_zoom":
             az = dict(self.settings.get("auto_zoom") or DEFAULT_SETTINGS["auto_zoom"])
+            was_most = int(az.get("core_max") or 1)
             az.update({k: v for k, v in kw.items() if k in DEFAULT_SETTINGS["auto_zoom"]})
             self.settings["auto_zoom"] = az
+            if kw.get("core_max") is not None and int(kw["core_max"]) != was_most:
+                for z in self.engine.zooms:       # (changed for all of them: no zoom's own number any more)
+                    z.core_max = None
             if kw.get("max") is not None:
                 self._az_user_max = int(kw["max"] or 1)
             self.engine.note("nest", f"auto tornado zoom {'on' if az.get('on') else 'off'}"
@@ -2576,7 +2594,7 @@ class Simulation:
 
     def _az_core(self, z, az: dict) -> None:
         """The vortex core of an auto zoom that has built up (it went on without one)."""
-        if not az.get("core") or z.core is not None:
+        if not az.get("core") or z.core is not None or getattr(z, "core_hand", False):
             return
         try:
             z.set_core(True, az.get("core_dx"), az.get("core_km"))
@@ -2644,6 +2662,10 @@ class Simulation:
             if getattr(c, "found", False) and (both or not getattr(c, "anti", False)) and getattr(c, "seen", 0.0) >= AZ_TOR_SEEN \
                     and math.hypot(c.x - z.x, c.y - z.y) <= AZ_TWIN_REACH:
                 out.append((float(c.x), float(c.y), "tornado", 100.0 + float(getattr(c, "vrot", 0.0) or 0.0)))
+        if both:                                  # (and the winds' own: none is on the radar's list in a start's push)
+            for a in self._az_anti(z):
+                if not any(math.hypot(a[0] - o[0], a[1] - o[1]) < AZ_TWIN_SEP for o in out):
+                    out.append((a[0], a[1], "tornado", 100.0 + a[2]))
         if st is not None:
             from . import tornado as tz
             tvs = float(rd.TVS_VROT)
@@ -2662,6 +2684,17 @@ class Simulation:
                         not any(math.hypot(r[0] - o[0], r[1] - o[1]) < AZ_TWIN_SEP for o in out):
                     out.append(r)
         return out
+
+    def _az_anti(self, z) -> list:
+        """The anticyclonic vortices of tornado strength near zoom ``z`` (tornado.anti_vortices) that were there at an
+        earlier look too (AZ_ANTI_AGE): [(x, y, m/s)]."""
+        from . import tornado as tz
+        t = float(self.engine.t)
+        was = [q for q in getattr(self, "_az_anti_seen", ()) if 0.0 <= t - q[0] <= AZ_ANTI_AGE[1]]
+        now = tz.anti_vortices(self.engine, z.x, z.y, AZ_TWIN_REACH)
+        self._az_anti_seen = was + [(t, a[0], a[1]) for a in now]
+        return [a for a in now if any(t - q[0] >= AZ_ANTI_AGE[0] and math.hypot(a[0] - q[1], a[1] - q[2]) <= AZ_TWIN_MATCH
+                                      for q in was)]
 
     def _az_twins(self, storms, t: float, az: dict) -> None:
         """Twin tornadoes and cyclic supercells: each auto zoom's storm with a second vortex outside its box (a
@@ -2813,7 +2846,7 @@ class Simulation:
         eng = self.engine
         if not eng.zooms:
             return x, y, None
-        a = eng.tornado_aim(x, y, tz.SNAP_KM)
+        a = eng.tornado_aim(x, y, tz.SNAP_KM, both=tornado)
         if a["kind"] is None:
             return x, y, 0.0
         for z in eng.zooms:
