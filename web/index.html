@@ -987,7 +987,6 @@
         <span id="volExMsg" class="vol-exp-msg"></span><a id="volExDl" class="hidden" href="#">Save again</a>
       </div>
       <div class="vol-ctl">
-        <select id="volRenderer" title="What draws the 3-D views. WebGL2: as always. WebGPU: the same picture through the newer graphics interface; shaders are ready sooner. It needs a browser with WebGPU, and friends who join over a plain http link don't have it. Kept in this browser"><option value="webgl2">WebGL2</option><option value="webgpu">WebGPU (experimental)</option></select>
         <select id="volCam" title="Orbit: turn around the box. Free camera: fly anywhere (W A S D, Q / E down / up, Shift faster, drag to look, wheel for speed). From the ground: a chaser's eye 2 m up (W A S D to drive, drag to look)"><option value="orbit">Orbit</option><option value="free">Free camera</option><option value="ground">From the ground</option></select>
         <select id="volField" title="What to show"><option value="dbz">Reflectivity</option><option value="w">Vertical velocity</option><option value="zeta">Vertical vorticity</option><option value="pp" class="volTorOpt">Pressure drop</option></select>
         <select id="volMode" title="Isosurface: a lit solid surface at the threshold (GR2Analyst's look). Volume: everything above it, see-through, in the color table's colors. Cloud: what the storm looks like to the eye -- its cloud and rain lit by the sun, with their shadows"><option value="iso">Isosurface</option><option value="vol">Volume</option><option value="cloud">Cloud (realistic)</option></select>
@@ -1107,7 +1106,6 @@
     </div>
   </div>
 </div>
-<script src="/static/js/gpu/choice.js"></script>
 <script src="/static/js/ui.js"></script>
 <script src="/static/js/irtable.js"></script>
 <script src="/static/js/codir.js"></script>
