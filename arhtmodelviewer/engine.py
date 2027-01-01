@@ -3465,7 +3465,7 @@ class Engine:
             self._large_scale()
         PROF.lap("step/patches: edges, air masses, overlaps")
         if self.nests and self.nests.items:
-            self.nests.step(self.t, self.dt, self._nest_substep)
+            self._step_nests()
             PROF.lap("step/nests (refinement and tornado zooms, all levels)")
             from .nest import sync_overlaps
             sync_overlaps(self)
@@ -3531,6 +3531,15 @@ class Engine:
         if self.ls.due_refresh(self.t):
             for p in self.patches:
                 p.renew_boundaries(self.t)
+
+    def _step_nests(self) -> None:
+        """Every nest through this step.  Their vapour is clamped first: the drift correction and the air masses' keep
+        (nest.pass_on) have changed it since their last sub-step, and where the air is all but dry that leaves it a
+        hair below 0.  A suite's radiation refuses that, and on the first step after the time step shortens it runs in
+        every nest's first sub-step: all of them, the tornado zoom too, were dropped at once (run of 2026-12-31)."""
+        for p in self.nest_patches():
+            _clamp_vapour(p.state)
+        self.nests.step(self.t, self.dt, self._nest_substep)
 
     def _nest_substep(self, p: Patch, t: float, h: float) -> None:
         """One nest step of h s from t, with the forcing a patch step gets (drag, storm starts, persistence),
