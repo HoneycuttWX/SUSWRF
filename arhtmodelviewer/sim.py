@@ -4764,9 +4764,11 @@ class Simulation:
             blobs["owtrack"] = self.owswath.snapshot()       # (packed with the frame, _add_frame)
         except Exception as exc:
             self._swath_note("owtrack", exc)
-        for name, store in [*self.tracks.items(), ("rain", self.rain)]:
+        for name, store in [*self.tracks.items(), *self._fallen()]:
             try:
                 blobs[name] = store.snapshot()
+                if name == "snow":                       # (with the ground it covers; that of a later step is another dict)
+                    blobs[name] = (store, blobs[name], {dx: dict(q) for dx, q in store.seen.items()})
             except Exception as exc:
                 self._swath_note(name, exc)
         # the EF swath: packed again only when it has changed (frames share the bytes)
@@ -4823,6 +4825,8 @@ class Simulation:
                 blob = okubo.pack(fr.t, layers)
             elif dst == "rain":
                 blob = rain.pack(fr.t, layers)
+            elif dst == "snow":
+                blob = layers[0].pack(fr.t, *layers[1:])
             else:
                 tracks[dst] = tiles = swaths.map_tiles(layers, dst)
                 blob = products.pack_frame_product(fr.t, dst, tiles) if tiles else None
@@ -5001,10 +5005,15 @@ class Simulation:
             except Exception as exc:          # (out of memory included)
                 self._swath_note(name, exc)
         eng = self.engine
-        try:
-            self.rain.sub_step(patch, eng.nests, eng._checkpoint[0] if eng._checkpoint is not None else None)
-        except Exception as exc:
-            self._swath_note("rain", exc)
+        for name, store in self._fallen():
+            try:
+                store.sub_step(patch, eng.nests, eng._checkpoint[0] if eng._checkpoint is not None else None)
+            except Exception as exc:
+                self._swath_note(name, exc)
+
+    def _fallen(self) -> list:
+        """What is added up on the ground: the rain, and winter mode's snow."""
+        return [("rain", self.rain)] + ([("snow", self.winter.depth)] if self.winter is not None else [])
 
     def _step_swaths(self) -> tuple:
         return (("owtrack", self.owswath), ("windtrack", self.tracks["windtrack"]), ("vorttrack", self.tracks["vorttrack"]))
@@ -5023,12 +5032,13 @@ class Simulation:
         for name, store in self._step_swaths():
             self._swath_step(name, store, self.engine.patches, self.engine.nest_patches())
         eng = self.engine
-        try:
-            self.rain.step(eng.t, eng.patches, {p.id for p in eng.patches + eng.nest_patches()},
+        for name, store in self._fallen():
+            try:
+                store.step(eng.t, eng.patches, {p.id for p in eng.patches + eng.nest_patches()},
                            eng._checkpoint[0] if eng._checkpoint is not None else None,
                            eng._ovl.owned_mask if eng._overlaps_now() else None)
-        except Exception as exc:
-            self._swath_note("rain", exc)
+            except Exception as exc:
+                self._swath_note(name, exc)
 
     def _swath_note(self, name, exc) -> None:
         failed = self.__dict__.setdefault("_swath_failed", set())

@@ -217,7 +217,7 @@ def patch_products(patch, fields=None) -> dict:
     out["vort"] = _encode(z0, "vort")
     out["conv"] = _encode(surface_convergence(patch), "conv")
     out.update(okubo.patch_codes(patch))
-    # (the accumulated rain is not a grid's own: rain.py)
+    # (the accumulated rain and the snow on the ground are not a grid's own: rain.py, winter.SnowDepth)
     from . import hurricane
     # the simulated IR satellite in every run (its anvils, overshooting tops and cold rings), not only hurricanes
     try:
@@ -229,7 +229,6 @@ def patch_products(patch, fields=None) -> dict:
         from . import winter
         w = winter.fields(patch, cfg)
         out["vis"] = _encode(w["vis"], "vis")
-        out["snow"] = _encode(w["snow"], "snow", w["snow"] > 0.25)
     ocean = getattr(env, "ocean", None)
     if ocean is not None:
         sst, water = ocean.maps(patch, env.clock)

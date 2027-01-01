@@ -86,7 +86,7 @@ class RainTotal(unittest.TestCase):
         np.testing.assert_allclose(got, [[5.0, 2.0]])
 
     def test_a_zoom_hides_nothing_and_a_domain_leaves_its_rain(self):
-        """The bug: 30 mm, then a zoom placed on it with no rain yet; then the domain moves on."""
+        """30 mm, then a zoom over it that has had none of it; then the domain moves on."""
         s = rain.RainTotal()
         run_step(s, 1.0, None, [grid(1, 1000.0, 0.0, 0.0, 40, 30.0)])
         p = grid(1, 1000.0, 0.0, 0.0, 40, 0.0)

@@ -11,8 +11,9 @@
 * Visibility: falling snow by Stoelinga & Warner (1999); blowing snow above Li & Pomeroy's (1997) threshold wind for
   dry snow.  How fast the blowing part thickens past the threshold (BLOW_K, BLOW_N) is a tuned curve, not a measured
   one: about 0.4 km at 17 m/s and -10 C with no snow falling.
-* Snow on the ground: what the microphysics has let fall (its own accumulation) times a snow-to-liquid ratio by
-  temperature, on top of the snowpack the run starts with.  It does not melt, settle or drift.
+* Snow on the ground (SnowDepth): the snow the microphysics lets fall times a snow-to-liquid ratio by the temperature
+  it falls in, added up on the ground (as the rain: rain.py), on top of the snowpack the run starts with.  It does not
+  melt, settle or drift.
 """
 from __future__ import annotations
 
@@ -20,6 +21,7 @@ import math
 
 import numpy as np
 
+from . import okubo, rain
 from .hurricane import Ocean
 from .sounding import G, KAPPA
 
@@ -190,14 +192,118 @@ def fields(p, cfg: dict):
     zero = cp.zeros_like(u10)
     q = lambda n: getattr(st, n)[0] if getattr(st, n, None) is not None else zero
     fall = q("qs") + q("qg") + q("qi")
-    slot = getattr(st, "_scratch", {}).get("mp_snownc")
-    swe = slot if slot is not None and slot.shape == u10.shape else zero          # mm of water
-    snow = float({**DEFAULTS, **cfg}["snowpack_cm"]) + 0.1 * swe * snow_ratio(tc)
+    ground = getattr(env, "snow_ground", None)
+    snow = zero + float({**DEFAULTS, **cfg}["snowpack_cm"]) + (ground.on(p) if ground is not None else 0.0)
     lake = getattr(env, "ocean", None)
     if lake is not None:
         snow = cp.where(lake.maps(p, env.clock)[1], 0.0, snow)
     vis, blow = visibility_km(fall, q("qr"), q("qc"), rho, u10, tc, snow)
     return {"vis": vis, "blow": blow, "snow": snow, "q": fall, "u10": u10, "t": tc}
+
+
+_FRESH = None
+
+
+def _fresh():
+    """The depth (cm) of a step's snow (mm of water) at the air's temperature: snow_ratio, in single precision."""
+    global _FRESH
+    if _FRESH is None:
+        import cupy as cp
+        _FRESH = cp.ElementwiseKernel("float32 mm, float32 th, float32 p, bool water", "float32 cm", f"""
+            const float t = th * powf(p * 1.0e-5f, {KAPPA:.8f}f) - 273.15f;
+            float r = t <= -25.0f ? 14.0f : t <= -15.0f ? 14.0f + 0.6f * (t + 25.0f) : t <= -8.0f ? 20.0f - 5.0f / 7.0f * (t + 15.0f)
+                : t <= -2.0f ? 15.0f - 5.0f / 6.0f * (t + 8.0f) : t <= 1.0f ? 10.0f - 5.0f / 3.0f * (t + 2.0f)
+                : t <= 3.0f ? 5.0f - 2.5f * (t - 1.0f) : 0.0f;
+            cm = water ? 0.0f : 0.1f * mm * r;
+            """, "arht_fresh_snow")
+    return _FRESH
+
+
+class SnowDepth(rain.RainTotal):
+    """The depth (cm) of the snow fallen on the ground since the run began, whichever grids were there, each step's at
+    the temperature it fell in: what lies there gets no deeper or thinner when the air changes.  None on water."""
+
+    def __init__(self, pack_cm: float):
+        super().__init__()
+        self.pack_cm = float(pack_cm)
+        self.water = None                      # (X, Y) -> bool: the lake
+        self.seen: dict = {}                   # the ground the run's own grids have covered: {dx: {tile: 1.0 or 0.0}}
+        self._seen_of: dict = {}
+        self._now = None                       # snapshot() until the next step
+        self._wet: dict = {}                   # (tile, pixels) -> its water, for the map
+
+    def fell(self, patch) -> tuple:
+        import cupy as cp
+        st, env = patch.state, patch.env
+        mm = rain.slot(st, "mp_snowncv")
+        if mm is None:
+            return None, None
+        thb = getattr(st, "thb", None)
+        th = st.thp[0] + (thb[0] if thb is not None and thb.ndim == 3 else float(env.base.thb[0]))
+        lake = getattr(env, "ocean", None)
+        wet = lake.maps(patch, env.clock)[1] if lake is not None else cp.zeros((1, 1), bool)
+        return _fresh()(mm, th.astype(cp.float32), st.p[0].astype(cp.float32), wet), None
+
+    def sub_step(self, *a, **k) -> None:
+        self._now = None
+        super().sub_step(*a, **k)
+
+    def step(self, t, patches, *a, **k) -> None:
+        self._now = None
+        for p in patches:
+            dx, dy = okubo._spacing(p.env)
+            ny, nx = p.state.w.shape[1:]
+            key = (int(round(p.world_x0() / dx)), int(round(p.world_y0() / dy)), nx, ny, dx)
+            if self._seen_of.get(p.id) != key:
+                self._seen_of[p.id] = key
+                tiles = {}
+                rain.onto_tiles(tiles, np.ones((ny, nx), np.float32), key[0], key[1])
+                into = self.seen.setdefault(round(dx, 3), {})
+                for k2, v in tiles.items():
+                    into[k2] = np.maximum(into[k2], v) if k2 in into else v      # (new arrays: map_tiles reads the old)
+        super().step(t, patches, *a, **k)
+
+    def snapshot(self) -> dict:
+        if self._now is None:
+            self._now = super().snapshot()
+        return self._now
+
+    def on(self, patch):
+        """The depth on a grid's own cells, float32 (ny, nx) on the device."""
+        import cupy as cp
+        dx, dy = okubo._spacing(patch.env)
+        ny, nx = patch.state.w.shape[1:]
+        x, y = patch.world_x0() + (np.arange(nx) + 0.5) * dx, patch.world_y0() + (np.arange(ny) + 0.5) * dy
+        return cp.asarray(rain.sample(self.snapshot(), x, y))
+
+    def _water(self, m) -> np.ndarray:
+        """The water under a map tile's pixels, worked out once for each of the squares it is made of."""
+        n = int(round(m["nx"] * rain.COMP_M / (m["x1"] - m["x0"])))
+        out = np.zeros((m["ny"], m["nx"]), bool)
+        for b in range(m["ny"] // n):
+            for a in range(m["nx"] // n):
+                x0, y0 = m["x0"] + a * rain.COMP_M, m["y0"] + b * rain.COMP_M
+                if (x0, y0, n) not in self._wet:
+                    c = (np.arange(n) + 0.5) * rain.COMP_M / n
+                    self._wet[(x0, y0, n)] = np.asarray(self.water(*np.meshgrid(x0 + c, y0 + c)), bool)
+                out[b * n:(b + 1) * n, a * n:(a + 1) * n] = self._wet[(x0, y0, n)]
+        return out
+
+    def pack(self, t: float, layers: dict, seen: dict) -> bytes | None:
+        """The "snow" map product of a snapshot: the snow fallen on the snowpack, over the ground the run has covered."""
+        from .products import CODECS, pack_frame_product
+        scale, offset = CODECS["snow"][:2]
+        lst = []
+        for m, a in rain.map_tiles(layers, seen):
+            x = m["x0"] + (np.arange(m["nx"]) + 0.5) * (m["x1"] - m["x0"]) / m["nx"]
+            y = m["y0"] + (np.arange(m["ny"]) + 0.5) * (m["y1"] - m["y0"]) / m["ny"]
+            a = np.where(rain.sample(seen, x, y) > 0.0, a + self.pack_cm, 0.0)
+            if self.water is not None:
+                a[self._water(m)] = 0.0
+            c = np.where(a > 0.25, np.clip(np.rint(a * scale + offset), 1, 255), 0).astype(np.uint8)
+            if c.any():
+                lst.append((m, c))
+        return pack_frame_product(t, "snow", lst) if lst else None
 
 
 # ------------------------------------------------------------------ on a run
@@ -254,9 +360,11 @@ class RunWinter:
         self._next, self._stir, self._last, self.snowfall = 0.0, 0.0, None, None
         env, note = sim.env, sim.engine.note
         env.winter = self.cfg
+        self.depth = env.snow_ground = SnowDepth(self.cfg["snowpack_cm"])
         if self.cfg["kind"] == "lake":
             env.ocean = Lake(env, self.cfg, env.latlon, getattr(env, "landcover", None))
             env.ocean.ambient = 0.0
+            self.depth.water = env.ocean.water
             what = ("the land cover's lakes" if env.ocean.real else
                     f"an ideal lake {env.ocean.a / 500:.0f} x {env.ocean.b / 500:.0f} km")
             note("physics", f"winter mode: {what} at {env.ocean.lake_c:.1f} C under air of "

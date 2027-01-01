@@ -1,10 +1,12 @@
 """The rain fallen since the run began ("rain"), on tiles fixed to the ground.
 
-gpuwm keeps each grid's rain with the grid.  A nest or tornado zoom starts with none and is drawn over the grid round
-it, so the map's total was wiped wherever one was placed or moved to, and what a domain that followed its storms left
-behind was gone (2026-12-31: 28 mm round a zoom that showed 6).  Here what falls in each grid's own step is added up
+gpuwm keeps each grid's rain with the grid, and the map showed each place's finest grid's.  Grids over the same ground do
+not agree, so a place's total changed with the grid that was there: where a zoom moved on, it could drop to nothing
+(2026-12-31: 10.3 mm to 0.1 as a 125 m grid took the place of a 250 m one), and what a domain that followed its storms
+left behind was gone.  Here what falls in each grid's own step is added up
 where it falls.  Every place counts one grid at a time, the finest there (boxes), so the layers of tiles, one per grid
 spacing, ADD UP to the total: unlike the run-maximum swaths (okubo.MinSwath), where a place seen twice does no harm.
+Winter mode's snow depth is kept the same way (winter.SnowDepth).
 
 What came after the engine's last checkpoint waits in ``recent``, and is dropped if the run goes back to it.
 """
@@ -45,12 +47,10 @@ def _kernel():
     return _KERNEL
 
 
-def _fell(st):
-    """(mm fallen in the state's last step from the microphysics, the cumulus scheme's total so far or None)."""
-    s = getattr(st, "_scratch", None) or {}
-    shape = st.w.shape[1:]
-    fit = lambda a: a if a is not None and a.shape == shape and a.dtype == np.float32 else None
-    return fit(s.get("mp_rainncv")), fit(s.get("cu_rainc"))
+def slot(st, name):
+    """A surface array of the state's physics, or None."""
+    a = (getattr(st, "_scratch", None) or {}).get(name)
+    return a if a is not None and a.shape == st.w.shape[1:] and a.dtype == np.float32 else None
 
 
 def boxes(root) -> list:
@@ -95,6 +95,11 @@ class RainTotal:
         self.checkpoint = None
         self.step_boxes = None           # this model step's (the nests may move at its end, before the run's own grids count)
 
+    def fell(self, patch) -> tuple:
+        """(what fell in the grid's last step, float32 (ny, nx) or None; another total that only grows, or None): the
+        microphysics' rain and the cumulus scheme's, mm."""
+        return slot(patch.state, "mp_rainncv"), slot(patch.state, "cu_rainc")
+
     def sub_step(self, patch, root, checkpoint=None) -> None:
         """After each of a nest's own steps.  ``checkpoint``: the time of the engine's last one (it is made before the
         step: all that was added until now is in it)."""
@@ -133,7 +138,7 @@ class RainTotal:
         st = patch.state
         if st is None or getattr(st, "w", None) is None:
             return
-        fell, cu = _fell(st)
+        fell, cu = self.fell(patch)
         if fell is None and cu is None:
             return
         dx, dy = okubo._spacing(patch.env)
@@ -179,20 +184,7 @@ class RainTotal:
         a = cp.asnumpy(b["a"])
         if not a.any():
             return
-        tiles = self.recent.setdefault(round(b["dx"], 3), {})
-        i0, j0 = b["i0"], b["j0"]
-        ny, nx = a.shape
-        for tj in range(j0 // TILE, (j0 + ny - 1) // TILE + 1):
-            for ti in range(i0 // TILE, (i0 + nx - 1) // TILE + 1):
-                a0, a1 = max(ti * TILE, i0), min((ti + 1) * TILE, i0 + nx)
-                b0, b1 = max(tj * TILE, j0), min((tj + 1) * TILE, j0 + ny)
-                part = a[b0 - j0:b1 - j0, a0 - i0:a1 - i0]
-                if not part.any():
-                    continue
-                tile = tiles.get((ti, tj))
-                if tile is None:
-                    tile = tiles[(ti, tj)] = np.zeros((TILE, TILE), np.float32)
-                tile[b0 - tj * TILE:b1 - tj * TILE, a0 - ti * TILE:a1 - ti * TILE] += part
+        onto_tiles(self.recent.setdefault(round(b["dx"], 3), {}), a, b["i0"], b["j0"])
 
     def snapshot(self) -> dict:
         """{dx: {(ti, tj): mm}} now, its own copy (made into the map's tiles on another thread: map_tiles)."""
@@ -201,6 +193,22 @@ class RainTotal:
         for dx, tiles in self.recent.items():
             _add_tiles(out.setdefault(dx, {}), tiles)
         return out
+
+
+def onto_tiles(tiles: dict, a, i0: int, j0: int) -> None:
+    """A grid's values ``a`` (ny, nx), its first cell (i0, j0) of its spacing's, added to that spacing's tiles."""
+    ny, nx = a.shape
+    for tj in range(j0 // TILE, (j0 + ny - 1) // TILE + 1):
+        for ti in range(i0 // TILE, (i0 + nx - 1) // TILE + 1):
+            a0, a1 = max(ti * TILE, i0), min((ti + 1) * TILE, i0 + nx)
+            b0, b1 = max(tj * TILE, j0), min((tj + 1) * TILE, j0 + ny)
+            part = a[b0 - j0:b1 - j0, a0 - i0:a1 - i0]
+            if not part.any():
+                continue
+            tile = tiles.get((ti, tj))
+            if tile is None:
+                tile = tiles[(ti, tj)] = np.zeros((TILE, TILE), np.float32)
+            tile[b0 - tj * TILE:b1 - tj * TILE, a0 - ti * TILE:a1 - ti * TILE] += part
 
 
 def _add_tiles(into: dict, tiles: dict) -> None:
@@ -230,12 +238,13 @@ def _pixels(dx: float) -> int:
     return math.ceil(2 * COMP_M / dx)
 
 
-def map_tiles(layers: dict) -> list:
-    """[(meta, mm (ny, nx))] for the map: tiles side by side, each at the spacing of the finest grid that rained in it."""
+def map_tiles(layers: dict, also: dict | None = None) -> list:
+    """[(meta, mm (ny, nx))] for the map: tiles side by side, each at the spacing of the finest grid that rained in it.
+    ``also``: layers of ground to have tiles for, rain or not."""
     fine: dict = {}
-    for dx in sorted(layers, reverse=True):                 # (the finest last)
+    for dx, tiles in [*sorted((also or {}).items(), reverse=True), *sorted(layers.items(), reverse=True)]:     # (the finest last)
         side = TILE * dx
-        for (ti, tj), a in layers[dx].items():
+        for (ti, tj), a in tiles.items():
             jj, ii = np.nonzero(a > 0.0)
             if not len(jj):
                 continue
