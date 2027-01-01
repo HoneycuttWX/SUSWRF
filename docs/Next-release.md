@@ -14,6 +14,7 @@
 - **Vortex core:** a 50 m choice, for zooms of 75 m or coarser. The core now goes onto small tornadoes at any zoom detail: the spin it looks for is blurred over 100 m, not over a number of grid cells. An EF2 on an 83 m zoom could go without a core.
 - **Debris in thin cloud:** with temporal clouds, a piece of debris flying through thin cloud or dust no longer leaves small holes behind it where the sky shines through.
 - **EF swath:** the white outlines of the EF bands are thin lines now, as thin on a 200 m grid as on a 10 m one.
+- **Cores stay on their tornado:** a vortex core re-centres once its tornado is a tenth of the core's width off its middle. It waited for over a quarter, which left the tornado near the core's edge before the box jumped.
 - **Core controls in the zoom bar:** each tornado zoom in the top bar now has its own vortex core settings: spacing or off, box size, and up to how many. They also show how many are on a tornado.
 - **Several vortex cores in one zoom:** set **Vortex cores a zoom, at most** to 2 or 3, and each other tornado in the zoom that is EF0 or stronger gets a core too. Cores whose tornadoes merge become one.
 - **Tornadoes during a storm start:** a tornado that forms while the start is still pushing the air now counts like any other: tornado list, track, EF rating and swath, survey, warnings. Untick **Count tornadoes while a start is still pushing** in the Storms panel for the old way.

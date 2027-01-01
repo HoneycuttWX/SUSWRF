@@ -65,7 +65,7 @@ class CoreSizes(unittest.TestCase):
         from arhtmodelviewer import nest
         for a in asks():
             z = zoom(100.0)
-            with unittest.mock.patch.object(nest, "Nests", lambda eng, r, size, n, parent, vertical: N(ratio=r, size_km=size, vertical=vertical)):
+            with unittest.mock.patch.object(nest, "Nests", lambda eng, r, size, n, parent, vertical: N(ratio=r, size_km=size, vertical=vertical, _side_cells=lambda: 15)):
                 z.set_core(True, a, 1.5)
             self.assertEqual((z.core_dx, z.core.ratio, z.core.size_km), (a, tornado.core_ratio(100.0, a), 1.5))
 
@@ -132,7 +132,7 @@ class CoreSizes(unittest.TestCase):
         for i, z in enumerate(zooms, 1):
             z.id = i
         with unittest.mock.patch.object(nest, "Nests", lambda eng, r, size, n, parent, vertical: N(
-                ratio=r, size_km=size, vertical=vertical, parent=parent, pins={}, clear=lambda why: None)):
+                ratio=r, size_km=size, vertical=vertical, parent=parent, pins={}, _side_cells=lambda: 15, clear=lambda why: None)):
             s._handle("tornado_core", kw)
         return notes
 

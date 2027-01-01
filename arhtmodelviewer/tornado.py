@@ -50,7 +50,7 @@ PARCEL_DT = 3.0        # s: longest RK2 step of the parcels (the winds of the st
 PIN = "tornado"
 # The vortex core: a ~10 m level inside the zoom's finest (~37 m), on its own vortex only while there is one
 # (CORE_ON_WIND, CORE_ON_ZETA on the finest level), looked for every CORE_EVERY s of model time between the finest
-# level's own sub-steps and re-centred (CORE_LEAD s of the vortex's motion ahead) when it is REPLACE_PIN of its side
+# level's own sub-steps and re-centred (CORE_LEAD s of the vortex's motion ahead) when it is CORE_SHIFT of its side
 # off -- what it overlaps carried over, so the vortex it resolves goes along.  It starts from the finest level's
 # fields (which resolve the core already), so the vortex carries on and sharpens instead of forming again, and goes
 # CORE_LOST after the vortex weakens (the finest level keeps what it fed back).
@@ -65,6 +65,8 @@ CORE_OFF = 0.75         # x those: once placed, it stays until the vortex is wea
 CORE_LOST = 45.0        # s weaker than that before it goes
 CORE_EVERY = 0.5        # s of model time between its searches
 CORE_LEAD = 2.0         # s of the vortex's motion it is placed ahead
+CORE_SHIFT = 0.1        # x its side: how far off its centre the vortex may get before it is re-centred.  It was 0.28, 470 m
+CORE_SHIFT_CELLS = 1.5  # of a 1.7 km core: a tornado came within 370 m of its edge.  At least so many of its parent's cells
 # Several cores in one zoom (the auto zoom's "core_max", 1 by default): besides the first, one on each other vortex of the
 # zoom's box that meets the same test on its own -- its wind read close round it, CORE_APART of a core's side or more
 # from the others, the spin between the two falling under CORE_DIP of its own (not the first's flank), seen there on two
@@ -872,7 +874,7 @@ class TornadoZoom:
         lvl = Nests(self.eng, r, size, 0, parent=fin, vertical=vert)
         fin.inner = lvl
         lvl.before_step = self._core_tick
-        lvl.replace_pin = 0.28                    # re-placed less often: Gaussian centroid avoids sub-vortex jitter
+        lvl.replace_pin = max(CORE_SHIFT, CORE_SHIFT_CELLS / lvl._side_cells())   # (it moves by whole cells of its parent)
         self.core, self.core_on = lvl, True
         self.core_next = -math.inf
         self._cores_new()

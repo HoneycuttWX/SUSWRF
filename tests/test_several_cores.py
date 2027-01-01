@@ -148,6 +148,28 @@ class SeveralCores(unittest.TestCase):
         self.near(self.look(10), [(0.0, 0.0)])
         self.assertEqual(sum("taken off: its tornado merged" in q for q in self.notes), 1, self.notes)
 
+    def off_centre(self):
+        c = self.z.cores[0]
+        d = self.z._core_nest(c).patch.to_json()
+        return math.hypot(0.5 * (d["x0"] + d["x1"]) - c.xy[0], 0.5 * (d["y0"] + d["y1"]) - c.xy[1]), (d["x0"], d["y0"])
+
+    def test_it_keeps_its_tornado_in_the_middle(self):
+        self.most(1)
+        self.paint((-1200.0, 0.0, 45.0, 300.0))
+        self.look()
+        still = self.off_centre()[1]
+        self.look(20.0)
+        self.assertEqual(self.off_centre()[1], still)                 # (a tornado that stays: so does the core)
+        side, worst, places = self.z._core_side(), 0.0, {still}
+        for k in range(1, 41):                                        # 25 m/s for 40 s
+            self.paint((-1200.0 + 25.0 * k, 0.0, 45.0, 300.0))
+            self.look(1.0)
+            off, at = self.off_centre()
+            worst = max(worst, off)
+            places.add(at)
+        self.assertLess(worst, 0.16 * side)
+        self.assertLessEqual(len(places), 12)                         # (not at every look)
+
     def test_the_model_runs_with_them(self):
         e, z = self.r.engine, self.z
         self.paint((-1800.0, 0.0, 45.0, 400.0), (1800.0, 0.0, 45.0, 400.0))
