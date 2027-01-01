@@ -1,5 +1,6 @@
 """GR2Analyst / Supercell-Wx placefiles of a run's run-max swaths: storm tracks (2-5 km updraft
-helicity), wind swaths and vorticity swaths, the page's ``uhtrack``, ``windtrack`` and ``vorttrack``.
+helicity), wind, vorticity, updraft and pressure swaths, the page's ``uhtrack``, ``windtrack``, ``vorttrack``, ``wtrack``
+and ``ptrack``.
 
 The swath is one PNG on the viewer's map grid (Lambert), drawn by the placefile's Image statement
 as a mesh of triangles whose corners carry their latitude and longitude, so the picture follows the
@@ -19,7 +20,7 @@ import numpy as np
 
 from .products import ASINH, CODECS
 
-# the page's palettes (web/js/colors.js: uh, wspd, vortmax), linear between stops, transparent below the first
+# the page's palettes (web/js/colors.js: uh, wspd, vortmax, w, pmin), linear between stops, transparent below the first
 STOPS = {
     "uhtrack": [(0, (0, 0, 0, 0)), (25, (90, 90, 120, 140)), (75, (60, 150, 230, 255)), (150, (60, 220, 90, 255)),
                 (300, (245, 230, 40, 255)), (500, (245, 130, 30, 255)), (800, (230, 30, 30, 255)),
@@ -29,14 +30,20 @@ STOPS = {
                   (40, (250, 100, 240, 255)), (55, (255, 255, 255, 255))],
     "vorttrack": [(0.002, (240, 200, 160, 0)), (0.005, (240, 190, 90, 170)), (0.01, (245, 150, 60, 255)), (0.03, (230, 30, 30, 255)),
                   (0.1, (255, 120, 255, 255)), (0.3, (255, 255, 255, 255)), (1.0, (110, 255, 255, 255))],
+    "wtrack": [(0, (0, 0, 0, 0)), (2, (70, 70, 110, 120)), (5, (60, 120, 220, 255)), (10, (40, 200, 120, 255)),
+               (20, (240, 230, 40, 255)), (30, (245, 140, 30, 255)), (45, (230, 30, 30, 255)), (60, (250, 120, 240, 255)),
+               (80, (255, 255, 255, 255))],
+    "ptrack": [(-130, (110, 255, 255, 255)), (-80, (110, 255, 255, 255)), (-40, (255, 255, 255, 255)), (-20, (250, 110, 240, 255)),
+               (-10, (230, 30, 30, 255)), (-5, (245, 140, 30, 255)), (-2, (240, 220, 60, 220)), (-1, (240, 235, 190, 0))],
 }
 TITLES = {"uhtrack": "run-max 2-5 km updraft helicity (m2/s2)", "windtrack": "run-max lowest-level wind (m/s)",
-          "vorttrack": "run-max lowest-level cyclonic vorticity (1/s)"}
+          "vorttrack": "run-max lowest-level cyclonic vorticity (1/s)", "wtrack": "run-max updraft at any height (m/s)",
+          "ptrack": "run-min surface pressure perturbation (hPa)"}
 NAMES = {"uhtrack": "storm tracks (run-max UH)", "windtrack": "wind swaths (run-max)",
-         "vorttrack": "vorticity swaths (run-max)"}
+         "vorttrack": "vorticity swaths (run-max)", "wtrack": "updraft swaths (run-max)", "ptrack": "pressure swaths (run-min)"}
 # transparent below: over the radar, the faint low end (on the page the patches' ambient wind, weak
 # UH under every updraft) would only veil the echo
-VISIBLE = {"uhtrack": 25.0, "windtrack": 15.0, "vorttrack": 0.005}
+VISIBLE = {"uhtrack": 25.0, "windtrack": 15.0, "vorttrack": 0.005, "wtrack": 10.0, "ptrack": -2.0}
 MAX_SIDE = 4096               # px: a larger swath is max-pooled down (viewers' texture limit)
 MESH_KM = 20.0                # km between the mesh's corners (the projections differ by far less inside one)
 
@@ -46,13 +53,11 @@ def lut(name: str) -> np.ndarray:
     scale, offset, _, _ = CODECS[name]
     vals = (np.arange(256) - offset) / scale
     v = np.array([s[0] for s in STOPS[name]], float)
-    low = max(v[0], VISIBLE[name])
     if name in ASINH:                              # evenly in the codes' own scale, as the page draws it
-        v, low = np.arcsinh(v / ASINH[name]), math.asinh(low / ASINH[name])
+        v = np.arcsinh(v / ASINH[name])
     c = np.array([s[1] for s in STOPS[name]], float)
     out = np.stack([np.interp(vals, v, c[:, k]) for k in range(4)], axis=1)
-    out[vals < low] = 0.0
-    out[0] = 0.0
+    out[:max(first_code(name), 1)] = 0.0
     return np.rint(out).astype(np.uint8)
 
 

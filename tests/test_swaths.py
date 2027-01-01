@@ -105,6 +105,55 @@ class Swaths(unittest.TestCase):
         np.testing.assert_allclose(-whole(s.snapshot(), 100.0, 0, 0, 40), want, rtol=1e-4, atol=1e-2)
 
 
+    def test_updraft_and_pressure_are_the_maps_own(self):
+        import cupy as cp
+        from types import SimpleNamespace as N
+        r = np.random.default_rng(4)
+        for terrain in (None, object()):
+            p = grid(4000, 4000, 100.0, n=40)
+            p.env.terrain, p.env.base = terrain, N(pb=np.array([95000.0, 90000.0]))
+            p.state.w = cp.asarray(r.normal(size=(13, 40, 40)).astype(np.float32) * 9 - 12)           # (some columns only sink)
+            p.state.pb = cp.asarray(np.full((2, 40, 40), 94000.0, np.float32) + r.normal(size=(2, 40, 40)).astype(np.float32) * 900)
+            p.state.p = p.state.pb + cp.asarray(r.normal(size=(2, 40, 40)).astype(np.float32) * 3000)
+            want = {"wtrack": -cp.asnumpy(cp.maximum(p.state.w.max(axis=0), 0.0)), "ptrack": cp.asnumpy(products.pressure_perturbation(p))}
+            for name, w in want.items():
+                s = swaths.MaxSwath(name)
+                s.step(0, [p], {1})
+                np.testing.assert_allclose(whole(s.snapshot(), 100.0, 0, 0, 40), w, atol=2e-3, err_msg=name)
+                before, w0, p0 = whole(s.snapshot(), 100.0, 0, 0, 40), p.state.w, p.state.p
+                p.state.w, p.state.p = 0.5 * w0, p0 + 5000.0                        # weaker: nothing changes
+                s.step(1, [p], {1})
+                np.testing.assert_array_equal(whole(s.snapshot(), 100.0, 0, 0, 40), before)
+                p.state.w, p.state.p = w0, p0
+
+    def test_a_warm_bubbles_pulse_leaves_no_mark(self):
+        import cupy as cp
+        from types import SimpleNamespace as N
+        from arhtmodelviewer.forcing import StormStart
+        p = grid(4000, 4000, 100.0, n=80)
+        p.env.terrain, p.env.base = None, N(pb=np.array([95000.0]))
+        p.state.p = cp.full((1, 80, 80), 94000.0, cp.float32)                        # -10 hPa everywhere
+        b = StormStart(x=2000.0, y=2000.0, t0=0.0, kind="bubble", radius=1000.0, applied=True, applied_t=0.0)
+        push = StormStart(x=6000.0, y=6000.0, t0=0.0, kind="nudge", radius=1000.0, applied=True, applied_t=0.0)
+        s, now = swaths.MaxSwath("ptrack"), [0.0]
+        s.quiet = lambda: swaths.pulses([b, push], now[0], 1.0)
+        s.step(0, [p], {1})
+        got = whole(s.snapshot(), 100.0, 0, 0, 80)
+        self.assertFalse(np.isfinite(got[2:38, 2:38]).any())                          # (1.5 km + 350 m from its middle)
+        self.assertTrue(np.isfinite(got[40:, 40:]).all())
+        now[0] = swaths.PULSE_S
+        s.step(1, [p], {1})
+        np.testing.assert_allclose(whole(s.snapshot(), 100.0, 0, 0, 80), -10.0, atol=1e-3)
+
+    def test_deeper_pressure_has_the_higher_code(self):
+        v = np.array([-200.0, -125.0, -60.0, -2.0, 0.0, 9.0, np.inf])
+        c = swaths.encode(v, "ptrack")
+        self.assertEqual(c.tolist(), [255, 255, 125, 9, 5, 1, 0])
+        self.assertEqual(placefile.first_code("ptrack"), 9)
+        scale, off = products.CODECS["ptrack"][:2]
+        self.assertEqual((c[2] - off) / scale, -60.0)
+
+
 class Placefile(unittest.TestCase):
     def tiles(self):
         s = swaths.MaxSwath("vorttrack")

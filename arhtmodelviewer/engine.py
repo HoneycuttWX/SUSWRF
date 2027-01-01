@@ -3384,6 +3384,7 @@ class Engine:
                     if p.rect.intersects(self._start_rect(s)):
                         forcing.apply_bubble(p, s)
                 s.applied = True
+                s.applied_t = self.t
             elif s.kind == "vortex" and not s.applied and s.t0 <= self.t:
                 from .hurricane import apply_vortex
                 drop = 0.0

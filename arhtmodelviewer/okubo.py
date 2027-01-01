@@ -263,7 +263,10 @@ class MinSwath:
         if b is None:
             b = self.bufs[patch.id] = {"key": key, "dx": dx, "i0": i0, "j0": j0,
                                        "a": cp.full((ny, nx), cp.inf, cp.float32)}
-        self._low(patch, b["a"], edge, *_holes(patch, nests))
+        self._low(patch, b["a"], edge, *self._left_out(patch, nests))
+
+    def _left_out(self, patch, nests) -> tuple:
+        return _holes(patch, nests)
 
     def _low(self, patch, a, edge, holes, nh) -> None:
         """The grid's value now into its running minimum ``a``."""

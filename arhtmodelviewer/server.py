@@ -1802,7 +1802,7 @@ class Handler(BaseHTTPRequestHandler):
             if metars.icon_size(size * 96.0 / metars.ICON) != size:
                 return self._error(404, "no icons of that size")
             return self._send(200, metars.barb_sheet(size), "image/png", cache=True)
-        m = re.fullmatch(r"(uhtrack|windtrack|vorttrack)(?:\.txt|-(\d{8}-\d{6})-(\d+)\.png)", parts[0].lower())
+        m = re.fullmatch(r"(uhtrack|windtrack|vorttrack|wtrack|ptrack)(?:\.txt|-(\d{8}-\d{6})-(\d+)\.png)", parts[0].lower())
         if m and len(parts) == 1:
             return self._placefile(m[1]) if m[2] is None else self._swath_png(m[1], m[2], int(m[3]))
         site = parts[0].upper()
@@ -1837,7 +1837,7 @@ class Handler(BaseHTTPRequestHandler):
         return self._send_range(data, modified)
 
     def _placefile(self, name: str):
-        """/poll/uhtrack.txt, windtrack.txt, vorttrack.txt: the run's run-max swath as a GR2Analyst /
+        """/poll/uhtrack.txt, windtrack.txt, vorttrack.txt, wtrack.txt, ptrack.txt: that swath of the run as a GR2Analyst /
         Supercell-Wx placefile (placefile.py), its image at a URL of its own for each update."""
         sim = APP.sim
         env = getattr(sim, "env", None)

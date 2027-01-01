@@ -526,6 +526,7 @@ class StormStart:
     tau: float = 10.0              # nudging time scale (s)
     id: int = 0
     applied: bool = False          # bubbles: already added
+    applied_t: float = -1.0e9      # and when (model s)
     why: str = ""                  # what started it ("warm sector", "cold front #1", "tower" = a satellite)
     waiting: bool = False          # no GPU memory for its patch yet (the engine tries again)
     give_up: float = 0.0           # model time a waiting start placed by hand is dropped (engine.HAND_WAIT)

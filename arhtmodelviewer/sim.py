@@ -671,6 +671,7 @@ class Simulation:
         self.rain = RainTotal()                 # the rain fallen on the ground, whichever grids were there (rain.py)
         from . import swaths
         self.tracks = {name: swaths.MaxSwath(name) for name in swaths.NAMES}    # the run-max swaths (swaths.py)
+        self.tracks["ptrack"].quiet = lambda: swaths.pulses(self.engine.starts, self.engine.t, self.engine.dt)
         self.swath_tiles = (0, {})              # (version, {name: tiles}) of the newest map frame, for the placefiles
         self._next_swath = 0.0
         self.uh_peaks: list[dict] = []          # each new run-max 2-5 km UH: value, t, x, y
@@ -5052,7 +5053,8 @@ class Simulation:
         return [("rain", self.rain)] + ([("snow", self.winter.depth)] if self.winter is not None else [])
 
     def _step_swaths(self) -> tuple:
-        return (("owtrack", self.owswath), ("windtrack", self.tracks["windtrack"]), ("vorttrack", self.tracks["vorttrack"]))
+        from . import swaths
+        return (("owtrack", self.owswath), *((name, self.tracks[name]) for name in swaths.EVERY_STEP))
 
     def _swath_step(self, name, store, own, nests) -> None:
         eng = self.engine

@@ -28,10 +28,11 @@ const PRODUCT_FIELDS = [
     ['ow5km', '5 km', '5 km AGL Okubo-Weiss'], ['owtrack', 'Run min', 'Minimum Okubo-Weiss swath']]],
   ['Wind', [['wspd', 'Lowest', 'Lowest-level wind'], ['wind10', '10 m', '10 m wind (1-min sustained)'], ['windtrack', 'Swaths', 'Wind swaths (run-max)'],
     ['efswath', 'EF swath', 'EF swath (tornado winds, ≤200 m grids)']]],
-  ['Max updraft', [['wmax', 'Column', 'Max updraft']]],
+  ['Max updraft', [['wmax', 'Column', 'Max updraft'], ['wtrack', 'Swaths', 'Updraft swaths (run-max)']]],
   ['Convergence', [['conv', 'Surface', 'Surface convergence']]],
   ['Cold pools', [['thp', 'Surface', 'Surface θ′ (cold pools)']]],
-  ['Pressure', [['pprime', 'Perturbation', 'Surface pressure perturbation'], ['slp', 'Sea level', 'Sea-level pressure']]],
+  ['Pressure', [['pprime', 'Perturbation', 'Surface pressure perturbation'], ['ptrack', 'Swaths', 'Pressure swaths (lowest perturbation)'],
+    ['slp', 'Sea level', 'Sea-level pressure']]],
   ['Rain', [['rain', 'Accumulated', 'Accumulated rain']]],
   ['Sea temperature', [['sst', 'Surface', 'Sea-surface temperature']]],
   ['Satellite IR', [['ir', 'Simulated', 'Satellite IR (simulated)']]],
@@ -48,10 +49,13 @@ const PRODUCT_TIP = { ow: OW_TIP, ow01: OW_TIP + ' The lowest value of any level
   owtrack: 'The lowest (most rotation-dominated) lowest-level Okubo-Weiss each place has had since the run began. Each grid at its own spacing: ' +
     'a finer grid gives stronger values, and the pointer shows whose value it is. Not a tornado or damage track.',
   uhtrack: SWATH_TIP, windtrack: SWATH_TIP,
+  wtrack: 'The strongest updraft, at any height, over each place. ' + SWATH_TIP,
+  ptrack: 'The lowest surface pressure perturbation each place has had since the run began: tornadoes and mesocyclones leave a track. Drawn with the cells ' +
+    'of the grid that had it, and a finer grid gives deeper lows. The pointer shows the grid spacing.',
   rain: 'All the rain that has fallen on each place since the run began, melted snow and hail included. Each place counts the finest grid that was there at the time.',
   vorttrack: 'The strongest cyclonic (positive; south of the equator, clockwise) vorticity at the lowest level each place has had. ' + SWATH_TIP };
 const LEGEND_RANGE = {
-  dbz: [-10, 80, 10], vel: [-60, 60, 20], zdr: [-2, 6, 1], cc: [0.2, 1.05, 0.1], sw: [0, 20, 4], thp: [-12, 5, 3], pprime: [-20, 10, 5],
+  dbz: [-10, 80, 10], vel: [-60, 60, 20], zdr: [-2, 6, 1], cc: [0.2, 1.05, 0.1], sw: [0, 20, 4], thp: [-12, 5, 3], pprime: [-20, 10, 5], pmin: [-80, 0, 10],
   w: [0, 80, 10], uh: [0, 2000, 250], wspd: [0, 55, 10], vort: [-0.05, 0.25, 0.05], vortmax: [0, 2, 0.5], conv: [-0.04, 0.12, 0.02], rain: [0, 8, 1],
   ir: [-90, 40, 10], sst: [20, 32, 2], vis: [0, 16, 2], snow: [0, 60, 10], slp: [900, 1020, 20], hwind: [0, 75, 15], ef: [25, 100, 15],
 };
@@ -1231,6 +1235,8 @@ function showPollLinks(p) {
   $('placeUh').textContent = $('pollUrl').textContent + 'uhtrack.txt';
   $('placeWind').textContent = 'windtrack.txt';
   $('placeVort').textContent = 'vorttrack.txt';
+  $('placeUpdraft').textContent = 'wtrack.txt';
+  $('placePressure').textContent = 'ptrack.txt';
   $('placeWarn').textContent = $('pollUrl').textContent + 'warnings.txt';
   $('placeMetar').textContent = $('pollUrl').textContent + 'metars.txt';
   const el = $('pollLan'), share = (p && p.share) || {};
@@ -2970,7 +2976,7 @@ function valueAt(x, y) {
     for (const p of [...S.rasterInfo.patches].reverse()) {
       if (x < p.x0 || x >= p.x1 || y < p.y0 || y >= p.y1) continue;
       const i = Math.floor((x - p.x0) / (p.x1 - p.x0) * p.nx), j = Math.floor((y - p.y0) / (p.y1 - p.y0) * p.ny);
-      const c = p.codes[j * p.nx + i], swath = ['owtrack', 'uhtrack', 'windtrack', 'vorttrack'].includes(S.rasterInfo.header.product);
+      const c = p.codes[j * p.nx + i], swath = ['owtrack', 'uhtrack', 'windtrack', 'vorttrack', 'wtrack', 'ptrack'].includes(S.rasterInfo.header.product);
       // a swath's tiles lie over each other, a grid spacing each: where this one is empty, the one under it
       if (!c && swath) continue;
       if (S.rasterInfo.header.asinh && S.product !== 'vorttrack') {
