@@ -420,7 +420,7 @@ class Environment:
         radiation, by WDM6 and NSSL (they keep state in it), and by Thompson
         aerosol-aware, its graupel / hail form and TEMPO (it initializes their aerosols)."""
         from gpuwm.core.physics_inventory import physics_enabled
-        return bool(physics_enabled(cfg) or int(cfg.mp_physics) in (16, 18, 28, 30, 38, 56, 900))
+        return bool(physics_enabled(cfg) or int(cfg.mp_physics) in (16, 18, 26, 28, 30, 38, 56, 900))
 
     def _thermal_inertia(self, lat) -> float:
         """What the five-layer slab soil keeps its heat by (THERIN / 100 of WRF's LANDUSE.TBL), for the run's land and season, by landuse_init's rule."""
