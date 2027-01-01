@@ -13,6 +13,7 @@
 - **Layers > Tornado zoom tracks** shows or hides the orange line behind each tornado zoom on the map. The zooms keep their boxes.
 - **Updraft swaths** (Max updraft > Swaths) show the strongest updraft each place has had, at any height. **Pressure swaths** (Pressure > Swaths) show the lowest surface pressure perturbation, so tornadoes and mesocyclones leave a track. Nests and tornado zooms leave theirs at their own spacing. Both are in chase mode's map and for GR2Analyst too (Radar tab).
 - **Vortex core:** a 50 m choice, for zooms of 75 m or coarser. The core now goes onto small tornadoes at any zoom detail: the spin it looks for is blurred over 100 m, not over a number of grid cells. An EF2 on an 83 m zoom could go without a core.
+- **Low camera over real terrain:** no more specks of ground and sky along the horizon when the camera is close to the ground in a dip.
 - **Debris in thin cloud:** with temporal clouds, a piece of debris flying through thin cloud or dust no longer leaves small holes behind it where the sky shines through.
 - **EF swath:** the white outlines of the EF bands are thin lines now, as thin on a 200 m grid as on a 10 m one.
 - **Cores stay on their tornado:** a vortex core re-centres once its tornado is a tenth of the core's width off its middle. It waited for over a quarter, which left the tornado near the core's edge before the box jumped.

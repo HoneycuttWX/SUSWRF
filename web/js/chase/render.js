@@ -1869,6 +1869,7 @@ const Render = (() => {
       else console.warn('chase: light switch not found:', a);
     return src;
   }
+  const GDIP_KM = '4.0';
   function cloudParts() {
     let src = L().FS_CLOUD;
     const head = 'in vec2 ndc; out vec4 frag;', tail = 'vec3 c = col + T * bg;';
@@ -1882,6 +1883,15 @@ const Render = (() => {
     if (src.split(nBoxes).length !== 2 || src.split(nEdge).length !== 2) throw new Error('chase: nest weight hook not found');
     src = src.replace(nBoxes, nBoxes + ' uniform vec4 detBox[4], winA[4], winB[4]; uniform float winK;\n  float winAt(vec2 p, vec4 w, float z) { vec2 q = (p - w.xy) / (w.zw - w.xy), e = min(q, 1.0 - q); return smoothstep(0.0, 1.0, clamp(min(min(e.x, e.y), z) / 0.2, 0.0, 1.0)); }').replace(nEdge, `    float w = winAt(p.xy, winB[i], 1.0 - u.z);
     return winK < 1.0 ? mix(winAt(p.xy, winA[i], 1.0 - u.z), w, winK) : w;`);
+    // The model's ground is smoother than the detailed map's: in a dip a low camera is under it, and a ray up into the sky met
+    // it or not by where its search began (jit): specks of ground and sky along the horizon.  Round such a camera that search
+    // takes it lower by gDip (groundDip), easing back to its own height over GDIP_KM
+    const gAt = '  float gcross(vec3 ro, vec3 rd, float ta, float tb) {', gIn = 'if (p.z < gz(p.xy)) tb = tm;', gOut = '  float gclear(vec3 p) { return p.z - gz(p.xy); }';
+    if ([gAt, gIn, gOut].every(h => src.split(h).length === 2)) {
+      src = src.replace(gAt, `  uniform float gDip;                       // box units
+  float gs(vec2 xy) { float h = gz(xy); return gDip > 0.0 ? h - gDip * (1.0 - smoothstep(0.0, ${GDIP_KM}, length((xy - eye.xy) * toKm.xy))) : h; }
+` + gAt).replace(gIn, 'if (p.z < gs(p.xy)) tb = tm;').replace(gOut, '  float gclear(vec3 p) { return p.z - gs(p.xy); }');
+    } else console.warn('chase: ground search height hook not found');
     // the cloud's detail carried with the storm (FLOW_GLSL): media() as volume.js's, its detail from flowK's coordinates
     const media = 'vec2 media(vec3 p, int mode) {', ret = '    return s;\n  }\n  float sig(vec2 s)';
     const m0 = src.indexOf(media), m1 = src.indexOf('\n  float sig(vec2 s)');
@@ -5307,6 +5317,8 @@ ${pass === 'near' ? `    float th = float[7](0.02, 0.05, 0.02, 0.012, 0.17, 0.4,
   }
 
   // the ground's height (m above the model's zero) at world x, y m: bilinear, the same as the cloud pass reads it
+  // how far (m) the cloud pass takes the model's ground down round an eye under it: to half a metre below the eye
+  function groundDip(eye) { return gMap && box ? Math.max(0, terrain(eye[0], eye[1]) + 0.5 - eye[2]) : 0; }
   function terrain(x, y) {
     if (!gMap || !box) return 0;
     const fx = ((x / 1000 - box[0]) / (box[2] - box[0])) * gMap.nx - 0.5, fy = ((y / 1000 - box[1]) / (box[3] - box[1])) * gMap.ny - 0.5;
@@ -6088,6 +6100,7 @@ ${pass === 'near' ? `    float th = float[7](0.02, 0.05, 0.02, 0.012, 0.17, 0.4,
     gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, gndTex); gl.uniform1i(u.gnd, 2);
     gl.uniform1i(u.hasG, head.ground ? 1 : 0);
     if (u.gHi) gl.uniform1f(u.gHi, gMap ? gMap.hi / 1000 * G.k * 1.0001 + 1e-6 : 0);
+    if (u.gDip) gl.uniform1f(u.gDip, groundDip(view.eye) / 1000 * G.k);
     // the whole box's ground: the land cover painted, or the map picked (tiles.py ground(), like the 3-D view)
     const coarse = view.base === 'plain' ? Land.coarse() : boxMap(view.base);
     gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, coarse); gl.uniform1i(u.mapTex, 3);
