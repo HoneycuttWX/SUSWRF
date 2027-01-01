@@ -132,7 +132,7 @@ class PhysicsOptions:
     soil_type: int = 6              # STATSGO category (6 = loam)
 
 
-# Every microphysics scheme ArWen (gpuwm 2.9.2) runs, by WRF number and by its name in the WRF Users' Guide (its physics page, "Microphysics Option
+# Every microphysics scheme ArWen (gpuwm 3.1.4) runs, by WRF number and by its name in the WRF Users' Guide (its physics page, "Microphysics Option
 # Details and References"); 106 and 900 are not in there.
 MICROPHYSICS = {
     1: "Kessler",
@@ -148,6 +148,7 @@ MICROPHYSICS = {
     18: "NSSL 2-moment scheme with hail and CCN prediction",
     24: "WRF Single-moment 7-class (WSM7)",
     28: "Thompson Aerosol-aware",
+    30: "HUJI spectral bin microphysics scheme",
     38: "Thompson Hail/Graupel/Aerosol",
     50: "Morrison and Milbrandt Predicted Particle Property (P3)",
     51: "Morrison and Milbrandt Predicted Particle Property (P3-nc)",
@@ -414,7 +415,7 @@ class Environment:
         radiation, by WDM6 and NSSL (they keep state in it), and by Thompson
         aerosol-aware, its graupel / hail form and TEMPO (it initializes their aerosols)."""
         from gpuwm.core.physics_inventory import physics_enabled
-        return bool(physics_enabled(cfg) or int(cfg.mp_physics) in (16, 18, 28, 38, 900))
+        return bool(physics_enabled(cfg) or int(cfg.mp_physics) in (16, 18, 28, 30, 38, 900))
 
     def _thermal_inertia(self, lat) -> float:
         """What the five-layer slab soil keeps its heat by (THERIN / 100 of WRF's LANDUSE.TBL), for the run's land and season, by landuse_init's rule."""
