@@ -4,7 +4,6 @@
 // and who is in.  Polled every 3 s while the tab is open.
 const ChaseTab = (() => {
   const $ = id => document.getElementById(id);
-  const GPU = GpuChoice.query && '?' + GpuChoice.query;   // (chase mode on the renderer this page's address asks for)
   let timer = null, busy = false, acts = 0;
   const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
@@ -67,11 +66,11 @@ const ChaseTab = (() => {
     try {
       if (el.dataset.rpLoad) {
         await post('/api/replay/load', { id: el.dataset.rpLoad });
-        window.open('/chase' + GPU, '_blank');
+        window.open('/chase', '_blank');
       } else if (el.dataset.rpUnload) {
         await post('/api/replay/unload', {});
       } else if (el.dataset.rpOpen) {
-        window.open('/chase' + GPU, '_blank');
+        window.open('/chase', '_blank');
       }
     } catch (e) { $('chRecNote').textContent = 'Replay: ' + e.message; }
     refresh();
@@ -103,7 +102,7 @@ const ChaseTab = (() => {
     try { show(await f()); } catch (e) { $('chTunnelNote').textContent = e.message; }
   }
   function init() {
-    $('chOpen').onclick = () => window.open('/chase' + GPU, '_blank');
+    $('chOpen').onclick = () => window.open('/chase', '_blank');
     $('chHost').onchange = e => act(() => post('/api/c/host', { on: e.target.checked }));
     $('chNewCode').onclick = () => act(() => post('/api/c/host', { new_code: true }));
     $('chTunnel').onchange = e => act(async () => {

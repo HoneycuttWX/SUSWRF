@@ -3311,7 +3311,6 @@ const Chase = (() => {
     const v = $('view'), out = document.createElement('canvas');
     out.width = v.width; out.height = v.height;
     const g = out.getContext('2d');
-    if (Render.gl?.()?.isWebGPU) Render.gl().flush();   // (the layer shows a frame on the canvas at the task's end, or here)
     g.drawImage(v, 0, 0);
     if (withHud) g.drawImage($('hud'), 0, 0, out.width, out.height);
     const r = st.run, t = r && r.model_ms ? new Date(r.model_ms).toISOString().slice(0, 16).replace(/[-:T]/g, '') : 'chase';
@@ -3517,11 +3516,7 @@ const Chase = (() => {
   }
   function begin() {
     try { if (!Render.init($('view'), { temporal: st.vis.temporal })) { $('startMsg').textContent = 'This browser has no WebGL2.'; return; } }
-    catch (e) {
-      if (GpuChoice.giveUp(e)) { GpuChoice.reload(); return; }
-      $('startMsg').textContent = (e.webgpu ? '' : GpuChoice.now === 'webgpu' ? 'WebGPU: ' : 'WebGL: ') + e.message; return;
-    }
-    if (GpuChoice.why) $('startMsg').textContent = `WebGPU could not start (${GpuChoice.why}). Drawing with WebGL2.`;
+    catch (e) { $('startMsg').textContent = 'WebGL: ' + e.message; return; }
     // 3.4.8: the tab back in front (rAF stopped while hidden), and the GPU driver resetting WebGL: no temporal cloud
     // history across either. render.js cannot rebuild its textures and programs after a restore (nor could 3.4.7), so
     // the restored page asks for a reload rather than drawing with dead resources.
@@ -3776,11 +3771,6 @@ const Chase = (() => {
       const sr = $('scoreReset');
       if (sr) sr.onclick = () => { Score.reset(); say('Score reset', 1200); };
     }
-    GpuChoice.bind($('rendererSel'), (v, other) => {
-      $('rendererGo').classList.toggle('hidden', !other);
-      if (other && !st.started) GpuChoice.reload(v);
-    });
-    $('rendererGo').onclick = () => GpuChoice.reload($('rendererSel').value);
     $('visReset').onclick = () => { st.vis = { ...VIS0 }; camCut('settings: reset'); Land.reset(); show(); save(); };
     // 3.4.3: Quality preset (Display): the six heavy settings at once; Custom once one is changed by hand
     const PRESETS = {

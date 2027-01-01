@@ -3505,28 +3505,12 @@ const Render = (() => {
   const sameBox = (p, q) => p && q && p.length === q.length && p.every((v, i) => Math.abs(v - q[i]) < 1e-6);
   const sameGrid = (p, q) => p && q && p.nx === q.nx && p.ny === q.ny && p.nz === q.nz;
 
-  // on WebGPU (gpu/choice.js) the context is the layer's (gpu/gl2.js), which only prepare() can wait for; else WebGL2
-  let webgpu = typeof GpuChoice !== 'undefined' && GpuChoice.now === 'webgpu';
-  const GL_ATTRS = { antialias: false, preserveDrawingBuffer: true, powerPreference: 'high-performance' };
-  let gpuGl = null, gpuWhy = 'Render.prepare() has not made its context';
-  async function gpuStart(canvas) {
-    try {
-      const { create } = await import('/static/js/gpu/gl2.js');
-      gpuGl = await create(canvas, GL_ATTRS);
-    } catch (e) {
-      gpuWhy = String(e && e.message || e);
-      console.error('WebGPU could not start:', e);
-      if (!GpuChoice.fallBack(e)) throw e;
-      webgpu = false;
-    }
-  }
   // the context and the cheap checks (once: init() after prepare() finds them done)
   function openGl(canvas) {
     if (boot.on && cv === canvas) return true;
-    if (webgpu && !gpuGl) throw Object.assign(new Error('WebGPU could not start: ' + gpuWhy), { webgpu: true });
     cv = canvas;
     // (high-performance: on a PC with two GPUs, the dedicated one -- the browser picks, this asks for it)
-    gl = webgpu ? gpuGl : cv.getContext('webgl2', GL_ATTRS);
+    gl = cv.getContext('webgl2', { antialias: false, preserveDrawingBuffer: true, powerPreference: 'high-performance' });
     if (!gl) return false;
     if (!gl.getExtension('EXT_color_buffer_float')) throw new Error('this browser cannot render to float textures (EXT_color_buffer_float)');
     floatLinear = !!gl.getExtension('OES_texture_float_linear');
@@ -3558,7 +3542,6 @@ const Render = (() => {
             [V, BLOOM_DOWN_FS], [V, BLOOM_UP_FS], [V, BLOOM_OUT_FS], [LAMP_VS, LAMP_FS], [BOLT_VS, BOLT_FS], [DEBRIS_VS, MESH_FS], [DUST_VS, DUST_FS], [V, STAR_FS], [PWR_VS, PWR_FS]];
   }
   async function prepare(canvas, o, say) {
-    if (webgpu && !gpuGl) await gpuStart(canvas);
     if (!openGl(canvas)) return false;
     boot.on = true;
     const ext = gl.getExtension('KHR_parallel_shader_compile'), t0 = boot.t0 = Date.now(), log = boot.log = {};
@@ -4836,30 +4819,20 @@ ${pass === 'near' ? `    float th = float[7](0.02, 0.05, 0.02, 0.012, 0.17, 0.4,
     if (p !== gdeb.pickProg) { gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, big > 0 ? gdeb.pickTex : null); gl.uniform1i(u.picked, 5); }
     gl.bindVertexArray(vao);
   }
-  // (testing) a read of the bound framebuffer: done at once on WebGL2; on WebGPU the copy is taken now and lands later,
-  // so _gdeb, _dust and _peek then give a promise of what they give on WebGL2
-  function readBack(wait, w, h, type, out) {
-    if (gl.isWebGPU) wait.push(gl.readPixelsAsync(0, 0, w, h, gl.RGBA, type, out));
-    else gl.readPixels(0, 0, w, h, gl.RGBA, type, out);
-  }
-  const whenRead = (wait, then) => wait.length ? Promise.all(wait).then(then) : then();
   // (testing) the pieces now: rows of [x, y m, z m over the ground, vx, vy, vz, age, life, kind, turn, id], those in being
   function _gdeb(off) {
     if (off !== undefined) { gdeb.off = !!off; gdeb.n = 0; gdeb.reset = true; }
     if (!gdeb.ok || !gdeb.n) return { ok: gdeb.ok, rows: [] };
-    const A = [0, 1, 2].map(() => new Float32Array(GDEB.N * 4)), rows = [], wait = [];
-    const N = GDEB.N, late = gdeb.late, X = gdeb.O[0], Y = gdeb.O[1];   // (as at this call)
+    const A = [0, 1, 2].map(() => new Float32Array(GDEB.N * 4)), rows = [];
     gl.bindFramebuffer(gl.FRAMEBUFFER, gdeb.fbo[gdeb.cur]);
-    A.forEach((a, i) => { gl.readBuffer(gl.COLOR_ATTACHMENT0 + i); readBack(wait, GDEB.W, GDEB.H, gl.FLOAT, a); });
+    A.forEach((a, i) => { gl.readBuffer(gl.COLOR_ATTACHMENT0 + i); gl.readPixels(0, 0, GDEB.W, GDEB.H, gl.RGBA, gl.FLOAT, a); });
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    return whenRead(wait, () => {
-      for (let i = 0; i < N; i++) {
-        const o = i * 4, [a, b, c] = A;
-        const l = c[o] < 0 ? 0 : late;                   // (as drawn)
-        if (a[o + 3] >= 0) rows.push([a[o] + b[o] * l + X, a[o + 1] + b[o + 1] * l + Y, Math.max(0.06, a[o + 2] + b[o + 2] * l), b[o], b[o + 1], b[o + 2], a[o + 3] + late, b[o + 3], c[o], c[o + 1], i]);
-      }
-      return { ok: true, rows };
-    });
+    for (let i = 0; i < GDEB.N; i++) {
+      const o = i * 4, [a, b, c] = A;
+      const l = c[o] < 0 ? 0 : gdeb.late;                // (as drawn)
+      if (a[o + 3] >= 0) rows.push([a[o] + b[o] * l + gdeb.O[0], a[o + 1] + b[o + 1] * l + gdeb.O[1], Math.max(0.06, a[o + 2] + b[o + 2] * l), b[o], b[o + 1], b[o + 2], a[o + 3] + gdeb.late, b[o + 3], c[o], c[o + 1], i]);
+    }
+    return { ok: true, rows };
   }
 
   // each frame: the steps due (DS.HZ a second of the real clock, at most DS.CATCH at once; none while paused or with
@@ -4936,23 +4909,18 @@ ${pass === 'near' ? `    float th = float[7](0.02, 0.05, 0.02, 0.012, 0.17, 0.4,
   // (slice: a level's dust itself, [row 0 the south][x], channel ch: 0 the dust, 1-3 the wind)
   function _dust(slice, ch = 0) {
     if (!dsim.ok || !dsim.alive) return { ok: dsim.ok, alive: false, grid: dsim.grid, noneAt: dsim.noneAt };
-    const { NX, NY, NZ, TOP } = DS, box = dsim.box, steps = dsim.steps, wait = [];   // (as at this call)
-    const one = gl.isWebGPU ? null : new Float32Array(NX * NY * 4);   // (WebGL2: read and used level by level)
-    gl.bindFramebuffer(gl.FRAMEBUFFER, dsim.fbo);
-    const level = k => {
-      const px = one || new Float32Array(NX * NY * 4);
-      gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, dsim.tex[dsim.cur], 0, k);
-      readBack(wait, NX, NY, gl.FLOAT, px);
-      return px;
-    };
-    if (slice !== undefined) {
-      const px = level(slice);
-      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-      return whenRead(wait, () => Array.from({ length: NY }, (_, j) => Array.from({ length: NX }, (_, i) => px[(j * NX + i) * 4 + ch])));
-    }
-    const lv = [], later = [];
+    const px = new Float32Array(DS.NX * DS.NY * 4), lv = [];
     let max = 0, wmax = 0;
-    const add = (px, k) => {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, dsim.fbo);
+    if (slice !== undefined) {
+      gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, dsim.tex[dsim.cur], 0, slice);
+      gl.readPixels(0, 0, DS.NX, DS.NY, gl.RGBA, gl.FLOAT, px);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      return Array.from({ length: DS.NY }, (_, j) => Array.from({ length: DS.NX }, (_, i) => px[(j * DS.NX + i) * 4 + ch]));
+    }
+    for (let k = 0; k < DS.NZ; k += 1) {
+      gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, dsim.tex[dsim.cur], 0, k);
+      gl.readPixels(0, 0, DS.NX, DS.NY, gl.RGBA, gl.FLOAT, px);
       let m = 0, n = 0, up = 0, uh = 0;
       for (let j = 0; j < px.length; j += 4) {
         m = Math.max(m, px[j]); if (px[j] > 0.05) n++;
@@ -4960,14 +4928,10 @@ ${pass === 'near' ? `    float th = float[7](0.02, 0.05, 0.02, 0.012, 0.17, 0.4,
       }
       max = Math.max(max, m); wmax = Math.max(wmax, uh);
       // [h m, the most dust, its share over 0.05, the strongest wind across, up]
-      lv.push([+(TOP * (k + 0.5) / NZ * (1 + (k + 0.5) / NZ) / 2).toFixed(0), +m.toFixed(3), +(n / (NX * NY)).toFixed(4), +uh.toFixed(1), +up.toFixed(1)]);
-    };
-    for (let k = 0; k < NZ; k += 1) {
-      const px = level(k);
-      if (wait.length) later.push(px); else add(px, k);
+      lv.push([+(DS.TOP * (k + 0.5) / DS.NZ * (1 + (k + 0.5) / DS.NZ) / 2).toFixed(0), +m.toFixed(3), +(n / (DS.NX * DS.NY)).toFixed(4), +uh.toFixed(1), +up.toFixed(1)]);
     }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    return whenRead(wait, () => { later.forEach(add); return { ok: true, alive: true, box, steps, max, wmax, levels: lv }; });
+    return { ok: true, alive: true, box: dsim.box, steps: dsim.steps, max, wmax, levels: lv };
   }
 
   // the far cloud's tier i (0 the nearer, 1 the wider): a volume from volume.py extract (far=1), blended into over
@@ -7060,14 +7024,12 @@ ${pass === 'near' ? `    float th = float[7](0.02, 0.05, 0.02, 0.012, 0.17, 0.4,
     const t = which === 'vol' ? volTex : insTex[i], h = which === 'vol' ? mixSt.dims || head : head.insets[i];
     gl.bindFramebuffer(gl.FRAMEBUFFER, mixFbo);
     gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, t, 0, k);
-    const { nx, ny } = h, px = new Uint8Array(nx * ny * 4), wait = [];
-    readBack(wait, nx, ny, gl.UNSIGNED_BYTE, px);
+    const px = new Uint8Array(h.nx * h.ny * 4);
+    gl.readPixels(0, 0, h.nx, h.ny, gl.RGBA, gl.UNSIGNED_BYTE, px);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    return whenRead(wait, () => {
-      const out = new Uint8Array(nx * ny);
-      for (let j = 0; j < out.length; j++) out[j] = px[4 * j];
-      return { nx, ny, data: out };
-    });
+    const out = new Uint8Array(h.nx * h.ny);
+    for (let j = 0; j < out.length; j++) out[j] = px[4 * j];
+    return { nx: h.nx, ny: h.ny, data: out };
   }
   return { init, prepare, mainReady, startLog: () => boot.log, hideDecals: b => { noDecals = !!b; }, frames: () => framesDrawn, cloudDebug, clearDust, debrisWind, debrisSources, gpuMs: () => perf.ext ? perf.ms : 0, lowFor: () => perf.low ? perf.last - perf.low : 0, budgetAnew, overFor: () => perf.over ? perf.last - perf.over : 0, drawn, temporalStats, temporalPreparing, resetTemporal, setVolume, setFar, farInfo: () => farV.map(s => s.head && { box: s.head.box, nx: s.head.nx, ny: s.head.ny, nz: s.head.nz }), blending: () => mixSt.f < 1, motion, _gb: () => gb, _peek,
            _step: () => { mixSt.dirty = true; advance(geometry(), [0.5, 0.3, 0.81], 1, 1); }, setRoads, setTrees, setBuildings, setLamps, setPowerFlashes, setDebris, setDecal, setCarDecal, dropPart, frame, gpuDebris, _gdeb, _dust, _dustTune: o => { Object.assign(DS, o); dsim.windDirty = true; return { ...DS }; }, cloudBase, cloudAt, terrain, project, sample, sampleHail, head: () => head, box: () => box, gl: () => gl };
