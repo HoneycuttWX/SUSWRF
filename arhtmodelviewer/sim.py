@@ -45,7 +45,8 @@ DEFAULT_SETTINGS = {
     "sounding": {"file": "data/soundings/OUN 1999-05-03 2350Z classic Plains outbreak.txt"},
     "grid": "1km",
     # real ground friction: bulk drag on the lowest level over the land cover's own roughness (forest,
-    # towns, crops, grass, water: landcover.Z0; "roughness": "uniform" uses z0 everywhere); no Coriolis
+    # towns, crops, grass, water: friction.Z0, averaged over each cell from a 10 m map; "roughness": "landcover1km" the
+    # nearest pixel of the 1 km map, as before (landcover.Z0), "uniform" z0 everywhere); no Coriolis
     # ArWen's best suite, Thompson + YSU + MM5 + Noah + RRTMG (the user's default, 2026-11-01; was the built-in core
     # with Thompson aerosol-aware); without its Thompson tables or on the CPU backend a run takes the built-in core
     # Coriolis on and the steady environment on (the user's defaults, 2026-11-03)
@@ -1293,7 +1294,19 @@ class Simulation:
         """Ground friction over the land cover: each column's roughness from what is under it, and the
         reference column's drag from the region's (200 km around the map centre) mean coefficient."""
         env, lc = self.env, self.env.landcover
-        if not env.cd or lc is None or (ph.get("roughness") or "landcover") != "landcover":
+        kind = ph.get("roughness") or "landcover"
+        if not env.cd or kind not in ("landcover", "landcover1km"):
+            return
+        if kind == "landcover":
+            # the 10 m land cover, each cell the mean drag of what is in it (friction.py); the 1 km map where it cannot be had
+            from .friction import Ground
+            g = Ground(self.proj.inv)
+            if g.open():
+                env.roughness, self._ground = g, g
+                env.cd = g.region_cd(drag=env.drag_coefficient)
+                return
+            self.notes.append("the 10 m land cover could not be fetched: ground friction from the 1 km map for this run")
+        if lc is None:
             return
         env.roughness = lambda X, Y: lc.roughness(*self.proj.inv(X, Y))
         g = np.linspace(-100e3, 100e3, 41)
@@ -1312,7 +1325,8 @@ class Simulation:
         if not env.cd:
             ground = "free-slip ground"
         elif getattr(env, "roughness", None) is not None:
-            ground = f"ground friction over the land cover (mean Cd {env.cd:.4f})"
+            ground = (f"ground friction over the {'10 m' if getattr(self, '_ground', None) is not None else '1 km'} land cover "
+                      f"(mean Cd {env.cd:.4f})")
         else:
             ground = f"ground friction (z0 {env.physics.z0:g} m, Cd {env.cd:.4f})"
         return f"built-in core: {mp}, 1.5-order TKE, {ground}"
@@ -3359,6 +3373,8 @@ class Simulation:
     def request_stop(self):
         """Signal the worker without waiting on its lock, device or file writers."""
         self._stop.set()
+        if getattr(self, "_ground", None) is not None:
+            self._ground.close()
         if self._thread is None and self.status not in ("error", "stopped"):
             self.status = "stopped"
 

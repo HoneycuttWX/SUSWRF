@@ -1700,10 +1700,19 @@ class Engine:
             return None
         key = (p.rect.i0, p.rect.j0, p.rect.nx, p.rect.ny)
         cache = getattr(p, "_cd", None)
-        if cache is None or cache[0] != key or self.t - cache[1] >= self.CD_REFRESH or self.t < cache[1]:
-            X, Y = p.env.ground_xy(p.rect, t=self.t)
-            cd = p.env.drag_coefficient(np.asarray(rough(X, Y), dtype=np.float64))    # over its lowest layer
-            p._cd = (key, self.t, cp.asarray(cd, dtype=cp.float32))
+        fine = getattr(rough, "cells", None)              # (friction.Ground: some of its tiles may still be on their way)
+        if (cache is None or cache[0] != key or self.t - cache[1] >= self.CD_REFRESH or self.t < cache[1]
+                or (cache[3] and cache[4] != rough.version and time.monotonic() - cache[5] > 1.0)):
+            missing = version = 0
+            if fine is not None:
+                dx, (ox, oy), version = float(p.env.grid.dx), p.env.offset_at(self.t), rough.version
+                x0, y0 = p.rect.i0 * dx + ox, p.rect.j0 * dx + oy
+                z0, missing = fine(x0, y0, dx, p.rect.nx, p.rect.ny)
+                rough.ahead(x0, y0, x0 + p.rect.nx * dx, y0 + p.rect.ny * dx)
+            else:
+                z0 = np.asarray(rough(*p.env.ground_xy(p.rect, t=self.t)), dtype=np.float64)
+            cd = p.env.drag_coefficient(z0)                                           # over its lowest layer
+            p._cd = (key, self.t, cp.asarray(cd, dtype=cp.float32), missing, version, time.monotonic())
         return p._cd[2]
 
     # ------------------------------------------------------- storm starts
