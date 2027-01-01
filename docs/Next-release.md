@@ -66,6 +66,8 @@
 - The Domain panel also sets the size of the vortex core, the finest grid that goes onto the tornado itself. A change during a run now also applies to the zooms the auto zoom puts on later.
 - With a physics suite, all nests and the tornado zoom could vanish for a moment and start again from coarser air, just after the time step got shorter ("RRTMGP input validation failed: qv is non-finite or negative" in the Log). Fixed.
 - The vortex core can also be 15, 25, 30 or 40 m. Its cells divide the zoom's finest grid evenly, so with a zoom running the list says which spacing each choice gives. A core too coarse for its zoom no longer stops the zoom, and no longer takes a running core away.
+- Placing a tornado zoom keeps the ones already running, up to 6. Before, it removed them all unless **Add zooms** was ticked. That is now ticked from the start; untick it to replace them.
+- Every tornado zoom can have its own vortex core, on at the same time. Each goes onto its zoom's vortex while that is EF0 or stronger. Before, only the first zoom had one, and an auto zoom that built up from a coarser detail never got one. Each core adds its cost.
 
 ### Moving domains
 

@@ -86,6 +86,41 @@ class CoreSizes(unittest.TestCase):
             s._handle("tornado_core", {"id": 2, "on": True, "dx": 40})
         self.assertIs(one.core, core)
 
+    def _asked(self, zooms, **kw):
+        from arhtmodelviewer import nest, sim
+        s = sim.Simulation.__new__(sim.Simulation)
+        notes = []
+        s.engine = N(zooms=zooms, note=lambda kind, text: notes.append(text))
+        for i, z in enumerate(zooms, 1):
+            z.id = i
+        with unittest.mock.patch.object(nest, "Nests", lambda eng, r, size, n, parent, vertical: N(
+                ratio=r, size_km=size, vertical=vertical, parent=parent, pins={}, clear=lambda why: None)):
+            s._handle("tornado_core", kw)
+        return notes
+
+    def test_every_zoom_has_its_own(self):
+        zs = [zoom(62.5), zoom(62.5), zoom(1000 / 27)]
+        notes = self._asked(zs, on=True, dx=30)
+        self.assertEqual([z.core is not None for z in zs], [True, True, False])     # (30 m: too coarse for 37 m)
+        self.assertIsNot(zs[0].core, zs[1].core)
+        self.assertTrue(len(notes) == 1 and "#3" in notes[0], notes)
+        self._asked(zs, on=False, id=1)
+        self.assertEqual([z.core is not None for z in zs], [False, True, False])
+        self._asked(zs, on=False)
+        self.assertEqual([z.core for z in zs], [None] * 3)
+
+    def test_an_auto_zoom_gets_it_once_built_up(self):
+        from arhtmodelviewer import sim
+        s = sim.Simulation.__new__(sim.Simulation)
+        s.engine = N(note=lambda *a: None)
+        asked = []
+        z = N(id=1, core=None, set_core=lambda *a: asked.append(a))
+        s._az_core(z, {"core": False})
+        s._az_core(z, {"core": True, "core_dx": 30, "core_km": 1})
+        z.core = object()
+        s._az_core(z, {"core": True, "core_dx": 30, "core_km": 1})
+        self.assertEqual(asked, [(True, 30, 1)])
+
 
 if __name__ == "__main__":
     unittest.main()

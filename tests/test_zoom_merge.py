@@ -1,5 +1,6 @@
 """Two tornado zooms almost totally on top of each other become one."""
 import unittest
+from pathlib import Path
 from types import SimpleNamespace as N
 
 from arhtmodelviewer import engine as E
@@ -75,6 +76,28 @@ class ZoomMerge(unittest.TestCase):
         self.zoom(6, 0, 0, dx=37.0)
         self.assertEqual(self.run_for(90), [6])
         self.assertEqual(self.e.auto, {})                        # (the finer, and yours from now on)
+
+
+class AddedBesideTheOthers(unittest.TestCase):
+    def test_the_page_adds_by_default(self):
+        root = Path(__file__).resolve().parents[1]
+        self.assertRegex((root / "web/index.html").read_text(encoding="utf-8"), r'<input id="tornadoAdd" type="checkbox" checked>')
+        js = (root / "web/js/app.js").read_text(encoding="utf-8")
+        self.assertIn("const zoomAdding = () => $('tornadoAdd').checked;", js)
+        self.assertEqual(js.count("add: zoomAdding()"), 2)               # a click, and a dragged box
+
+    def test_the_run_keeps_them(self):
+        import unittest.mock
+        from arhtmodelviewer import tornado
+        e = E.Engine.__new__(E.Engine)
+        e.cyc_nests, e.zooms, e._zoom_next, e.t = None, [], 1, 0.0
+        made = lambda *a, **k: N(core=None, clear=lambda: self.fail("a running zoom was removed"))
+        with unittest.mock.patch.object(tornado, "TornadoZoom", made):
+            for n in range(E.MAX_ZOOMS):                            # (the first too: none is running yet)
+                e.tornado_box(n * 1e4, 0.0, 6.0, "ultra", add=True, reuse=True)
+            self.assertEqual([z.id for z in e.zooms], [1, 2, 3, 4, 5, 6])
+            with self.assertRaisesRegex(ValueError, "at most 6"):
+                e.tornado_box(0.0, 0.0, 6.0, "ultra", add=True, reuse=True)
 
 
 if __name__ == "__main__":

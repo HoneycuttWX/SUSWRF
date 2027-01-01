@@ -876,7 +876,7 @@ class TornadoZoom:
                 self.core_v = (0.82 * self.core_v[0] + 0.18 * vx, 0.82 * self.core_v[1] + 0.18 * vy)
             self.core_last, self.core_xy, self.core_lost = (t, px, py), (px, py), None
             if n is None:
-                self.eng.note("nest", f"vortex core placed on the vortex at {px / 1000:.2f}, {py / 1000:.2f} km "
+                self.eng.note("nest", f"zoom #{self.id}'s vortex core placed on the vortex at {px / 1000:.2f}, {py / 1000:.2f} km "
                                       f"({got[6]:.0f} m/s, {got[2]:.2f}/s on the {self.chain[-1].env.grid.dx:.3g} m grid)")
             target = (px + self.core_v[0] * CORE_LEAD, py + self.core_v[1] * CORE_LEAD)
             lvl.pins[CORE_PIN] = target
@@ -900,7 +900,7 @@ class TornadoZoom:
                 lvl.drop(n, "the vortex weakened below EF0")
                 self.core_xy = self.core_last = self.core_lost = None
                 self.core_v = (0.0, 0.0)
-                self.eng.note("nest", "vortex core taken off: the vortex weakened below EF0")
+                self.eng.note("nest", f"zoom #{self.id}'s vortex core taken off: the vortex weakened below EF0")
 
     def _core_json(self):
         lvl = self.core

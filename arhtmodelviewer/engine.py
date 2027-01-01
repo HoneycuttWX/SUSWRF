@@ -839,7 +839,6 @@ class Engine:
             if len(self.zooms) >= MAX_ZOOMS:
                 raise ValueError(f"at most {MAX_ZOOMS} tornado zooms at once: remove one first")
             # its own chain of levels at its own detail and box, beside the others' (nest.Siblings)
-            core = core and not any(q.core is not None for q in self.zooms)    # (one vortex core at a time)
             self._nest_seeds = seeds or None              # (a regrid: what this zoom resolved before it)
             try:
                 z = TornadoZoom(self, x, y, size_km, detail, core=core, core_dx=core_dx, core_km=core_km,
@@ -869,11 +868,11 @@ class Engine:
                 z = TornadoZoom(self, x, y, size_km, detail, core=core, core_dx=core_dx, core_km=core_km, snap_km=snap_km)
             finally:
                 self._nest_seeds = None
-            if seeds and z.core is not None:
-                fin_dx = float(z.chain[-1].env.grid.dx)
-                core_seeds = [s for s in seeds if s["dx"] <= fin_dx + 1e-4]
-                if core_seeds:
-                    z._core_seeds = (self.t + 30.0, core_seeds)
+        if seeds and z.core is not None:
+            fin_dx = float(z.chain[-1].env.grid.dx)
+            core_seeds = [s for s in seeds if s["dx"] <= fin_dx + 1e-4]
+            if core_seeds:
+                z._core_seeds = (self.t + 30.0, core_seeds)
         z.id = zid
         self._zoom_next += 1
         self.zooms.append(z)
@@ -960,8 +959,9 @@ class Engine:
 
     def _merge_zooms(self) -> None:
         """Two tornado zooms whose boxes have almost totally covered each other (ZOOM_SAME of each) for ZOOM_SAME_FOR s
-        are on the same vortex: one is taken off.  The one with a vortex core stays, else the finer one, else the one
-        put on by hand, else the older.  (Zooms held on two vortices near each other cover less of each other.)"""
+        are on the same vortex: one is taken off.  The one with a vortex core stays (on its vortex, before one waiting for
+        it), else the finer one, else the one put on by hand, else the older.  (Zooms held on two vortices near each
+        other cover less of each other.)"""
         from .nest import _share
         auto = getattr(self, "auto_zooms", None)
         auto = auto() if auto is not None else {}
@@ -980,7 +980,8 @@ class Engine:
                 spin = fa is not None and fb is not None and math.hypot(fa[3] - fb[3], fa[4] - fb[4]) < 300.0
                 if self.t - t0 < (ZOOM_SAME_SPIN if spin else ZOOM_SAME_FOR):
                     continue
-                keep, gone = sorted((a, b), key=lambda z: (z.core is None, round(float(z.chain[-1].env.grid.dx), 3),
+                keep, gone = sorted((a, b), key=lambda z: (z.core is None, not getattr(z.core, "items", None),
+                                                           round(float(z.chain[-1].env.grid.dx), 3),
                                                            z.id in auto, z.id))
                 if gone.id not in auto:
                     auto.pop(keep.id, None)       # (yours went into the auto zoom's: that one is yours now)

@@ -1401,16 +1401,20 @@ class Simulation:
             self._frame_now = True
             self._time_left = 6
         elif name == "tornado_core":
-            zs = self.engine.zooms
-            z = next((q for q in zs if q.id == int(kw["id"])), None) if kw.get("id") is not None else (zs[0] if zs else None)
-            if z is None:
+            # every zoom's (each goes onto its own zoom's vortex while that is EF0 or stronger), or that of zoom ``id``
+            zs = [q for q in self.engine.zooms if kw.get("id") is None or q.id == int(kw["id"])]
+            if not zs:
                 raise ValueError("no tornado zoom for a vortex core")
-            if kw.get("on"):                  # one vortex core at a time: off the other zooms first, if this one can have it
-                z.core_fits(kw.get("dx"))
-                for q in zs:
-                    if q is not z and q.core is not None:
-                        q._core_remove("moved to another zoom")
-            z.set_core(bool(kw.get("on")), kw.get("dx"), kw.get("km"))
+            no = []
+            for z in zs:
+                try:
+                    z.set_core(bool(kw.get("on")), kw.get("dx"), kw.get("km"))
+                except ValueError as exc:     # (too coarse for this zoom, or no room: the others still have theirs)
+                    no.append((z, exc))
+            if len(no) == len(zs):
+                raise no[0][1]
+            for z, exc in no:
+                self.engine.note("nest", f"tornado zoom #{z.id}: vortex core not changed: {exc}")
             self._frame_now = True
         elif name == "cyclone_nest":
             self._cyclone_nests_set(kw)
@@ -2426,7 +2430,7 @@ class Simulation:
         if start:
             size *= tz.DETAIL[start][2] / tz.DETAIL[detail][2]
         try:
-            z = eng.tornado_box(spot[0], spot[1], size, put, snap_km=spot[2], core=bool(az.get("core")) and not eng.zooms and not start,
+            z = eng.tornado_box(spot[0], spot[1], size, put, snap_km=spot[2], core=bool(az.get("core")) and not start,
                                 core_dx=az.get("core_dx"), core_km=az.get("core_km"), add=bool(eng.zooms))
         except ValueError as exc:
             eng.note("nest", f"auto tornado zoom could not go on storm #{s['storm']}: {exc}")
@@ -2494,6 +2498,7 @@ class Simulation:
         if cur not in sg.LADDER or sg.LADDER.index(cur) >= sg.LADDER.index(want):
             rec.pop("build", None)                # (there already: the speed target took it there, or it was asked
             z.build_cap = None                    # for coarser meanwhile)
+            self._az_core(z, az)
             return
         tvs = float(rd.TVS_VROT)
         vr = float(st["vrot"]) / tvs if st is not None else 0.0
@@ -2508,6 +2513,7 @@ class Simulation:
         if not rungs:
             rec.pop("build", None)
             z.build_cap = None
+            self._az_core(z, az)
             return
         if tor or (st is not None and st.get("tornado")):
             to, why = want, "a tornado is on the ground"
@@ -2538,6 +2544,7 @@ class Simulation:
                     eng.tornado_resize(box, z.id)
                 except (ValueError, AttributeError) as exc:
                     eng.note("nest", f"auto tornado zoom #{zid}: its box not back to {box:g} km: {exc}")
+            self._az_core(z, az)
         else:
             rec["build"]["mid"] = True
             z.build_cap = to
@@ -2546,6 +2553,15 @@ class Simulation:
         self._frame_now = True
         eng.note("nest", f"auto tornado zoom #{zid} built up {cur} -> {to}"
                          f"{'' if to == want else ' (on its way to ' + want + ')'}: {why}")
+
+    def _az_core(self, z, az: dict) -> None:
+        """The vortex core of an auto zoom that has built up (it went on without one)."""
+        if not az.get("core") or z.core is not None:
+            return
+        try:
+            z.set_core(True, az.get("core_dx"), az.get("core_km"))
+        except ValueError as exc:
+            self.engine.note("nest", f"auto tornado zoom #{z.id}: no vortex core: {exc}")
 
     def _az_build_mid(self, rungs: list, want: str):
         """The build-up's step part way: of ``rungs`` (coarser than ``want``), the finest whose finest spacing is a
@@ -2896,7 +2912,7 @@ class Simulation:
         size = float(az.get("size_km") or tz.DETAIL[detail][2])
         spot = self._az_spot(float(c.x), float(c.y), True) or (float(c.x), float(c.y), None)
         try:
-            z = eng.tornado_box(spot[0], spot[1], size, detail, snap_km=spot[2], core=bool(az.get("core")) and not eng.zooms,
+            z = eng.tornado_box(spot[0], spot[1], size, detail, snap_km=spot[2], core=bool(az.get("core")),
                                 core_dx=az.get("core_dx"), core_km=az.get("core_km"), add=bool(eng.zooms))
         except ValueError as exc:
             eng.note("nest", f"auto tornado zoom could not go on the tornado at {c.x / 1000:.0f}, {c.y / 1000:.0f} km: "

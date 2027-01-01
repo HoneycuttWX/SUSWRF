@@ -2639,8 +2639,9 @@ function saveZoomBox() {
   $('tornadoBoxKm').value = v;
   try { localStorage.setItem('tzBox.' + $('tornadoDetail').value, String(v)); } catch (e) { /* private window: this page only */ }
 }
-// ＋ keep ticked and zooms running: the new one goes beside them (engine.tornado_box add)
-const zoomAdding = () => $('tornadoAdd').checked && !!(S.run && (S.run.tornadoes || []).length);
+// ticked (as it starts): the new zoom goes beside those running (engine.tornado_box add), which the run knows best: one
+// put on a moment ago is not in the page's list yet
+const zoomAdding = () => $('tornadoAdd').checked;
 async function placeZoomAt(x, y, e) {
   setTool('pan');
   if (!runActive()) { notify('The tornado zoom works on a running model: start a run first.'); return; }
@@ -3484,7 +3485,7 @@ function bindUI() {
     S.setup.engine = { ...(S.setup.engine || {}), overlap_nests: $('overlapNests').checked };
     if (runActive()) { try { await api('/api/run/overlap', { on: $('overlapNests').checked }); } catch (e) { notify('Overlap nests: ' + e.message); } }
   };
-  $('tornadoCore').onchange = $('tornadoCoreKm').onchange = async () => {   // the running zoom's vortex core
+  $('tornadoCore').onchange = $('tornadoCoreKm').onchange = async () => {   // the running zooms' vortex cores
     const tz = S.run && S.run.tornado, a = coreAsk();
     $('tornadoCoreKm').value = a.core_km;                 // (as it is used: within its limits)
     syncZoomMirror();
