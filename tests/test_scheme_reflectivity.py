@@ -5,6 +5,8 @@ import sys
 import unittest
 from pathlib import Path
 
+from arhtmodelviewer import cpu
+
 ROOT = Path(__file__).resolve().parents[1]
 CODE = """
 import sys, tempfile
@@ -35,6 +37,7 @@ class SchemeReflectivity(unittest.TestCase):
                            timeout=300)
         self.assertIn("own reflectivity", r.stdout, r.stderr[-1500:])
 
+    @unittest.skipUnless(cpu.compiler_available(), "the CPU backend's compiler is not installed")
     def test_processor(self):
         for mp in (28, 18):
             with self.subTest(mp=mp):

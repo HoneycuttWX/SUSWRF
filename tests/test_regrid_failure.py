@@ -21,7 +21,7 @@ class Grid:
 
 class FakeNests:
     def __init__(self, eng, *a, parent=None):
-        self.eng, self.parent, self.inner, self.items = eng, parent, None, []
+        self.eng, self.parent, self.inner, self.items, self.owner = eng, parent, None, [], None
 
     def clear(self, why):
         self.items = []
@@ -89,6 +89,14 @@ class FailedRegrid(unittest.TestCase):
             self.e.regrid(-2)
         self.assertIsNone(self.half_built[0].state)              # (given back before the nests take their room)
         self.assertEqual(self.seeds, [{"dx": 55.0}])
+        self.check_kept()
+
+    def test_a_hand_nest_beside_a_zooms_own_level(self):
+        zoom = FakeNests(self.e)
+        zoom.owner = self.e.zooms[0]
+        self.e.nests = nest.Siblings([zoom, self.e.nests])
+        with self.assertRaises(MemoryError):
+            self.e.regrid(-2)
         self.check_kept()
 
     def test_refused_before_anything_is_taken_off(self):

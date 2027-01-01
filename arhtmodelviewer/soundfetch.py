@@ -41,6 +41,7 @@ KEEP = 600.0                   # s: a forecast file is asked for again after thi
 MAX_AGE = 48.0                 # h: an older "newest run" is a feed that has stopped
 NEAR_KM, NEAR_N = 150.0, 6     # a forecast's stand-ins for an airport that has none
 SAME_KM = 15.0                 # OUN and KOUN are one place if they are this near
+FAR_KM = 50.0                  # a forecast site this far from the airport of its own id is another place (KCMA, MMCN)
 BALLOON_HOURS = (0, -1, 1, -2, 2, -3, 3)      # where to look around the hour asked for
 MAX_LEVELS = 400               # (the newest balloons report every second)
 _ID = re.compile(r"[A-Z0-9]{3,5}")
@@ -166,8 +167,11 @@ def _column(p, z, t, td, wd, ws, title: str, source: str) -> tuple[Sounding, lis
 
 # ---------------------------------------------------------------- weather balloons
 def parse_raob(data: dict, station: str) -> list[tuple[_dt.datetime, dict]]:
+    """The station's own soundings in the archive's answer: [(when, its columns)]."""
     out = []
     for f in data.get("profiles") or []:
+        if str(f.get("station") or "").upper() != station:
+            continue
         when = _dt.datetime.fromisoformat(f["valid"].replace("Z", "+00:00"))
         lev = f.get("profile") or []
         out.append((when, {k: np.array([np.nan if x.get(k) is None else x[k] for x in lev], dtype=np.float64)
@@ -185,7 +189,7 @@ def balloon(station: str, when: _dt.datetime) -> dict:
         t = when + _dt.timedelta(hours=h)
         q = urllib.parse.urlencode({"ts": t.strftime("%Y%m%d%H00"), "station": sid})
         try:
-            got = parse_raob(json.loads(_get(RAOB_URL + q)), sid)
+            got = [x for x in parse_raob(json.loads(_get(RAOB_URL + q)), sid) if abs(x[0] - when) <= _dt.timedelta(hours=3)]
         except NotThere:
             got = []
         except (json.JSONDecodeError, KeyError, TypeError):
@@ -194,7 +198,7 @@ def balloon(station: str, when: _dt.datetime) -> dict:
             break
     else:
         raise NotThere(f"no balloon from {sid} within 3 hours of {when:%Y-%m-%d %H} UTC. Most fly at 00 and 12 UTC")
-    valid, c = got[0]
+    valid, c = min(got, key=lambda x: abs(x[0] - when))
     title = f"{sid} {valid:%Y-%m-%d %H}Z balloon"
     s, notes = _column(c["pres"], c["hght"], c["tmpc"], c["dwpc"], c["drct"], c["sknt"], title, "raob")
     if valid != when:
@@ -330,12 +334,16 @@ def forecast(model: str, station: str, hour: int = 0, run_at=None) -> dict:
             notes.append(f"the {name} ended, so this is its last run, from {began:%Y-%m-%d %H} UTC")
     # Penn State's three-letter ids are its own: OUN is KOUN, but SPA is in New Jersey and KSPA in South Carolina
     typed, listed = str(station or "").strip().upper(), {s["id"]: s for s in forecast_sites() if model in s["models"]}
-    here = next((s for s in forecast_sites() + airports() + balloon_sites() if s["id"] == asked), None)
+    airport = next((s for s in airports() + balloon_sites() if s["id"] == asked), None)
+    here = listed.get(asked) or airport or next((s for s in forecast_sites() if s["id"] == asked), None)
+    apart = _km(airport["lat"], airport["lon"], here["lat"], here["lon"]) if airport else 0.0
     if typed != asked and typed in listed:                     # its own id, typed or picked from the list
         km = _km(here["lat"], here["lon"], listed[typed]["lat"], listed[typed]["lon"])
         if km > SAME_KM:
             notes.append(f"{typed} is a forecast site {listed[typed]['name']}, {km:.0f} km from the airport {asked}")
         asked, here = typed, listed[typed]
+    elif apart > FAR_KM:
+        notes.append(f"{asked} is a forecast site {here['name']}, {apart:.0f} km from the airport {asked} ({airport['name']})")
     elif asked not in listed and asked[0] == "K" and asked[1:] in listed:
         twin = listed[asked[1:]]
         if here is None or _km(here["lat"], here["lon"], twin["lat"], twin["lon"]) <= SAME_KM:

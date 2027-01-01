@@ -6,7 +6,7 @@ from types import SimpleNamespace as N
 from arhtmodelviewer import engine as E
 
 try:
-    from arhtmodelviewer import nest
+    from arhtmodelviewer import nest, tornado
 except Exception:           # noqa: BLE001 - no CuPy
     nest = None
 
@@ -58,6 +58,7 @@ class AddNest(unittest.TestCase):
         self.assertTrue(self.e.add_nest(30e3, 30e3))
         self.assertIsInstance(self.e.nests, nest.Siblings)
         self.assertEqual((len(zoom.items), len(self.e._storm_nests().items)), (0, 1))
+        self.assertEqual(tornado._levels(self.e, self.e._storm_nests()), [self.e._storm_nests()])     # (a regrid puts it back)
 
     def test_refusals_say_why(self):
         e = self.e

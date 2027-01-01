@@ -69,6 +69,17 @@ class Balloons(unittest.TestCase):
         self.assertEqual(len(self.asked), 2)
         self.assertIn("none was flown at 00 UTC", r["notes"][0])
 
+    def test_another_station_or_time_is_not_taken(self):
+        """The archive's answer has to be the station's own, within the 3 hours."""
+        with self.assertRaisesRegex(LookupError, "no balloon from KDEN within 3 hours"):
+            self.get(raob(), station="KDEN")
+        with self.assertRaisesRegex(LookupError, "no balloon from KOUN within 3 hours"):
+            self.get(raob(valid="1999-05-08T00:00:00Z"))
+        with self.assertRaisesRegex(LookupError, "no balloon from KOUN within 3 hours"):
+            self.get(raob().replace(b'"station": "KOUN", ', b""))
+        with self.assertRaisesRegex(LookupError, "no balloon from NONE within 3 hours"):
+            self.get(raob().replace(b'"station": "KOUN", ', b""), station="NONE")
+
     def test_none_flown(self):
         with self.assertRaisesRegex(LookupError, "no balloon from KOUN within 3 hours"):
             self.get(lambda u: None)
@@ -152,6 +163,11 @@ class Forecasts(unittest.TestCase):
         F._files.clear()
         r = self.get(have, station="SPA")
         self.assertEqual(r["station"], "SPA"); self.assertIn("km from the airport KSPA", r["notes"][0])
+
+    def test_a_site_far_from_the_airport_of_its_id(self):
+        """Penn State's KCMA is in New England, the airport in California."""
+        r = self.get({"KCMA": bufkit(self.start, sid="KCMA")}, station="KCMA")
+        self.assertRegex(r["notes"][0], r"KCMA is a forecast site .* 4187 km from the airport KCMA \(Camarillo")
 
     def test_a_past_run(self):
         run = dt.datetime(2026, 10, 15, 6, tzinfo=UTC)

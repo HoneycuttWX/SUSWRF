@@ -203,7 +203,9 @@ def _holes(patch, nests) -> tuple:
     if key not in _HOLES:
         if len(_HOLES) > 64:
             _HOLES.clear()
-        _HOLES[key] = cp.asarray(out or [0, 0, 0, 0], dtype=cp.int32)
+        boxes = cp.asarray(out or [0, 0, 0, 0], dtype=cp.int32)
+        cp.cuda.get_current_stream().synchronize()         # (ready before another nest's stream reads them, as nest._axis)
+        _HOLES[key] = boxes
     return _HOLES[key], len(out) // 4
 
 

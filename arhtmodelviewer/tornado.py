@@ -70,11 +70,11 @@ NEAR_WEIGHT = 0.35
 HAND_HOLD = 120.0
 
 
-def _levels(eng) -> list:
+def _levels(eng, top=None) -> list:
     """The run's own nest levels (its refinement nests), outer first: what a tornado zoom's own chain goes inside --
-    not another zoom's (a level a zoom owns, or the Siblings holding the zooms' chains, ends them)."""
+    not another zoom's (a level a zoom owns, or the Siblings holding the zooms' chains, ends them).  ``top``: from this level on, not from the run's root."""
     from .nest import Siblings
-    out, n = [], eng.nests
+    out, n = [], eng.nests if top is None else top
     while n is not None and not isinstance(n, Siblings) and getattr(n, "owner", None) is None:
         out.append(n)
         n = n.inner

@@ -44,7 +44,9 @@ class Files(unittest.TestCase):
         self.rec.start()
         self.rec.timed("/api/volume?far=1&x0=2", lambda: time.sleep(0.01))
         self.rec.lock_wait("volume", 0.2, 0.05)
-        time.sleep(0.3)
+        end = time.monotonic() + 10
+        while time.monotonic() < end and sum(r["k"] == "v" for r in read(self.rec.dir, "server")) < 3:
+            time.sleep(0.05)
         self.rec.stop()
         rows = read(self.rec.dir, "server")
         self.assertEqual((rows[0]["k"], rows[-1]["k"], rows[-1]["why"]), ("start", "end", "stopped"))

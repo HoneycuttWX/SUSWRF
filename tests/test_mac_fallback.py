@@ -29,14 +29,16 @@ class Supervisor(unittest.TestCase):
         self.assertEqual(self.run_with("metal", [main.RESTART_CODE, 0]), (["metal", "cpu"], 0))
 
     def test_so_does_a_crash(self):
-        for s in (signal.SIGSEGV, signal.SIGABRT, signal.SIGBUS):
-            self.assertEqual(self.run_with("metal", [-s, 0]), (["metal", "cpu"], 0))
+        for s in ("SIGSEGV", "SIGABRT", "SIGBUS"):
+            if not hasattr(signal, s):                             # (Windows has no SIGBUS)
+                continue
+            self.assertEqual(self.run_with("metal", [-getattr(signal, s), 0]), (["metal", "cpu"], 0))
 
     def test_an_update_keeps_the_processor(self):
         self.assertEqual(self.run_with("metal", [main.RESTART_CODE, main.UPDATE_CODE, 0]), (["metal", "cpu", "cpu"], 0))
 
     def test_a_port_in_use_or_a_stop_does_not(self):
-        for code in (1, -signal.SIGTERM, -signal.SIGKILL):
+        for code in (1, -signal.SIGTERM, -getattr(signal, "SIGKILL", 9)):
             self.assertEqual(self.run_with("metal", [code]), (["metal"], code))
 
     def test_other_backends_as_before(self):

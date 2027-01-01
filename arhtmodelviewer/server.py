@@ -2357,8 +2357,36 @@ class _Server(ThreadingHTTPServer):
         super().server_bind()
 
 
+class _SharedServer(_Server):
+    """Listens for other computers: closing it also ends the connections they have open."""
+
+    def __init__(self, *args):
+        self._live, self._live_lock = set(), threading.Lock()
+        super().__init__(*args)
+
+    def process_request(self, request, client_address):
+        with self._live_lock:
+            self._live.add(request)
+        super().process_request(request, client_address)
+
+    def shutdown_request(self, request):
+        with self._live_lock:
+            self._live.discard(request)
+        super().shutdown_request(request)
+
+    def server_close(self):
+        import socket
+        super().server_close()
+        with self._live_lock:
+            for r in self._live:
+                try:
+                    r.shutdown(socket.SHUT_RDWR)
+                except OSError:                           # (it ended meanwhile)
+                    pass
+
+
 from .share import Sharing
-SHARING = Sharing(_lan_addresses, lambda a: _Server((a, _NET["port"]), Handler), lambda got: _NET.update(lan=got))
+SHARING = Sharing(_lan_addresses, lambda a: _SharedServer((a, _NET["port"]), Handler), lambda got: _NET.update(lan=got))
 
 
 def serve(port: int = 8830, open_browser: bool = True, lan: bool = False):

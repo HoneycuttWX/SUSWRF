@@ -94,6 +94,25 @@ class Switch(unittest.TestCase):
         self.assertEqual((s.state()["on"], s.state()["forced"], self.made), (True, True, {}))
 
 
+class Connections(unittest.TestCase):
+    def test_off_ends_the_ones_that_are_open(self):
+        import http.client
+        import threading
+        from arhtmodelviewer import server
+        s = server._SharedServer(("127.0.0.1", 0), server.Handler)
+        threading.Thread(target=s.serve_forever, kwargs={"poll_interval": .02}, daemon=True).start()
+        c = http.client.HTTPConnection("127.0.0.1", s.server_port, timeout=5)
+        self.addCleanup(c.close)
+        for _ in range(2):                                 # (one connection, used again)
+            c.request("GET", "/favicon.ico")
+            c.getresponse().read()
+        held = c.sock
+        self.assertIsNotNone(held)
+        s.shutdown()
+        s.server_close()
+        self.assertEqual(held.recv(1), b"")
+
+
 class Velocities(unittest.TestCase):
     def test_no_radar_folds_unless_asked(self):
         from arhtmodelviewer import geo, sim

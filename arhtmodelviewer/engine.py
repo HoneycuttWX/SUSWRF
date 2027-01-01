@@ -707,7 +707,7 @@ class Engine:
         try:
             from . import tornado as _tz
             from .nest import snapshot_patch
-            for depth, lvl in enumerate(_tz._levels(self)):
+            for depth, lvl in enumerate(_tz._levels(self, self._storm_nests())):      # (they may hang beside a zoom's own)
                 for n in lvl.items:
                     if n.pin is None or n.adopted:       # (one a zoom took over: it takes it again on the new grid)
                         d = n.patch.to_json()

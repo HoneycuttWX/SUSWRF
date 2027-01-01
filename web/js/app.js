@@ -2928,7 +2928,7 @@ function valueAt(x, y) {
       if (!c) return 'no data';
       const v = Colors.codeValue(c, S.rasterInfo.scale, S.rasterInfo.offset, S.rasterInfo.header.asinh);
       return `${(S.product === 'rain' ? Colors.rainMm(v) : v).toFixed(['vort', 'conv', 'vorttrack'].includes(S.product) ? 4 : 1)} ${units}` +
-        (swath ? `\n${fmtM(p.dx)} m grid` : '');
+        (swath ? `\n${fmtM(p.dx || (p.x1 - p.x0) / p.nx * 1000)} m grid` : '');
     }
   }
   return null;
