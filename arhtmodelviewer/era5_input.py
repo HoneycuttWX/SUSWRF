@@ -37,7 +37,7 @@ def read_hour(valid, area):
                 raise ValueError(f"{path.name} lacks {valid:%Y-%m-%d %HZ}") from exc
             lat, lon = var("latitude","lat"), var("longitude","lon")
             yy = np.asarray(lat[:],float)
-            xx = west + (np.asarray(lon[:],float) - west + 180) % 360 - 180
+            xx = west + np.round((np.asarray(lon[:],float) - west + 1e-4) % 360 - 1e-4, 6)      # eastward from the west edge
             def subset(values, low, high):
                 idx = np.flatnonzero((values >= low-1e-5) & (values <= high+1e-5))
                 idx = idx[np.argsort(values[idx])]

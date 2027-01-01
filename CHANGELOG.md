@@ -1,3 +1,32 @@
+# 3.5.4.12 | Bug fixes: wrong weather, lost files and security
+
+### Weather
+
+- In lake-effect and hurricane runs, refinement nests read the water and sea temperature from the wrong place. A nest over the middle of a lake could find that part of it was land, and a hurricane's nest got sea that was up to several degrees too cold.
+- A tornado zoom in a lake or hurricane run got too little heat, moisture and drag from the water in its finest grid.
+- Tornado zooms work with simulated weather (the Weather tab, chase days, HRRR and ERA5). The finest grid could not be built there before.
+- When the large-scale air changes during a run, the air that blows in at the edges changes with it at once.
+- ERA5 runs outside the US get their own region. In many places, such as Germany and Australia, the map asked for more of the world than there is, and a run from downloaded files could not start. We tested this with made-up data, not with a real download.
+- Winds marked as missing (999 or -9999) in a sounding are filled in from the levels above and below. Before, 999 was read as 999 knots, and Skew-T Lab read -9999 as calm.
+- An HRRR hour that is incomplete in NOAA's archive is no longer used or kept. You get a message and can try again later.
+- A dryline day that runs longer than 40 hours no longer makes the dryline jump by about 50 km.
+- The sounding you pick last is the one you get, however long each takes to load. **Launch run** and saving a setup wait for it.
+- If the model goes back to an earlier moment after a blow-up, winds from the part it threw away no longer stay in the wind and vorticity swaths.
+- After you change a run's grid spacing, the model can recover from a blow-up straight away, and a tornado zoom's vortex core keeps its spacing and size.
+
+### Saved files
+
+- Saving a setup asks before it replaces another one whose name becomes the same file name, such as "May:3" and "May 3".
+- Opening a sounding or color table with the name of one you already have keeps both. The new one gets "(2)" after its name.
+- One damaged setup no longer hides the whole list. It is marked as damaged, and you can delete it.
+
+### Security
+
+- Other computers can no longer fill up this PC's memory with one huge request, or make chase mode's server hang by asking for an enormous area.
+- The limit on wrong chase join codes can't be dodged by faking an address any more, and there is now a limit for everyone together.
+- Text from a sounding file can't run as code in Skew-T Lab.
+- The phone page's Pause and Stop only act on the run it is showing.
+
 # 3.5.4.11 | Macs, WebGPU and smoother chase graphics
 
 ### Macs (experimental)

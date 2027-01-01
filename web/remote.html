@@ -128,8 +128,8 @@
   }
   seg('prod', 'p', v => prod = v); seg('view', 'v', v => view = v);
   $('site').onchange = () => { site = $('site').value; imgKey = ''; refreshImage(); };
-  $('bPause').onclick = async () => { await api('control', { action: last && last.status === 'paused' ? 'resume' : 'pause' }).catch(e => alert(e.message)); tick(); };
-  $('bStop').onclick = async () => { if (confirm('Stop the run? It cannot be resumed.')) { await api('control', { action: 'stop' }).catch(e => alert(e.message)); tick(); } };
+  $('bPause').onclick = async () => { await api('control', { action: last && last.status === 'paused' ? 'resume' : 'pause', run_id: last && last.run_id }).catch(e => alert(e.message)); tick(); };
+  $('bStop').onclick = async () => { const id = last && last.run_id; if (confirm('Stop the run? It cannot be resumed.')) { await api('control', { action: 'stop', run_id: id }).catch(e => alert(e.message)); tick(); } };
 
   let asked = 0, answered = 0;                  // (a slow answer that comes after a newer one is dropped)
   async function tick() {

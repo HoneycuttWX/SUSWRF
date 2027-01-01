@@ -272,22 +272,34 @@ class MinSwath:
         ny, nx = a.shape
         _kernel("swath")(u, v, dx, dy, ny, nx, edge, holes, nh, a, size=ny * nx)
 
+    def sub_step(self, patch, nests=(), checkpoint=None) -> None:
+        """After each of a nest's own steps.  ``checkpoint``: the time of the engine's last one (it is made before the
+        step: all that was added until now is in it, what comes now is not)."""
+        self._commit(checkpoint)
+        self.add(patch, nests=nests)
+
     def step(self, t: float, patches, live, checkpoint=None, nests=()) -> None:
         """After each step of the run to ``t``: its own grids ``patches`` added, the grids not in ``live`` (ids) put
         away; ``checkpoint``: the time of the engine's last one; ``nests``: the finer grids over them (add)."""
-        if t < self.t:                                        # taken back to it
+        self._commit(checkpoint)
+        if t <= self.t:                                       # taken back to it (in its first step: to this very time)
             self.bufs.clear()
             self.recent.clear()
-        elif checkpoint != self.checkpoint:
-            self.flush()
-            for dx, tiles in self.recent.items():
-                _merge(self.kept.setdefault(dx, {}), tiles)
-            self.recent = {}
-        self.t, self.checkpoint = t, checkpoint
+        self.t = t
         for pid in [k for k in self.bufs if k not in live]:
             self._put(self.bufs.pop(pid))
         for p in patches:
             self.add(p, self.own_edge, nests)
+
+    def _commit(self, checkpoint) -> None:
+        """A new checkpoint: what was added before it stays, whatever the watchdog takes back."""
+        if checkpoint == self.checkpoint:
+            return
+        self.checkpoint = checkpoint
+        self.flush()
+        for dx, tiles in self.recent.items():
+            _merge(self.kept.setdefault(dx, {}), tiles)
+        self.recent = {}
 
     def flush(self) -> None:
         """Every grid's minimum so far onto the tiles (the grids go on from there)."""

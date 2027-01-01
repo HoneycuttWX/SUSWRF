@@ -461,12 +461,14 @@
       '<option value="bufkit">BUFKIT (.buf)</option>' +
       '</select></label>' +
       '<label id="optSummaryWrap"><input type="checkbox" id="optSummary"> append parameter summary as # comments</label>' +
-      '<label>Station <input type="text" id="optStation" class="num" value="' + m.station + '" size="6"></label>' +
-      '<label>Time <input type="text" id="optTime" class="num" value="' + m.time + '" size="12"></label>',
+      '<label>Station <input type="text" id="optStation" class="num" size="6"></label>' +
+      '<label>Time <input type="text" id="optTime" class="num" size="12"></label>',
       '',
       '<span class="msg" id="modalMsg"></span>' +
       (canSaveFile() ? '<button class="btn" id="dlBtn">Save .txt</button>' : '') +
       '<button class="btn primary" id="copyBtn">Copy to clipboard</button>');
+    $('#optStation').value = m.station;         // (a file's own text: never as HTML)
+    $('#optTime').value = m.time;
     refreshExport();
     $('#optSummary').addEventListener('change', refreshExport);
     $('#optFormat').addEventListener('change', function () {
@@ -554,11 +556,10 @@
   }
 
   function renderStepPicker(b, idx) {
-    var opts = b.times.map(function (t, i) {
-      return '<option value="' + i + '"' + (i === idx ? ' selected' : '') + '>' +
-             t.time + ' (' + t.levels.length + ')</option>';
-    }).join('');
-    $('#bufSteps').innerHTML = '<label>Forecast hour <select id="bufStep">' + opts + '</select></label>';
+    $('#bufSteps').innerHTML = '<label>Forecast hour <select id="bufStep"></select></label>';
+    b.times.forEach(function (t, i) {
+      $('#bufStep').add(new Option(t.time + ' (' + t.levels.length + ')', i, false, i === idx));
+    });
     $('#bufStep').addEventListener('change', function () { doImport(+this.value); });
   }
 

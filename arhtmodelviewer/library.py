@@ -461,8 +461,9 @@ class Library:
         self.refresh()
 
     # ------------------------------------------------------------ imports
-    def import_file(self, kind: str, name: str, text: str) -> dict:
-        """Copy an opened file into data/imported/ so runs and later sessions find it."""
+    def import_file(self, kind: str, name: str, text: str, replace: bool = False) -> dict:
+        """Copy an opened file into data/imported/ so runs and later sessions find it.  One of that name with other
+        contents stays as it is, and this one becomes "name (2)", unless ``replace``."""
         if kind not in ("sounding", "palette"):
             raise ValueError("kind must be sounding or palette")
         safe = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", Path(name).name).strip(" .") or "imported"
@@ -486,8 +487,11 @@ class Library:
             got = ("sounding", "text")
         d = IMPORTED / ("soundings" if kind == "sounding" else "palettes")
         d.mkdir(parents=True, exist_ok=True)
-        f = d / safe
-        f.write_text(text, encoding="utf-8")
+        f, i = d / safe, 2
+        data = text.replace("\n", os.linesep).encode("utf-8")
+        while not replace and f.exists() and not (f.is_file() and f.read_bytes() == data):
+            f, i = d / f"{Path(safe).stem} ({i}){Path(safe).suffix}", i + 1
+        f.write_bytes(data)
         st = f.stat()
         self._cache[str(f)] = [st.st_mtime, st.st_size, got[0], got[1]]
         root = next(r for r in self.roots() if r["path"] == str(IMPORTED))

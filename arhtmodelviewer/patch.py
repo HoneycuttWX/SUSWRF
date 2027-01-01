@@ -416,8 +416,12 @@ class Patch:
         held.put(self.state, held.rect, whole=True)
         self.lbc_end = getattr(self.state, "atmo_lbc_end", math.inf)
 
-    def renew_boundaries(self, t: float) -> None:
-        """Fresh lateral boundary tables from model time t (moving air masses)."""
+    def renew_boundaries(self, t: float, changed: bool = False) -> None:
+        """Fresh lateral boundary tables from model time t (moving air masses).  ``changed``: the air itself is another
+        (its fronts, the grid's motion, the environment), so the frames kept from before (environment.lateral_boundaries)
+        no longer hold."""
+        if changed:
+            self.state._lbc_frames = None
         self.lbc_end = self.env.attach_boundaries(self.state, self.cfg, self.rect, t0=t)
 
     def refresh_airmass(self, t: float) -> None:

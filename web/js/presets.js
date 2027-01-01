@@ -10,6 +10,7 @@ const Presets = (() => {
   const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
   function describe(s) {
+    if (!s) return 'This file is damaged and cannot be read. You can delete it.';
     const dom = s.domain || {};
     const parts = [s.sounding + (s.changes.length ? ` (+${s.changes.length} change${s.changes.length === 1 ? '' : 's'})` : ''),
       gridLabel(s.grid), dom.mode === 'fixed' ? `fixed ${dom.size_km} km` : dom.max_km ? `patches up to ${dom.max_km} km` : 'unlimited'];
@@ -29,7 +30,7 @@ const Presets = (() => {
   }
 
   async function refresh() {
-    try { items = await getJSON('/api/setups'); } catch (e) { return; }
+    try { items = await getJSON('/api/setups'); } catch (e) { note('The list of saved setups could not be read: ' + e.message); return; }
     setHTML('psList', items.map(it =>
       `<div class="item col" data-name="${esc(it.name)}"><div><b>${esc(it.name)}</b><br><span class="meta">` +
       `${esc(describe(it.summary))}<br>saved ${esc(String(it.saved).replace('T', ' ').slice(0, 16))}</span></div>` +
@@ -49,14 +50,20 @@ const Presets = (() => {
 
   // the setup for the next run (what Start new run would use), or the settings of the run on the map
   async function save(fromRun) {
+    if (!fromRun && !await soundingReady()) return;
     const settings = fromRun ? S.run && S.run.settings : readSetupFromForm();
     if (!settings) { notify('There is no run to save.'); return; }
     const name = await ask(fromRun ? "Save this run's settings as:" : 'Save the setup as:', 'Save', suggested(settings));
     if (!name || !name.trim()) return;
-    if (items.some(i => i.name.toLowerCase() === name.trim().toLowerCase()) &&
-        !await ask(`"${name.trim()}" is saved already. Replace it?`, 'Replace')) return;
     try {
-      const got = await getJSON('/api/setups/save', { name: name.trim(), settings });
+      // (the server knows which file the name becomes: "May:3" is "May 3" there)
+      let got;
+      try { got = await getJSON('/api/setups/save', { name: name.trim(), settings }); }
+      catch (e) {
+        if (!e.data || !e.data.exists) throw e;
+        if (!await ask(`"${e.data.exists}" is saved already. Replace it?`, 'Replace')) return;
+        got = await getJSON('/api/setups/save', { name: name.trim(), settings, replace: true });
+      }
       await refresh();
       if (got.warnings.length) notify(got.warnings.join('\n\n'));
       note(`Saved "${got.name}" (in the viewer's setups folder).`);

@@ -469,8 +469,9 @@ def _pressure_sounding(a, title, source):
         z[down] = _hydrostatic_heights(p[down], T[down], qv[down], z[anchor])
         notes.append(f"Surface height was missing. Estimated {z[0]:.0f} m from pressure and temperature "
                      "using the next known height.")
-    wd = np.where(a[:, 4] > -999, a[:, 4], np.nan)
-    ws = np.where(a[:, 5] > -999, a[:, 5], np.nan) * KT
+    # (missing: -999, -9999, and 999 or 9999 as misread() knows them: read as winds they were 999 kt)
+    wd = np.where((a[:, 4] > -999) & (a[:, 4] < 999), a[:, 4], np.nan)
+    ws = np.where((a[:, 5] > -999) & (a[:, 5] < 999), a[:, 5], np.nan) * KT
     u, v = _fill_winds(z, *dirspd_to_uv(wd, ws), notes)
     return Sounding(z, p, T, qv, u, v, title, source, notes).cleaned()
 

@@ -39,6 +39,7 @@ import numpy as np
 from pathlib import Path
 
 from . import osmfetch
+from . import landscape
 from .landscape import OSM_CACHE
 
 # ---------------------------------------------------------------- buildings
@@ -209,11 +210,8 @@ def buildings(proj, box_km) -> dict:
     lat, lon = (np.asarray(v) for v in proj.inv(xs, ys))
     S = BUILDING_CELL
     clat, clon = float(lat[4:6].mean()), float(lon[6:8].mean())
-    cells = [(round(a * S, 2), round(b * S, 3))
-             for a in range(int(math.floor(lat.min() / S)), int(math.floor(lat.max() / S)) + 1)
-             for b in range(int(math.floor(lon.min() / S)), int(math.floor(lon.max() / S)) + 1)]
-    if len(cells) > 100:
-        raise ValueError("the box is too big for the buildings")
+    rows, cols = landscape.box_cells(lat, lon, S, 100, "buildings")
+    cells = [(round(a * S, 2), round(b * S, 3)) for a in rows for b in cols]
     cells.sort(key=lambda c: (c[0] + S / 2 - clat) ** 2 + ((c[1] + S / 2 - clon) * 0.8) ** 2)
     out, pending = [], 0
     for c in cells:
@@ -513,11 +511,8 @@ def fuel(proj, box_km) -> dict:
     ys = np.array([y0, y0, y1, y1]) * 1000.0
     lat, lon = (np.asarray(v) for v in proj.inv(xs, ys))
     S = FUEL_CELL
-    cells = [(round(a * S, 2), round(b * S, 2))
-             for a in range(int(math.floor(lat.min() / S)), int(math.floor(lat.max() / S)) + 1)
-             for b in range(int(math.floor(lon.min() / S)), int(math.floor(lon.max() / S)) + 1)]
-    if len(cells) > 120:
-        raise ValueError("the box is too big for the gas stations")
+    rows, cols = landscape.box_cells(lat, lon, S, 120, "gas stations")
+    cells = [(round(a * S, 2), round(b * S, 2)) for a in rows for b in cols]
     out, pending = [], 0
     for c in cells:
         f = _f_file(*c)
@@ -631,6 +626,7 @@ def air(sim, pts, grid: bool = False, span: float | None = None, half: int | Non
 _LOCK = threading.Lock()
 _HOST = {"on": False, "code": None}
 _PLAYERS: dict[str, dict] = {}                  # token -> {id, name, kind, color, s (state), ts, addr, spec, watch}
+FAILS_ALL = 100                 # wrong join codes in 5 minutes, from everyone together, before no more are taken
 _FAILS: dict[str, list[float]] = {}
 _NEXT = [1]
 _CHAT: list[dict] = []                          # [{id, pid, name, color, text, ts, sys}]
@@ -789,9 +785,12 @@ def join(body: dict, addr: str, local: bool) -> dict:
     now = time.time()
     if not local:
         with _LOCK:
-            recent = [t for t in _FAILS.get(addr, []) if now - t < 300.0]
-            _FAILS[addr] = recent
-            if len(recent) >= 8:
+            for a in list(_FAILS):
+                _FAILS[a] = [t for t in _FAILS[a] if now - t < 300.0]
+                if not _FAILS[a]:
+                    del _FAILS[a]
+            # (8 tries an address; and all together, for someone with many addresses)
+            if len(_FAILS.get(addr, [])) >= 8 or sum(map(len, _FAILS.values())) >= FAILS_ALL:
                 raise PermissionError("too many wrong codes: wait a few minutes")
             on, code = _HOST["on"], _HOST["code"]
         if not on:

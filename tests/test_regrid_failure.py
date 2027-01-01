@@ -67,19 +67,21 @@ class FailedRegrid(unittest.TestCase):
         e._snapshot_zoom_nests = lambda: [{"dx": 55.0}]
         self.seeds = []
 
-        def zoom(x, y, size, detail, core=False, add=False, snap_km=None, seeds=None):
+        def zoom(x, y, size, detail, core=False, core_dx=10.0, core_km=1.0, add=False, snap_km=None, seeds=None):
             self.seeds = seeds
-            z = N(id=len(e.zooms) + 40, x=x, y=y, detail=detail, core=core or None, size_km=size, out=2.0, clear=lambda: None)
+            z = N(id=len(e.zooms) + 40, x=x, y=y, detail=detail, core=core or None, core_dx=core_dx, core_km=core_km,
+                  size_km=size, out=2.0, clear=lambda: None)
             e.zooms.append(z)
             return z
         e.tornado_box = zoom
-        zoom(1e3, 2e3, 6.0, "ultra")
+        zoom(1e3, 2e3, 6.0, "ultra", core_dx=25.0, core_km=0.8)
         zoom(9e3, 2e3, 6.0, "ultra")
         e.zooms[0].id, e.zooms[1].id = 1, 2
 
     def check_kept(self):
         e = self.e
-        self.assertEqual([(z.id, z.x, z.y) for z in e.zooms], [(1, 1e3, 2e3), (2, 9e3, 2e3)])
+        self.assertEqual([(z.id, z.x, z.y, z.core_dx, z.core_km) for z in e.zooms],
+                         [(1, 1e3, 2e3, 25.0, 0.8), (2, 9e3, 2e3, 10.0, 1.0)])
         self.assertEqual([(n.track_id, n.hand) for n in e.nests.items], [(3, True)])
         self.assertEqual((e.env.grid.dx, e.dt, e.patches, self.patch.state), (1000.0, 6.0, [self.patch], "the run"))
         self.assertEqual(e._checkpoint, ("kept",))

@@ -7,9 +7,9 @@ const api = async (path, body) => {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   });
   if (!r.ok) {
-    let msg = r.status + '';
-    try { msg = (await r.json()).error || msg; } catch (e) { /* binary */ }
-    throw new Error(msg);
+    let msg = r.status + '', data = null;
+    try { data = await r.json(); msg = data.error || msg; } catch (e) { /* binary */ }
+    throw Object.assign(new Error(msg), { data });
   }
   return r;
 };
@@ -922,9 +922,28 @@ function clearSoundingMods() {
 // the next run's map centre is in the southern hemisphere: helicities and the storm motion are read about the left mover
 const southern = () => S.setup.map.lat0 < 0;
 
-async function loadSounding(spec, onError) {
+// Only the newest one asked for counts, in whatever order the answers come: { spec, done: its promise } while it is on
+// its way.  A caller whose sounding was overtaken gets the newest one's outcome.
+let sndAsked = null;
+const wantedSounding = () => (sndAsked ? sndAsked.spec : S.setup.sounding);      // (a change of its settings: of that one)
+
+function loadSounding(spec, onError) {
+  const ask = sndAsked = { spec };
+  ask.done = readSounding(ask, onError);
+  return ask.done;
+}
+
+// the sounding picked last is in the setup (true), or it could not be read (false; the page has said so): before a run
+// starts or a setup is saved
+async function soundingReady() {
+  while (sndAsked) if (!await sndAsked.done) return false;
+  return true;
+}
+
+async function readSounding(ask, onError) {
+  let spec;
   try {
-    spec = baseSpec(spec);
+    spec = baseSpec(ask.spec);
     if (spec.file && !/^[A-Za-z]:/.test(spec.file)) {
       const hit = S.soundingFiles.find(f => f.path.replace(/\\/g, '/').endsWith(spec.file.replace(/^data\/soundings\//, '')));
       if (hit) spec.file = hit.path;
@@ -932,6 +951,8 @@ async function loadSounding(spec, onError) {
     Object.assign(spec, soundingMods());
     const { lat0, lon0 } = S.setup.map;
     const d = await getJSON('/api/sounding/load', { spec, south: southern(), lat0, lon0 });
+    if (ask !== sndAsked) return sndAsked ? sndAsked.done : true;
+    sndAsked = null;
     S.snd = { ...d, lat0, lon0 };
     S.setup.sounding = spec;
     showSounding();
@@ -939,7 +960,12 @@ async function loadSounding(spec, onError) {
     if (d.warning && S.sndWarned !== from) notify(d.warning);       // (once, not again at each change of its settings)
     S.sndWarned = d.warning ? from : null;
     return true;
-  } catch (e) { if (onError) onError(e); else notify('Sounding: ' + e.message); return false; }
+  } catch (e) {
+    if (ask !== sndAsked && sndAsked) return sndAsked.done;
+    if (ask === sndAsked) sndAsked = null;
+    if (onError) onError(e); else notify('Sounding: ' + e.message);
+    return false;
+  }
 }
 
 // soundings by station and time (soundfetch.py): weather balloons, and the models' newest forecasts at airports.
@@ -2618,7 +2644,7 @@ async function recenterSetup() {
   } else if (r) S.detached = false;             // back at the run's own place: its frames again
   // Ground height and hemisphere at the new centre.
   if (S.snd && (S.snd.lat0 !== S.setup.map.lat0 || S.snd.lon0 !== S.setup.map.lon0))
-    await loadSounding(S.setup.sounding);
+    await loadSounding(wantedSounding());
   S.centered = false; S.mapKey = ''; await reloadMap();
   if ($('sndSource').value === 'fetch') fetchStations();                        // the nearest ones to the new centre
   showFrame();                                  // the sea temperature map: again for the new place
@@ -3339,7 +3365,7 @@ function bindUI() {
     $('iceCap').onchange = $('lljSpeed').onchange = $('lljHeight').onchange =
     $('moistDtd').onchange = $('moistDepth').onchange = $('capCin').onchange = $('capBase').onchange =
     $('midRh').onchange = $('midBottom').onchange = $('midTop').onchange =
-    $('aloftSpeed').onchange = $('aloftBase').onchange = () => loadSounding(S.setup.sounding);
+    $('aloftSpeed').onchange = $('aloftBase').onchange = () => loadSounding(wantedSounding());
   // the Atmosphere tab's own sub-tabs: Sounding / Advanced
   document.querySelectorAll('.subtabs button').forEach(b => b.onclick = () => {
     b.parentElement.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
@@ -3498,7 +3524,8 @@ function bindUI() {
   $('terrainKind').onchange = showTerrain;
   $('stormKind').onchange = showStormKind;
   showStormKind();
-  $('newRun').onclick = async () => {
+  const launchRun = async () => {
+    if (!await soundingReady()) return;
     readSetupFromForm();
     if (Syn.eraError()) { notify(Syn.eraError()); return; }
     delete S.setup.recentred_from;
@@ -3536,6 +3563,12 @@ function bindUI() {
     S.launching = false;
     runControls(S.run);
     poll();
+  };
+  let starting = false;                  // (a second click while the sounding loads, or a question is open, starts no second run)
+  $('newRun').onclick = async () => {
+    if (starting) return;
+    starting = true;
+    try { await launchRun(); } finally { starting = false; }
   };
   $('btnPause').onclick = async () => {
     if (!S.run) return;

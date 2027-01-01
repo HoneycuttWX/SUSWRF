@@ -5030,16 +5030,17 @@ class Simulation:
 
     def _ow_add(self, patch) -> None:
         """A nest's winds into the swaths kept at every step (okubo.MinSwath, swaths.MaxSwath); never the run's end."""
-        nests = self.engine.nest_patches()
+        eng = self.engine
+        nests = eng.nest_patches()
+        made = eng._checkpoint[0] if eng._checkpoint is not None else None
         for name, store in self._step_swaths():
             try:
-                store.add(patch, nests=nests)
+                store.sub_step(patch, nests, made)
             except Exception as exc:          # (out of memory included)
                 self._swath_note(name, exc)
-        eng = self.engine
         for name, store in self._fallen():
             try:
-                store.sub_step(patch, eng.nests, eng._checkpoint[0] if eng._checkpoint is not None else None)
+                store.sub_step(patch, eng.nests, made)
             except Exception as exc:
                 self._swath_note(name, exc)
 

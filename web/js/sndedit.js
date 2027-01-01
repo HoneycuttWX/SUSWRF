@@ -244,7 +244,7 @@ const SndEdit = (() => {
                                             f.path.split(/[\\/]/).pop().toLowerCase() === file.toLowerCase());
     if (there && !await ask(`${file} is in the library already. Replace it?`, 'Replace')) return;
     try {
-      const got = await getJSON('/api/library/import', { kind: 'sounding', name: file, text: raw() });
+      const got = await getJSON('/api/library/import', { kind: 'sounding', name: file, text: raw(), replace: there });
       await refreshLibraryLists();
       if (bake) clearSoundingMods();
       if (await loadSounding({ file: got.path })) {

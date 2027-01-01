@@ -693,7 +693,7 @@ class Engine:
         # the zooms and the run's own nests first: their levels are built on the old grid
         kept = [(z.id, z.x, z.y, z.detail, bool(z.core is not None), z.size_km, getattr(z, "max_detail", None),
                  getattr(z, "box_max", z.size_km), getattr(z, "pinned", False), getattr(z, "out", 2.0),
-                 getattr(z, "out_max", 2.0)) for z in self.zooms]
+                 getattr(z, "out_max", 2.0), z.core_dx, z.core_km) for z in self.zooms]
         # what the zooms resolved (their own nests, on the host): their new levels are seeded from it, so a tornado
         # in progress keeps its detail through the regrid (nest.Nests._seed_from_snapshots)
         try:
@@ -764,6 +764,7 @@ class Engine:
                            else Rect(2 * w.i0, 2 * w.j0, 2 * w.nx, 2 * w.ny)).snapped(self.opt.block, 2 * self.opt.block)
         self._size_from_grid()
         self._checkpoint = None                   # (it holds the old grid's arrays)
+        self._next_checkpoint = self.t            # (a new one at the next step: without one the watchdog cannot roll back)
         self._cores, self._roots, self._edge_w = {}, {}, {}
         try:
             self._make_reference()                # the reference column on the new grid
@@ -801,10 +802,10 @@ class Engine:
                 self.note("nest", f"{back} of {len(refine_keep)} refinement nest(s) back on their storms, seeded from "
                                   "what they had resolved")
         ids = {}
-        for zid, x, y, detail, core, size, ceil, box_max, pinned, out, out_max in kept:   # each zoom back where it was, onto its vortex
+        for zid, x, y, detail, core, size, ceil, box_max, pinned, out, out_max, core_dx, core_km in kept:   # each zoom back where it was, onto its vortex
             try:
-                z = self.tornado_box(x, y, size, detail, core=core, add=bool(self.zooms), snap_km=0.0,
-                                     seeds=zoom_seeds)
+                z = self.tornado_box(x, y, size, detail, core=core, core_dx=core_dx, core_km=core_km,
+                                     add=bool(self.zooms), snap_km=0.0, seeds=zoom_seeds)
                 z.max_detail = ceil                       # (its ceiling picked by hand goes with it)
                 z.box_max = max(z.size_km, box_max)       # (and the box it was put on with)
                 z.pinned = pinned                         # (and whether it is held as set by hand)
@@ -1427,7 +1428,7 @@ class Engine:
         if self.ls is not None:
             self.ls.reset_balance()
         for p in self.patches:
-            p.renew_boundaries(self.t)
+            p.renew_boundaries(self.t, changed=True)
             if env.terrain is not None:
                 p.am_maps, p.am_time = None, -math.inf       # its rim and keep targets are the environment's too
         k = int(np.argmax(np.abs(d["thp"][:20])))
@@ -1551,7 +1552,7 @@ class Engine:
             p.storm_velocity = (p.storm_velocity[0] - dx_, p.storm_velocity[1] - dy_)
             if p.storm_center is not None:
                 p.storm_center = None             # positions in the grid frame restart
-            p.renew_boundaries(self.t)
+            p.renew_boundaries(self.t, changed=True)
 
     # -------------------------------------------------------- air masses
     def set_airmass(self, airmass) -> None:
@@ -1596,7 +1597,7 @@ class Engine:
             update_diagnostics(st)
         env.airmass = airmass if airmass else None
         for p in self.patches:
-            p.renew_boundaries(self.t)
+            p.renew_boundaries(self.t, changed=True)
             p.am_maps, p.am_time = None, -math.inf
         n = len(airmass.boundaries) if airmass else 0
         self.note("boundaries", f"{n} boundar{'y' if n == 1 else 'ies'} in the run")
@@ -1683,11 +1684,12 @@ class Engine:
             sst, water = oc.maps(p, self.t)
             land = self._cd_map(p)
             if land is None:
-                land = float(self.env.cd)
-        cd, u10 = sea_surface(self.env, st, dt, sst, water, land)
+                land = float(p.env.cd)
+        env = self.env if p is None else p.env      # (a zoom's finest nest has its own, thinner lowest layer)
+        cd, u10 = sea_surface(env, st, dt, sst, water, land)
         if p is not None:
             oc.u10[p.id] = u10
-        self._surface_drag(st, cd, dt=dt)
+        self._surface_drag(st, cd, dt=dt, env=env)
 
     CD_REFRESH = 60.0                                 # s between updates of a patch's drag map
 
@@ -3540,7 +3542,7 @@ class Engine:
             self._ref_profile["qv"] = self._ref_profile["qv"] + dq[:, 0, 0]
         if self.ls.due_refresh(self.t):
             for p in self.patches:
-                p.renew_boundaries(self.t)
+                p.renew_boundaries(self.t, changed=True)
 
     def _step_nests(self) -> None:
         """Every nest through this step.  Their vapour is clamped first: the drift correction and the air masses' keep

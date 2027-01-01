@@ -248,6 +248,18 @@ def _fetch_cell(major: bool, la: float, lo: float) -> None:
 _ROADS = osmfetch.CellQueue("roads", _fetch_cell)
 
 
+def box_cells(lat, lon, step: float, most: int, what: str) -> tuple:
+    """(rows, columns) of the ``step``-degree map cells over the points, as ranges: counted before any list is made of
+    them, since a guest of chase mode may ask for a box of any size."""
+    edges = [float(v) for v in (np.min(lat), np.max(lat), np.min(lon), np.max(lon))]
+    if not all(map(math.isfinite, edges)):
+        raise ValueError("bad box")
+    a0, a1, b0, b1 = (int(math.floor(v / step)) for v in edges)
+    if (a1 - a0 + 1) * (b1 - b0 + 1) > most:
+        raise ValueError(f"the box is too big for the {what}")
+    return range(a0, a1 + 1), range(b0, b1 + 1)
+
+
 def roads(proj, box_km, major: bool) -> dict:
     """The roads in the box (world km): {"roads": [[class, paved, [x, y, x, y, ...] km], ...], "pending": n,
     "busy": Overpass not answering} -- every road (major False) or the main ones (True); cells not fetched yet are
@@ -258,11 +270,8 @@ def roads(proj, box_km, major: bool) -> dict:
     lat, lon = proj.inv(xs, ys)
     lat, lon = np.asarray(lat), np.asarray(lon)
     step = MAJOR_CELL if major else ROAD_CELL
-    cells = [(major, round(a * step, 2), round(b * step, 2))
-             for a in range(int(math.floor(lat.min() / step)), int(math.floor(lat.max() / step)) + 1)
-             for b in range(int(math.floor(lon.min() / step)), int(math.floor(lon.max() / step)) + 1)]
-    if len(cells) > 400:
-        raise ValueError("the box is too big for the roads")
+    rows, cols = box_cells(lat, lon, step, 400, "roads")
+    cells = [(major, round(a * step, 2), round(b * step, 2)) for a in rows for b in cols]
     out, pending = [], 0
     for c in cells:
         f = _cell_file(*c)

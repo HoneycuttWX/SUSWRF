@@ -358,6 +358,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Encoding", encoding)
         for k, v in (headers or {}).items():
             self.send_header(k, v)
+        if self.close_connection:                  # (the client must not send its next request on this one)
+            self.send_header("Connection", "close")
         if modified is not None:
             self.send_header("Last-Modified", email.utils.formatdate(modified, usegmt=True))
         self.send_header("Cache-Control", cache if isinstance(cache, str) else "max-age=3600" if cache else "no-store")
@@ -394,11 +396,56 @@ class Handler(BaseHTTPRequestHandler):
     def _error(self, code, msg):
         self._json({"error": msg}, code)
 
+    BODY_MAX, BODY_MAX_FAR = 256 << 20, 1 << 20       # bytes: from this PC; from anyone else (a car's decal: 600 KB)
+    BODY_WAIT = 30.0                                  # s without a byte of an announced body
+
+    def _length(self) -> int:
+        """The body's announced length; -1 for one that is no number."""
+        text = (self.headers.get("Content-Length") or "0").strip()
+        return int(text) if text.isascii() and text.isdigit() and len(text) < 16 else -1
+
+    def _refuse_body(self, code: int | None = None, msg: str = "") -> None:
+        """A request answered without its body being used: a small one is read off, so that the answer arrives; after a
+        big one the connection is closed."""
+        n = self._length()
+        if 0 <= n <= 65536 and code != 413:
+            self._read(n)
+        else:
+            self.close_connection = True
+        if code is not None:
+            self._error(code, msg)
+
+    def _read(self, n: int) -> bytes | None:
+        """n bytes of body, or None when they do not come."""
+        was = self.connection.gettimeout()
+        self.connection.settimeout(self.BODY_WAIT)
+        try:
+            raw = self.rfile.read(n)
+        except TimeoutError:
+            raw = b""
+        finally:
+            self.connection.settimeout(was)
+        if len(raw) < n:
+            self.close_connection = True
+            return None
+        return raw
+
     def _body(self):
-        n = int(self.headers.get("Content-Length") or 0)
-        if n <= 0:
+        """The posted JSON.  None: refused, and answered.  Only after the access checks (_post): the memory for it is taken at
+        once, however little of it comes."""
+        n = self._length()
+        if n < 0:
+            self._refuse_body(400, "bad Content-Length")
+            return None
+        if n > (self.BODY_MAX if self._is_local() else self.BODY_MAX_FAR):
+            self._refuse_body(413, "too much data in one request")
+            return None
+        if n == 0:
             return {}
-        raw = self.rfile.read(n)
+        raw = self._read(n)
+        if raw is None:
+            self._error(408, "the request did not arrive whole")
+            return None
         try:
             return json.loads(raw.decode() or "{}")
         except (json.JSONDecodeError, UnicodeDecodeError):
@@ -443,7 +490,13 @@ class Handler(BaseHTTPRequestHandler):
         return o.scheme not in ("http", "https") or o.netloc.lower() != (self.headers.get("Host") or "").lower()
 
     def _client_ip(self) -> str:
-        """Who is asking: through a tunnel, the address it forwards for (for the join code's slow-down)."""
+        """Who is asking: through a tunnel on this PC, the address it forwards for (for the join code's slow-down).  Anyone
+        else can write those headers as they like: theirs is the address they come from."""
+        try:
+            if not ipaddress.ip_address(self.client_address[0]).is_loopback:
+                return self.client_address[0]
+        except ValueError:
+            return self.client_address[0]
         for h in ("CF-Connecting-IP", "X-Real-IP"):
             if self.headers.get(h):
                 return self.headers[h].strip()[:64]
@@ -1033,6 +1086,8 @@ class Handler(BaseHTTPRequestHandler):
             if sim is None:
                 return self._error(404, "no run")
             act = body.get("action")
+            if body.get("run_id") != sim.run_id:          # (the phone still shows the run before this one)
+                return self._error(409, "Another run is on now. Look at it, then try again.")
             if act == "pause":
                 sim.pause()
             elif act == "resume":
@@ -1131,7 +1186,8 @@ class Handler(BaseHTTPRequestHandler):
         """Saved setups (setups.py): save, import a file someone sent, delete, show in Explorer."""
         try:
             if action == "save":
-                return self._json(setups.save(str(body.get("name", "")), body.get("settings"), str(body.get("note", ""))))
+                return self._json(setups.save(str(body.get("name", "")), body.get("settings"), str(body.get("note", "")),
+                                             replace=body.get("replace") is True))
             if action == "import":
                 return self._json(setups.import_text(str(body.get("name", "")), str(body.get("text", ""))))
             if action == "delete":
@@ -1142,6 +1198,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"ok": True})
         except LookupError:
             return self._error(404, "no such setup")
+        except FileExistsError as exc:                  # (the page asks, then sends it again with replace)
+            return self._json({"error": f'"{exc.args[0]}" is saved already', "exists": exc.args[0]}, 409)
         except ValueError as exc:
             return self._error(400, str(exc))
         return self._error(404, "not found")
@@ -1871,10 +1929,15 @@ class Handler(BaseHTTPRequestHandler):
     def _post(self):
         url = urllib.parse.urlparse(self.path)
         path = url.path
-        body = self._body()
         if self._foreign_page():
-            return self._error(403, "sent by another website's page")
+            return self._refuse_body(403, "sent by another website's page")
+        closing = self.close_connection
+        self.close_connection = closing or not 0 <= self._length() <= 65536       # (a refusal says so: _refuse_body)
         if self._remote_refused(path):
+            return self._refuse_body()
+        self.close_connection = closing
+        body = self._body()
+        if body is None:
             return None
         try:
             if path == "/api/update/restart":
@@ -2275,7 +2338,8 @@ def _library_post(action: str, body: dict):
         return LIBRARY.summary()
     if action == "import":
         kind = body.get("kind", "")
-        out = LIBRARY.import_file(kind, str(body.get("name", "imported")), str(body.get("text", "")))
+        out = LIBRARY.import_file(kind, str(body.get("name", "imported")), str(body.get("text", "")),
+                                  replace=body.get("replace") is True)
         if kind == "palette":
             out["palette"] = palettes.parse_pal(str(body.get("text", "")))
         return out

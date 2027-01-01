@@ -112,7 +112,9 @@ def fetch_hour(valid: _dt.datetime, area: tuple, progress=None, *, local=False) 
         from gpuwm.zarr_bridge import extract_regular_zarr
         if progress:
             progress(0.1, f"ERA5 {valid:%Y-%m-%d %HZ}: downloading")
-        req = {"store": ARCO_STORE, "times": [valid.isoformat() + "Z"], "area": list(area),
+        south, west, north, east = area
+        req = {"store": ARCO_STORE, "times": [valid.isoformat() + "Z"],
+               "area": [south, west, north, east - 360.0 if east > 180.0 else east],    # (west > east: across the dateline)
                "expected_levels_hpa": list(fetch.ERA5_PRESSURE_LEVELS_HPA), "specific_humidity_authority": True,
                "fields": [{"source": k, "output": o, "units": u, "pressure": pr}
                           for m, pr in ((PRESSURE, True), (SURFACE, False)) for k, (o, u) in m.items()],
@@ -163,8 +165,32 @@ def _decode(valid, lat, lon, lev, f, progress):
     return {"levels": levels, "sfc": sfc, "grid": grid}
 
 
+def area_of(lat, lon, lon0: float) -> tuple:
+    """(south, west, north, east) on ERA5's quarter-degree lines, a degree round the points: short of the poles, and
+    eastward from a west edge in -180 .. 180 (so east may pass 180), less than once round."""
+    q4 = lambda v, up: (math.ceil(v * 4) if up else math.floor(v * 4)) / 4.0
+    d = (np.asarray(lon, np.float64) - lon0 + 180.0) % 360.0 - 180.0         # (from the map's own longitude)
+    south, north = max(q4(float(np.min(lat)) - 1.0, False), -89.75), min(q4(float(np.max(lat)) + 1.0, True), 89.75)
+    west, east = q4(lon0 + float(d.min()) - 1.0, False), q4(lon0 + float(d.max()) + 1.0, True)
+    if east - west > 359.75:
+        west = q4(lon0 - 180.0, False)
+        east = west + 359.75
+    turn = 360.0 * math.floor((west + 180.0) / 360.0)
+    return south, west - turn, north, east - turn
+
+
 class Era5World(HrrrWorld):
     """HrrrWorld on ERA5: hour 0 is the start the page picked, any hour of any day since 1940."""
+
+    HALF = 2500e3                  # m: the surface grid's half width round a map outside the contiguous US
+
+    def _surface_box(self) -> tuple:
+        """ERA5 is the whole world's: a map elsewhere gets its own surroundings alone, not the US as well (Germany's
+        area ran once round the world and past the pole, which no file covers)."""
+        lon0 = (float(self.proj.lon0) + 180.0) % 360.0 - 180.0
+        if 20.5 <= float(self.proj.lat0) <= 54.0 and -128.0 <= lon0 <= -63.0:
+            return super()._surface_box()
+        return -self.HALF, self.HALF, -self.HALF, self.HALF
 
     def __init__(self, proj, start: _dt.datetime, cfg: dict | None = None, seed: int = 1, progress=None):
         self.cfg = {**DEFAULTS, **(cfg or {})}
@@ -192,10 +218,7 @@ class Era5World(HrrrWorld):
         self._snaps, self._diag, self._anal, self.notes = {}, {}, {}, []
         self.q = qg.QGModel()
         self._grids()
-        # the map's area, a degree around it, on ERA5's quarter-degree lines
-        q4 = lambda v, up: (math.ceil(v * 4) if up else math.floor(v * 4)) / 4.0
-        self.area = (q4(float(self.lat.min()) - 1.0, False), q4(float(self.lon.min()) - 1.0, False),
-                     q4(float(self.lat.max()) + 1.0, True), q4(float(self.lon.max()) + 1.0, True))
+        self.area = area_of(self.lat, self.lon, float(self.proj.lon0))
         self._hours = {}
         self._hsurf = {}
         self._hlock = threading.Lock()
@@ -228,8 +251,9 @@ class Era5World(HrrrWorld):
 
     def _setup_hrrr_grid(self, g: dict):
         self.glat0, self.glon0, self.gd = g["lat0"], g["lon0"], g["d"]
-        fi, fj = self._hidx(self.X, self.Y)
         first = self._hours[self.start_fh]["sfc"]
+        self._gap = 0.5 * (360.0 - (first.shape[-1] - 1) * self.gd)     # half the longitudes the area leaves out
+        fi, fj = self._hidx(self.X, self.Y)
         self._s25 = _Bilinear(first.shape[-2:], fi, fj, periodic=False)
         hny, hnx = first.shape[-2:]
         self._inside = ((fi >= 0) & (fi <= hnx - 1) & (fj >= 0) & (fj <= hny - 1)).astype(np.float64)
@@ -238,7 +262,7 @@ class Era5World(HrrrWorld):
     def _hidx(self, X, Y):
         lat, lon = self.proj.inv(X, Y)
         lon = (np.asarray(lon, np.float64) + 180.0) % 360.0 - 180.0
-        return ((lon - self.glon0 + 180) % 360 - 180) / self.gd, (np.asarray(lat, np.float64) - self.glat0) / self.gd
+        return ((lon - self.glon0 + self._gap) % 360 - self._gap) / self.gd, (np.asarray(lat, np.float64) - self.glat0) / self.gd
 
     def _rotation(self, X, Y):
         """(cos, sin) turning ERA5's east/north winds into the world grid's: the world grid's north angle."""

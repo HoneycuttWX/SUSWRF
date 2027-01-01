@@ -242,7 +242,8 @@ class DrylineDay:
         n = len(self.T)
         x = max(float(t), 0.0) / STEP
         if x >= n - 1:                                    # past the tables: the last full day again
-            x = (n - 1) - ((x - (n - 1)) % (24 * 3600.0 / STEP)) - 1e-6
+            per = 24 * 3600.0 / STEP
+            x = (n - 1 - per) + (x - (n - 1)) % per
         i = int(x)
         f = x - i
         return arr[..., i] * (1.0 - f) + arr[..., min(i + 1, n - 1)] * f
