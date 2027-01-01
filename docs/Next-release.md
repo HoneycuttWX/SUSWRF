@@ -84,6 +84,8 @@
 
 - Satellite towers and updraft mergers only happen with Auto outbreak on. Before, storms from fronts, drylines and initiation areas got them with it off too, so those runs come out different.
 - **Restart on it now** keeps the setup on the page. The run itself still ends.
+- The Storms tab's list shows each placed storm's strength, radius, duration and motion, or a tendency nudging's heating and times.
+- A warm bubble's strength is its warmth in K. The form said m/s and started at 10, so a bubble left at the default was 10 K warm; it now says K and starts at 3. Saved setups keep their own value.
 
 ### GR2Analyst
 

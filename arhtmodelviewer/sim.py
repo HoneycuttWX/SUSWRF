@@ -4015,7 +4015,7 @@ class Simulation:
                                             zc=r.uniform(1000, 1500), depth=r.uniform(1000, 1400), duration=dur,
                                             ramp=ramp, vx=vx, vy=vy, why=why,
                                             **dict(self._shape(axis, noise=(0.3, 0.6)), tau=10.0)))
-        lift = eng.add_start(StormStart(x=float(x), y=float(y), t0=now, kind="nudge", radius=rh, strength=LIFT_W * wt,
+        lift = eng.add_start(StormStart(x=float(x), y=float(y), t0=now, kind="nudge", radius=rh, strength=LIFT_W * wt, asked=wt,
                                         zc=r.uniform(800, 1100), depth=r.uniform(700, 900), duration=dur,
                                         ramp=ramp, vx=vx, vy=vy, why=why, **dict(self._shape(axis), tau=LIFT_TAU)))
         if lift is None:

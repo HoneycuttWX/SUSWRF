@@ -518,6 +518,7 @@ class StormStart:
     zc: float = 1500.0             # centre height (m)
     depth: float = 1500.0          # vertical half depth (m)
     strength: float = 10.0         # nudging target w (m/s) or bubble amplitude (K)
+    asked: float = 0.0             # the whole strength asked for, where this is only the lift under its thermals (0: strength is)
     duration: float = 900.0        # nudging duration (s)
     vx: float = 0.0                # motion of the nudging region (m/s)
     vy: float = 0.0
@@ -557,7 +558,8 @@ class StormStart:
 
     def to_json(self) -> dict:
         return {"id": self.id, "x": self.x, "y": self.y, "t0": self.t0, "kind": self.kind,
-                "radius": self.radius, "strength": self.strength, "duration": self.duration,
+                "radius": self.radius, "strength": self.strength, "asked": self.asked or self.strength,
+                "duration": self.duration, "ramp": self.ramp,
                 "vx": self.vx, "vy": self.vy, "why": self.why, "waiting": self.waiting, "hand": self.hand, "rmw": self.rmw}
 
 
