@@ -22,8 +22,12 @@ test("a setup loaded while the last run is stopping keeps its auto-outbreak sett
   const $ = form(), S = { defaults: { settings: { auto_storms: { on: false, rate: 1.2, area_km: 400, start_min: 15, end_min: 270, push: 10, radius_km: 12 } } },
     run: { status: 'stopping', settings: { auto_storms: { on: false, rate: 1.2 } } }, setup: { auto_storms: { on: true, rate: 6, texture: 2 } } };
   const read = new Function('$', 'S', part('const runActive') + part('function autoCfg') + part('function applyAutoToForm') +
-    part('function readAutoForm') + ';applyAutoToForm();return readAutoForm();')($, S);
+    part('function readAutoForm') + part('function extrasState') + ';applyAutoToForm();return readAutoForm();')($, S);
   assert.deepEqual([read.on, read.rate, read.texture, read.area_km], [true, 6, 2, 400]);
+  assert.equal($('olTowers').disabled, false);                 // (towers and mergers go with the outbreak)
+  $('olOn').checked = false;
+  new Function('$', part('function extrasState') + ';extrasState();')($);
+  assert.deepEqual([$('olTowers').disabled, $('olMergers').disabled], [true, true]);
 });
 
 test('a sounding whose changes were baked in is not changed again', () => {
@@ -34,6 +38,55 @@ test('a sounding whose changes were baked in is not changed again', () => {
     ';const a = soundingMods(); clearSoundingMods(); return [a, soundingMods()];')($, () => {});
   assert.equal(before.heating.hours, 5);
   assert.deepEqual(after, {});
+});
+
+test('Restart on it now keeps the settings, once', () => {
+  const store = {}, sessionStorage = { getItem: k => k in store ? store[k] : null, setItem: (k, v) => { store[k] = v; }, removeItem: k => { delete store[k]; } };
+  const setup = { grid: '500m', radars: [{ icao: 'KTLX' }], boundaries: [] };
+  const go = (S, active) => new Function('$', 'S', 'sessionStorage', 'readSetupFromForm', 'runActive', part('const RESTART_KEY') +
+    part('function keepForRestart') + part('function keptFromRestart') + ';keepForRestart(); return [keptFromRestart(), keptFromRestart()];')(
+    () => ({ checked: true }), S, sessionStorage, () => setup, () => active);
+  assert.deepEqual(go({ run: null }, false), [{ settings: setup, keepSeed: true }, null]);
+  // a front drawn into the run going on, and a radar added to it; the grid is the one picked for the next run
+  const run = { settings: { grid: '1km', radars: [{ icao: 'KTLX' }, { icao: 'KINX' }], boundaries: [{ kind: 'cold' }] } };
+  assert.deepEqual(go({ run }, true)[0].settings, { grid: '500m', radars: run.settings.radars, boundaries: run.settings.boundaries });
+  assert.deepEqual(setup.boundaries, []);
+});
+
+test("a past frame's patches and nests are drawn where they were", () => {
+  const boxes = new Function('S', 'run', part('function shownBoxes') + ';return shownBoxes(run);');
+  const run = { patches: ['now'], nests: ['nest now'] }, frames = [{ patches: ['a'], nests: ['nest a'] }, { patches: ['b'], nests: [] }];
+  assert.deepEqual(boxes({ live: true, frames, frameIdx: 0 }, run), { patches: ['now'], nests: ['nest now'], past: false });
+  assert.deepEqual(boxes({ live: false, frames, frameIdx: 0 }, run), { patches: ['a'], nests: ['nest a'], past: true });
+  assert.deepEqual(boxes({ live: false, frames, frameIdx: 9 }, run), { patches: ['b'], nests: [], past: true });
+  assert.deepEqual(boxes({ live: false, frames: [], frameIdx: 0 }, null), { patches: [], nests: [], past: false });
+});
+
+test("a new vortex core size reaches the running zoom and the auto zoom's next ones, within its limits", () => {
+  const $ = form(), sent = [], S = { run: { tornado: {} } };
+  const i = app.indexOf("  $('tornadoCore').onchange = "), j = app.indexOf('\n  };', i) + 5;
+  new Function('$', 'S', 'runActive', 'api', 'sendAutoZoom', 'syncZoomMirror', 'notify', part('function coreAsk') + app.slice(i, j))(
+    $, S, () => true, async (u, b) => { sent.push([u, b]); }, () => sent.push('auto'), () => {}, m => { throw Error(m); });
+  Object.assign($('tornadoCore'), { value: '20' }); Object.assign($('tornadoCoreKm'), { value: '9' }); $('tornadoAuto').checked = true;
+  $('tornadoCoreKm').onchange();
+  assert.deepEqual(sent, ['auto', ['/api/run/tornado/core', { on: true, dx: 20, km: 3 }]]);
+  assert.equal($('tornadoCoreKm').value, 3);
+  S.run = null; sent.length = 0; $('tornadoCoreKm').onchange();        // (no zoom on now: still the next ones')
+  assert.deepEqual(sent, ['auto']);
+});
+
+test("a past frame's tornado zooms are drawn where they were, with their tracks so far", () => {
+  const zooms = (S, run) => new Function('S', 'run', part('function shownZooms') + ';return shownZooms(run);')(S, run);
+  const z = (id, x) => ({ id, x, y: 0, box: [x - 1, -1, x + 1, 1], found: null });
+  const run = { tornadoes: [{ ...z(2, 40), track: [[10, 10, 0], [20, 20, 0], [30, 30, 0], [40, 40, 0]] }] };
+  const frames = [{ t: 0 }, { t: 10, zooms: [z(1, 5)] }, { t: 20, zooms: [z(1, 6), z(2, 20)] }, { t: 30, zooms: [z(2, 30)] }];
+  assert.equal(zooms({ live: true, frames, frameIdx: 1 }, run), run.tornadoes);
+  assert.deepEqual(zooms({ live: false, frames, frameIdx: 0 }, run), []);
+  const at = zooms({ live: false, frames, frameIdx: 2 }, run);
+  assert.deepEqual(at.map(q => [q.id, q.x, q.past]), [[1, 6, true], [2, 20, true]]);
+  assert.deepEqual(at[0].track, [[10, 5, 0], [20, 6, 0]]);                       // (gone from the run: from the frames)
+  assert.deepEqual(at[1].track, [[10, 10, 0], [20, 20, 0]]);
+  assert.deepEqual(zooms({ live: false, detached: true, frames, frameIdx: 3 }, run)[0].box, [29, -1, 31, 1]);
 });
 
 process.exitCode = fail ? 1 : 0;

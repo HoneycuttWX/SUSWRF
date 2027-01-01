@@ -206,7 +206,10 @@ class TornadoZoom:
             raise ValueError(f"this run's {eng.env.grid.label} grid is already the finest the tornado zoom makes: "
                              "use the 3-D view on it instead")
         ratios, dxs, verts = self._plan_levels(dx, self.detail)
-        self.size_km = self._fit_memory(have, ratios, dxs, verts, self.size_km)
+        per = eng.nest_cell_bytes()               # (the storm nests it takes over need no room of their own)
+        mine = [(lvl, lvl._storm_nest_under(lvl._parent_rect_at(self.x, self.y))) for lvl in have]
+        self.size_km = self._fit_memory(have, ratios, dxs, verts, self.size_km,
+                                        extra=sum(n.patch.rect.cells * len(lvl.env.z_h) * per for lvl, n in mine if n))
         sizes = [self.size_km * self.out ** (len(ratios) - 1 - i) for i in range(len(ratios))]
         from .nest import attach_level
         self.created = []
@@ -444,8 +447,9 @@ class TornadoZoom:
     # ---------------------------------------------------------------- the chain
     def _pin(self, x: float, y: float) -> None:
         self.x, self.y = x, y
-        for lvl in self.chain:
+        for lvl, inner in zip(self.chain, self.chain[1:] + [None]):
             lvl.pins[self.pin] = (x, y)
+            lvl.pin_next[self.pin] = inner
         if self.eng.nests is not None:
             self.eng.nests.manage_pins()
         lvl = self.core                           # the vortex core kept inside the finest level as that moves
@@ -477,13 +481,14 @@ class TornadoZoom:
         """The chain's pinned patches, finest first, then the run's patches."""
         out = []
         for lvl in reversed(self.chain):
-            out += [n.patch for n in lvl.items if n.pin == self.pin]
+            out += [n.patch for n in lvl.items if n.pin == self.pin or lvl.shares.get(self.pin) == n.id]
         return out + list(self.eng.patches)
 
     def clear(self) -> None:
         self._core_remove(None)
         for lvl in self.chain:
             lvl.pins.pop(self.pin, None)
+            lvl.pin_next.pop(self.pin, None)
         for lvl in reversed(self.created):
             lvl.clear("the tornado zoom was removed")
         if self.created:
@@ -1009,6 +1014,19 @@ def low_vortex(patches, x: float, y: float, reach: float, prefer_near: bool = Fa
         val = float(zeta[j, i])
         return (float(X[j, i]), float(Y[j, i]), val) if val >= LOW_ZETA else None
     return None
+
+
+def compare_spin(patches, there, here):
+    """How strong the near-ground rotation (low_vortex) is within MESO_REACH of ``there`` and within NEAR of ``here``
+    ((x, y) ground points), both on the first of ``patches`` that holds the two: (1/s or None, 1/s, LOW_ZETA at least)."""
+    for p in patches:
+        r = p.to_json()
+        if getattr(p, "state", None) is None or not all(r["x0"] <= x <= r["x1"] and r["y0"] <= y <= r["y1"]
+                                                        for x, y in (there, here)):
+            continue
+        a, b = low_vortex([p], *there, MESO_REACH), low_vortex([p], *here, NEAR)
+        return (a[2] if a is not None else None), (b[2] if b is not None else LOW_ZETA)
+    return None, LOW_ZETA
 
 
 def meso_near(patches, x: float, y: float, reach: float, prefer_near: bool = False):

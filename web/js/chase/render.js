@@ -2323,7 +2323,7 @@ const Render = (() => {
       if (own > 0.5) mq = 0.75 * mq + 0.25 * cq;
       if (fineD > 0.5) mq = 0.5 * dFdy(0.5 * rowS * sg2.y);
       float tf0 = -dFdx(tf * tl), far = max(abs(dFdx(tf)), abs(dFdy(tf)));
-      if (fineD > 0.5) tf0 = tf;
+      if (fineD > 0.5) { tf0 = tf; far = max(far, abs(dFdy(dFdx(tf)))); }     // (each row's own: the pixel across the corner too, or bright dots along every outline)
       if (max(far, abs(tf - tf0)) < 0.05 * tf) {
         col = max(mq.rgb, vec3(0.0)); T = clamp(mq.a, 0.0, 1.0);
       }
@@ -5818,10 +5818,12 @@ ${pass === 'near' ? `    float th = float[7](0.02, 0.05, 0.02, 0.012, 0.17, 0.4,
   }
 
   let wildNow = null;                              // (the view, when it has view.wild: wild.js)
-  const wildCtx = (view, G, VP, eye, W, H) => ({ gl, vao, gb, s: G.k / 1000, VP, eye, W, H, view, noise: noiseTex, clouds: wildClouds });
+  const wildCtx = (view, G, VP, eye, W, H) => ({ gl, vao, gb, s: G.k / 1000, VP, eye, W, H, view, noise: noiseTex, clouds: wildClouds, dust: () => wildDust(view) });
   // the clouds as shown, for the smoke's order with them: the box (first) and its nests, their places in world m
-  const wildClouds = () => (!head || !box ? [] : [{ tex: volTex, light: lightTex, box: box.map(v => v * 1000), top: head.ztop },
-    ...(head.insets || []).slice(0, 4).map((s, i) => ({ tex: insTex[i], box: drawnBox(s, i), top: s.ztop }))]);
+  const wildClouds = () => (!head || !box ? [] : [{ tex: volTex, light: lightTex, box: box.map(v => v * 1000), top: head.ztop, cell: (box[2] - box[0]) * 1000 * boxCell()[0] },
+    ...(head.insets || []).slice(0, 4).map((s, i) => ({ tex: insTex[i], box: drawnBox(s, i), top: s.ztop, cell: (s.box[2] - s.box[0]) / s.nx }))]);
+  // and the tornado's dust, as cloudUniforms gives it to the cloud pass
+  const wildDust = view => { const k = view.tdust === undefined ? 1 : view.tdust; return dsim.alive && dsim.box && k > 0 ? { tex: dsim.tex[dsim.cur], box: dsim.box, k: k * DS.EXT } : null; };
   function drawGeometry(G, VP, eye, sun, cars, wet, showTrees, wimg, fov, tw, lampK, gfx) {
     bldPump();
     // The tile renderer shares this context. Restore write masks before clearing geometry.

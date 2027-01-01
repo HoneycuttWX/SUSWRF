@@ -337,7 +337,7 @@
         <option value="3">3:1 (a third)</option><option value="4">4:1 (a quarter)</option></select></label></div>
       <div id="refineRow" class="row grid2 hidden">
         <label title="Each nest's side. It sits on its storm's updraft and moves with it.">Nest size (km) <input id="refineKm" type="number" min="4" max="400" step="any" value="40"></label>
-        <label title="At most this many nests at once, on the strongest storms followed for 10 min or more.">Nests at once <input id="refineMax" type="number" min="1" max="12" step="1" value="2"></label>
+        <label title="At most this many nests at once, on the strongest storms followed for 10 min or more.">Nests at once <input id="refineMax" type="number" min="1" max="12" step="1" value="1"></label>
         <label title="A second, finer level inside each nest, on its low-level mesocyclone (the 0-3 km updraft helicity maximum), placed once the nest has run 5 min and moved with the mesocyclone. With 2:1 nests on a 1 km grid, 2:1 here gives 1 km, 500 m on the storm and 250 m on the mesocyclone. None finer than 100 m.">Inner nests <select id="refineInner">
           <option value="0">Off</option><option value="2">2:1</option><option value="3">3:1</option><option value="4">4:1</option></select></label>
         <label title="Each inner nest's side.">Inner size (km) <input id="refineInnerKm" type="number" min="2" max="200" step="any" value="16"></label>
@@ -354,7 +354,7 @@
         <label id="terrainAngleLbl" title="The direction the ridge's crest runs, degrees from north (0: north-south).">Crest direction (°) <input id="terrainAngle" type="number" min="0" max="179" step="5" value="0"></label>
         <label id="terrainLenLbl" title="Length of the ridge (0: endless).">Length (km) <input id="terrainLen" type="number" min="0" max="1000" step="10" value="0"></label>
       </div>
-      <div class="row"><label title="The model grid travels with the storms (like CM1's umove/vmove), so they are not smeared by moving across it. Everything you see stays ground-relative.">Grid moves with <select id="gridMotion">
+      <div class="row"><label title="The model grid travels with the storms (like CM1's umove/vmove), so they are not smeared by moving across it. Everything you see stays ground-relative. Changed during a run, it applies to that run at once.">Grid moves with <select id="gridMotion">
         <option value="rm">Bunkers right mover (recommended)</option>
         <option value="follow">Follows the storms (measured umove/vmove)</option><option value="mean">0–6 km mean wind</option>
         <option value="lm">Bunkers left mover</option><option value="custom">Set umove / vmove</option>
@@ -367,9 +367,22 @@
         <label title="Grid motion toward the east (m/s), CM1's umove">umove (m/s) <input id="gridU" type="number" step="0.5" min="-60" max="60"></label>
         <label title="Grid motion toward the north (m/s), CM1's vmove">vmove (m/s) <input id="gridV" type="number" step="0.5" min="-60" max="60"></label>
       </div>
-      <div id="gridNowRow" class="row hidden"><div id="gridNow" class="hint"></div>
-        <button id="gridApply" title="Move this run's grid as chosen above from now on (a Galilean shift of the winds; the storms carry on)">Use for this run</button></div>
+      <div id="gridNowRow" class="row hidden"><div id="gridNow" class="hint"></div></div>
       <p id="domainHint" class="hint">The domain is unlimited: storms live in patches that follow, grow and merge around them anywhere on the map.</p>
+      <h3>Tornado zoom</h3>
+      <div class="row"><label title="How fine a tornado zoom's grid is, for zooms you place on the map and for the auto zoom (which takes Ultra instead of the PC explosion grids). The same setting as beside the map's Tornado zoom tool. Changed during a run, the running zooms switch where they are">Detail <select data-mirror="tornadoDetail"></select></label></div>
+      <div class="row grid2">
+        <label title="The box a click with the Tornado zoom tool puts on a storm, km a side. Each detail keeps its own size. The auto zoom uses the usual box for its detail">Click box (km) <input data-mirror="tornadoBoxKm" type="number" min="0.05" max="60" step="0.5"></label>
+        <label title="A finer grid inside the zoom's finest one that goes onto the vortex itself once it is EF0 or stronger. Needs Ultra or Extreme">Vortex core <select data-mirror="tornadoCore"></select></label>
+        <label title="The vortex core's box, km a side: bigger than the tornado, with some room round it. At most half the zoom's box. Twice the size costs about four times as much. Changed during a run, the core is built again at the new size">Core box (km) <input data-mirror="tornadoCoreKm" type="number" min="0.2" max="3" step="0.1"></label>
+      </div>
+      <div class="row"><label class="chk" title="A tornado zoom goes on by itself, onto a storm whose low-level rotation is about to reach tornado strength. Set before a run, the run starts with it; changed during a run, it applies at once"><input data-mirror="tornadoAuto" type="checkbox"> Auto zoom (zooms place themselves)</label></div>
+      <div id="autoZoomRow" class="row grid2 hidden">
+        <label title="How long before the expected tornado the auto zoom goes on">Goes on <select data-mirror="tornadoAutoSens"></select></label>
+        <label title="How many storms the auto zoom may be on at once. Each costs about as much as one zoom">Storms at once <select data-mirror="tornadoAutoMax"></select></label>
+        <label class="chk" title="Start at a cheaper detail when a tornado looks near, and refine to the one chosen above as it comes"><input data-mirror="tornadoAutoBuild" type="checkbox"> Build up in steps</label>
+        <label title="The detail the build-up starts at">Starting at <select data-mirror="tornadoAutoFrom"></select></label>
+      </div>
     </section>
 
     <section id="tab-physics" class="tab">
@@ -423,8 +436,8 @@
       <h3>Auto outbreak</h3>
       <div class="row checks">
         <label title="Storms start on their own across the warm sector, with the settings below"><input id="olOn" type="checkbox"> Auto outbreak on</label>
-        <label title="0–5 smaller pushes that go up at different times and merge into each storm. Only on grids coarser than 1.5 km: finer grids start every storm as a cluster of small ragged thermals that do this themselves"><input id="olTowers" type="checkbox"> Satellite towers</label>
-        <label title="0–3 separate cells sent into each storm 15–50 min into its life, on their own motion: most merge, some bridge or stay apart"><input id="olMergers" type="checkbox"> Updraft mergers</label>
+        <label title="0–5 smaller pushes that go up at different times and merge into each storm. Only while the auto outbreak is on: then every storm that starts on its own gets them, the fronts' too"><input id="olTowers" type="checkbox"> Satellite towers</label>
+        <label title="0–3 separate cells sent into each storm 15–50 min into its life, on their own motion: most merge, some bridge or stay apart. Only while the auto outbreak is on: then every storm that starts on its own gets them, the fronts' too"><input id="olMergers" type="checkbox"> Updraft mergers</label>
         <label title="Keep the last run's random seed: the same storms start at the same places and times, with the same mergers and warm-sector texture. Unticked, every run draws a new outbreak"><input id="keepSeed" type="checkbox"> Same outbreak as the last run</label>
       </div>
       <div class="row grid2">
@@ -653,7 +666,7 @@
         <label title="Storms within ~25 km ahead of the boundary get a small push on its side every 2 minutes, so they turn to ride it (and take in its backed, sheared inflow). Untick it to let them move off it on their own motion, as discrete dryline storms usually do"><input id="bLatch" type="checkbox" checked> Storms latch on</label>
         <label title="Moves with the day by the run's local solar time instead of its set speed: in the afternoon deep mixing erodes the moist air from the dry side and the line mixes out along its heading (fastest ~16:00, 12:30-19:30); after sunset it retreats back (fastest ~22:30, 19:00-02:00) as the low-level jet returns the moisture. The dry side's warmth peaks mid-afternoon and is slightly reversed before dawn, the warm side's backed low-level jet strengthens through the evening, the dry side's westerlies and the convergence on the line are a quarter as strong outside the afternoon (easing in over the run's first 45 min), and its storm starts come only in the afternoon (from ~11:30, most at ~15:30, none after ~19:30 local solar time; its Storms / h is the rate at that peak, and its from/until window still applies). A dryline's default"><input id="bDiurnal" type="checkbox"> Moves with the day</label>
         <label title="Drylines only: its day worked out from the run's sounding instead of the clock. Each side's boundary layer is heated from sunrise (the dry ground hard, the green moist side less) and grows into the sounding's own profile; the line mixes out east where the moist side's mixing has eroded the moist layer and its cap (so a strong cap or deep moisture holds it back, a weak cap lets it surge), unevenly along it where the ground heats more; the dry side's warmth, dryness and gusty winds are the sounding's elevated mixed layer and winds aloft mixed down; after sunset the winds die off and the moist air pushes back west on the low-level flow. When its physics trigger first finds the cap broken, an initiating round of towers goes up along it at once (the model decides which survive), and chase mode shows its cumulus, towers, dust and haze. Replaces Moves with the day. A dryline's default"><input id="bDynamic" type="checkbox"> Dynamic (from the sounding)</label>
-        <label><input id="showAirmass" type="checkbox" checked> Shade air masses</label>
+        <label><input id="showAirmass" type="checkbox"> Shade air masses</label>
       </div>
       <div class="row grid2">
         <label title="With 'Moves with the day': how fast it mixes out along its heading at the height of the afternoon (m/s). 8 m/s moves it ~100 km over an afternoon">Afternoon mix-out (m/s) <input id="bMix" type="number" min="0" max="25" step="0.5"></label>
@@ -725,7 +738,7 @@
       <p class="hint">GR2Analyst: File → Configure Polling → Add <code id="pollUrl"></code>, move it to the top, pick a radar and Start Polling. <span id="pollLan"></span></p>
       <div class="row buttons"><button id="gr2Sites" title="GR2Analyst only shows radars that are in its own site list (radars.gis). This adds the 625 international radars to it (Windows asks once for permission; the list is backed up first). Not needed for US radars.">Add world radars to GR2Analyst</button></div>
       <p id="gr2SitesNote" class="hint"></p>
-      <p class="hint">Storm tracks: Placefile Manager → + → <code id="placeUh"></code> (UH tracks) or <code id="placeWind"></code> (wind swaths).</p>
+      <p class="hint">Storm tracks: Placefile Manager → + → <code id="placeUh"></code> (UH tracks), <code id="placeWind"></code> (wind swaths) or <code id="placeVort"></code> (vorticity swaths).</p>
       <p class="hint">Warnings (SPS, severe, tornado, PDS, tornado emergency, issued automatically): Placefile Manager → + → <code id="placeWarn"></code>.</p>
       <p class="hint">METARs (simulated, every 10 model minutes, at the real airports within 250 km of the run's radars; the METAR shows on hover): Placefile Manager → + → <code id="placeMetar"></code>.</p>
     </section>
@@ -885,7 +898,7 @@
           <button id="tornadoRemove" class="tool hidden" title="Remove the tornado zoom (its nests go, the run carries on); with several, all of them"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg> zoom</button>
         </div>
   <div id="rail" role="toolbar" aria-label="Map tools" aria-orientation="vertical">
-    <button id="toolMove" class="tool" title="Move patches and nests by hand during a run: drag a patch (anywhere inside it) or a nest (white box) to a new place. A patch stays there 15 min, then follows its storms again (hold Shift while dropping: locked there until you click Follow in its list, Storms tab). A nest dropped on a storm follows that storm from then on. Click a storm without dragging: a nest is added on it (up to 3 by hand)" aria-label="Move"><svg class="ico" aria-hidden="true"><use href="#i-move"/></svg></button>
+    <button id="toolMove" class="tool" title="Move patches and nests by hand during a run: drag a patch (anywhere inside it) or a nest (white box) to a new place. A patch stays there 15 min, then follows its storms again (hold Shift while dropping: locked there until you click Follow in its list, Storms tab). A nest dropped on a storm follows that storm from then on. Click a storm without dragging: a nest is added on it (up to 3 by hand, also in a run started without refinement nests)" aria-label="Move"><svg class="ico" aria-hidden="true"><use href="#i-move"/></svg></button>
     <button id="toolRuler" class="tool" title="Ruler (R): click points on the map to measure the distance (great-circle, km and miles) of each leg and in all, with the bearing from north of the leg to the cursor. Snaps onto storm starts, tornado zooms, tornado track ends and chasers. Double-click or Enter finishes, Backspace removes the last point, right-click or Esc clears; drag to pan as usual. Click again or press R to put it away" aria-label="Ruler"><svg class="ico" aria-hidden="true"><use href="#i-ruler"/></svg></button>
     <button id="toolVolume" class="tool" title="3-D view: drag a box on the map around a storm and see it in 3-D (reflectivity, updrafts, vorticity, or the cloud as the eye sees it), like GR2Analyst's volume explorer; orbit, fly or stand on the ground, and go back in time like the radar's replay" aria-label="3-D view"><svg class="ico" aria-hidden="true"><use href="#i-cube"/></svg></button>
     <button id="toolLoop" class="tool" title="Make an animated GIF loop of a radar product at a tilt over any range of volumes, framed on the map in view" aria-label="Loop maker"><svg class="ico" aria-hidden="true"><use href="#i-loop"/></svg></button>

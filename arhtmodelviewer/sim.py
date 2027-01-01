@@ -66,7 +66,7 @@ DEFAULT_SETTINGS = {
     # storm-following refinement nests (nest.py): up to "max" grids "ratio" x finer (2-4; 0 = none), "size_km"
     # a side, each on one of the strongest storms, two-way (the parent carries what the nest resolves)
     # "inner_ratio": a second level inside each nest, "inner_km" a side, on its low-level mesocyclone (UH03)
-    "refine": {"ratio": 0, "size_km": 40.0, "max": 2, "inner_ratio": 0, "inner_km": 16.0},
+    "refine": {"ratio": 0, "size_km": 40.0, "max": 1, "inner_ratio": 0, "inner_km": 16.0},
     # large-scale ascent during the run (largescale.py): peak w_cms cm/s at half of top_km, 0 = none; single-sounding
     # runs only (the synoptic / ERA5 / HRRR weather brings its own)
     "large_scale": {"w_cms": 0.0, "top_km": 10.0},
@@ -87,7 +87,7 @@ DEFAULT_SETTINGS = {
     # rates -- each started as a cluster of updraft pushes; ArWen, with the microphysics and
     # physics chosen in Setup, decides what becomes of them
     # every storm that starts on its own (warm sector, fronts, initiation areas) gets its own size,
-    # push and motion, satellite towers ("towers") and 0-3 later cells sent into it ("mergers");
+    # push and motion; with the outbreak on, also satellite towers ("towers") and 0-3 later cells sent into it ("mergers");
     # "texture" scales the open warm sector's small variations (boundaries.WarmSectorTexture, 0 = none)
     "auto_storms": {"on": False, "rate": 1.2, "area_km": 400.0, "start_min": 15.0, "end_min": 270.0,
                     "push": 10.0, "radius_km": 12.0, "towers": True, "mergers": True, "texture": 1.0},
@@ -264,6 +264,15 @@ AZ_MIN_FRAC = 0.7
 AZ_LEVEL = 0.4             # the parabola's rate now at least this x the line's (not levelling off)
 AZ_FAIL = 900.0            # s: a zoom of its own on a storm that has made no tornado by then comes off
 AZ_ONTO = 3000.0           # m: a zoom of its own without a vortex this far off its storm's rotation is put back on it
+# ... and one following a vortex of its own only when that is very weak and going nowhere (Simulation._az_weak): on every
+# search for AZ_WEAK_FOR s in a row under AZ_WEAK_WIND near it, under AZ_WEAK_DP down and not strengthening (its last half
+# no more than AZ_WEAK_RISE x its first), no tornado by it, and its storm's own rotation AZ_ONTO or more off and at least
+# AZ_WEAK_BETTER x as strong on the same grid.  One look otherwise starts the time again
+AZ_WEAK_FOR = 300.0
+AZ_WEAK_WIND = 20.0        # m/s (EF0 starts at 29)
+AZ_WEAK_DP = 1.0           # hPa
+AZ_WEAK_RISE = 1.1
+AZ_WEAK_BETTER = 1.5
 AZ_KEEP_NEAR = 10000.0     # m: its storm's rotation within this of it keeps it (it was any storm's within 18 km)
 AZ_GONE = 180.0            # s: its storm gone from the warnings' looks this long (and no storm track near), it comes off
 AZ_TOR_NEAR = 8000.0       # m: a tornado the radar finds this near a zoom is in it (Simulation._zoom_tornado)
@@ -609,6 +618,8 @@ class Frame:
     products: dict               # name -> compressed payload
     radars: dict = field(default_factory=dict)   # icao -> {moment: compressed payload}
     size: int = 0
+    nests: list = field(default_factory=list)    # where they were (Nests.to_json), for the page's outlines
+    zooms: list = field(default_factory=list)    # and the tornado zooms (_frame_zooms)
 
 
 class _RunStopped(Exception):
@@ -643,12 +654,13 @@ class Simulation:
         self.boundaries: list[Boundary] = []
         self.pockets = None                     # pockets.SoundingPockets: more soundings eased into the run's
         self.lows = []
-        self.tracks = products.TrackStore()
         from .efswath import EFSwath
         self.efswath = EFSwath()                 # the tornadoes' EF swath on the fine grids (efswath.py)
         from . import okubo
         self.owswath = okubo.MinSwath()         # the run-min Okubo-Weiss of every grid (okubo.py)
-        self.swath_version = 0                  # swath updates so far (the placefile's image URL)
+        from . import swaths
+        self.tracks = {name: swaths.MaxSwath(name) for name in swaths.NAMES}    # the run-max swaths (swaths.py)
+        self.swath_tiles = (0, {})              # (version, {name: tiles}) of the newest map frame, for the placefiles
         self._next_swath = 0.0
         self.uh_peaks: list[dict] = []          # each new run-max 2-5 km UH: value, t, x, y
         if s.get("seed") is None:
@@ -946,7 +958,7 @@ class Simulation:
             persistence=float(s.get("persistence", 0.0)), fixed_km=fixed_km, fixed_km_y=fixed_km_y, max_km=max_km,
             domain_shape=None if hc.get("on") else shape,
             refine_ratio=self._refine_ratio(grid), refine_km=float((s.get("refine") or {}).get("size_km") or 40.0),
-            refine_max=max(1, int((s.get("refine") or {}).get("max") or 2)),
+            refine_max=max(1, int((s.get("refine") or {}).get("max") or 1)),
             storm_patches=bool(dom.get("storm_patches", True)),
             # (a hurricane's domain keeps its one patch on its cyclone)
             fixed_window=not (hc.get("on") or wc.get("on") or lone_fire),
@@ -957,6 +969,7 @@ class Simulation:
         self.engine.substep_cb = self._ow_add        # the nests' winds into the Okubo-Weiss swath, every sub-step
         self.engine.yield_cb = self._yield_lock      # the page's requests in between the nests' sub-steps
         self.engine.yield_wanted = self._yield_wanted  # (and whether there are any: the overlapped zooms wait for it)
+        self.engine.auto_zooms = lambda: self._az_zooms   # (which zooms are the auto zoom's: Engine._merge_zooms)
         self.engine.overlap_nests = bool((s.get("engine") or {}).get("overlap_nests", False))
         if auto_note:
             self.engine.note("speed", auto_note)
@@ -2202,6 +2215,7 @@ class Simulation:
             held = bool(getattr(z, "twin", None)) or rec.get("companion") is not None
             if held:
                 # (a twin box or a companion: _az_twins keeps it on its vortices -- not moved onto the storm's rotation)
+                rec.pop("weak", None)
                 if st is not None:
                     rec["seen"] = t
                     alive = alive or st["tornado"] or st["vrot"] >= AZ_KEEP_VROT
@@ -2218,13 +2232,19 @@ class Simulation:
                 gx, gy = (st["tx"], st["ty"]) if st["tornado"] else (st.get("rx", st["x"]), st.get("ry", st["y"]))
                 off = math.hypot(gx - z.x, gy - z.y)
                 own = z.found is not None and z.found[2] >= tz.FOLLOW_ZETA and getattr(z, "lost_since", None) is None
-                if off > AZ_ONTO and not own:
+                weak = self._az_weak(rec, z, st, gx, gy, t) if own and off > AZ_ONTO else False
+                if not weak and (not own or off <= AZ_ONTO):
+                    rec.pop("weak", None)
+                if off > AZ_ONTO and (not own or weak):
                     z.recentre(gx, gy)
+                    rec.pop("weak", None)
                     self._frame_now = True
                     if t - rec.get("onto_note", -1e9) > 600.0:
                         rec["onto_note"] = t
                         eng.note("nest", f"auto tornado zoom #{zid} back onto storm #{st['storm']}'s rotation "
-                                         f"({off / 1000:.1f} km off it, no vortex of its own)")
+                                         f"({off / 1000:.1f} km off it, "
+                                         + (f"on a very weak spin for {AZ_WEAK_FOR / 60:.0f} min)" if weak else
+                                            "no vortex of its own)"))
                     off = 0.0
                 alive = alive or ((st["tornado"] or st["vrot"] >= AZ_KEEP_VROT) and off <= AZ_KEEP_NEAR)
             if alive or t - rec["born"] < AZ_SETTLE:
@@ -2326,6 +2346,11 @@ class Simulation:
         except Exception:                     # (the zoom aligns itself anyway, within tornado.SNAP_KM)
             got = None
         px, py = (got[0], got[1]) if got is not None else (x0, y0)
+        spot = self._az_spot(float(px), float(py), bool(s["tornado"]))
+        if spot is None:                      # (its rotation is one a zoom is on: another storm first)
+            self._az_skip[s["storm"]] = t + AZ_COOLDOWN
+            self._az_status = f"on storm{'s' if mine > 1 else ''} {on}" if mine else "watching the storms"
+            return
         detail = str(az.get("detail") or "ultra")
         if detail not in tz.DETAIL or detail in ("pc10", "pc1"):
             detail = "ultra"                 # (the PC explosion grids only by hand)
@@ -2340,7 +2365,7 @@ class Simulation:
         if start:
             size *= tz.DETAIL[start][2] / tz.DETAIL[detail][2]
         try:
-            z = eng.tornado_box(px, py, size, put, core=bool(az.get("core")) and not eng.zooms and not start,
+            z = eng.tornado_box(spot[0], spot[1], size, put, snap_km=spot[2], core=bool(az.get("core")) and not eng.zooms and not start,
                                 core_dx=az.get("core_dx"), core_km=az.get("core_km"), add=bool(eng.zooms))
         except ValueError as exc:
             eng.note("nest", f"auto tornado zoom could not go on storm #{s['storm']}: {exc}")
@@ -2680,11 +2705,40 @@ class Simulation:
                 self._az_companion(z.id, rec, (far[0], far[1], tw.get("kind", "meso"), 0.0), st, t,
                                    self.settings.get("auto_zoom") or {}, "twin")
 
+    def _az_spot(self, x: float, y: float, tornado: bool):
+        """Where one more zoom on ground point (x, y) goes, (x, y, its own snap in km or None: as usual) -- None when it
+        would land on a vortex a zoom is on already.  It goes onto the rotation nearest the point: the strongest
+        within reach is often the neighbour's, and a companion put on a storm's second mesocyclone went 3 km over onto
+        the vortex of the companion beside it, two zooms on one spot.  ``tornado``: a tornado is at (x, y), so a
+        rotation over 1 km off is another one, and it goes where it was asked to."""
+        from . import tornado as tz
+        eng = self.engine
+        if not eng.zooms:
+            return x, y, None
+        a = eng.tornado_aim(x, y, tz.SNAP_KM)
+        if a["kind"] is None:
+            return x, y, 0.0
+        for z in eng.zooms:
+            f = getattr(z, "found", None)
+            if self._az_in_box(z, a["x"], a["y"], AZ_TWIN_MARGIN) or (
+                    f is not None and math.hypot(f[3] - a["x"], f[4] - a["y"]) < AZ_TWIN_SEP):
+                return (x, y, 0.0) if tornado and math.hypot(a["x"] - x, a["y"] - y) > 1000.0 else None
+        return a["x"], a["y"], 0.0
+
     def _az_companion(self, zid: int, rec: dict, v, st, t: float, az: dict, what: str) -> None:
         """A companion zoom on vortex ``v`` (x, y, kind, strength) of zoom ``zid``'s storm: built up from the auto
         zoom's first detail on a mesocyclone, at the detail on a tornado; not counted against "storms at once"."""
         from . import tornado as tz
         eng = self.engine
+        if any(d[3] == rec["storm"] and d[2] > t for d in self._az_declined):
+            return                                # (you took a zoom off this storm: not put on again at the next look)
+        # one more zoom a storm, for its second mesocyclone: a storm's peaks come and go, and each new one got a zoom of
+        # its own (three at once on one storm, the run at half speed).  A tornado always gets one
+        if v[2] != "tornado" and any(r.get("companion") == zid for r in self._az_zooms.values()):
+            return
+        spot = self._az_spot(float(v[0]), float(v[1]), v[2] == "tornado")
+        if spot is None:                          # (a zoom is on that vortex already: looked at again at the next look)
+            return
         detail = str(az.get("detail") or "ultra")
         if detail not in tz.DETAIL or detail in ("pc10", "pc1"):
             detail = "ultra"
@@ -2693,7 +2747,7 @@ class Simulation:
         put = start or detail
         size = float(az.get("size_km") or tz.DETAIL[detail][2]) * (tz.DETAIL[put][2] / tz.DETAIL[detail][2])
         try:
-            z2 = eng.tornado_box(float(v[0]), float(v[1]), size, put, add=True)
+            z2 = eng.tornado_box(spot[0], spot[1], size, put, snap_km=spot[2], add=True)
         except ValueError as exc:
             eng.note("nest", f"auto tornado zoom: no companion on storm #{rec['storm']}'s {what}: {exc}")
             return
@@ -2779,8 +2833,9 @@ class Simulation:
             detail = "ultra"
         detail = self._az_affordable(detail)
         size = float(az.get("size_km") or tz.DETAIL[detail][2])
+        spot = self._az_spot(float(c.x), float(c.y), True) or (float(c.x), float(c.y), None)
         try:
-            z = eng.tornado_box(float(c.x), float(c.y), size, detail, core=bool(az.get("core")) and not eng.zooms,
+            z = eng.tornado_box(spot[0], spot[1], size, detail, snap_km=spot[2], core=bool(az.get("core")) and not eng.zooms,
                                 core_dx=az.get("core_dx"), core_km=az.get("core_km"), add=bool(eng.zooms))
         except ValueError as exc:
             eng.note("nest", f"auto tornado zoom could not go on the tornado at {c.x / 1000:.0f}, {c.y / 1000:.0f} km: "
@@ -2808,17 +2863,43 @@ class Simulation:
 
     def _regrid(self, factor: int) -> dict:
         """The run's grid ``factor`` (2) times coarser or (-2) twice finer (Engine.regrid), with what the run keeps on
-        it: the swaths' tiles, the auto zoom's own zooms (their new ids), the next frame."""
+        it: the auto zoom's own zooms (their new ids), the next frame."""
         out = self.engine.regrid(factor)
-        try:
-            self.tracks.rescale(factor)
-        except Exception as exc:                  # noqa: BLE001 - the swaths only
-            self.engine.note("patch", f"the run-max swaths could not follow the regrid: {exc}")
         ids = out.get("zooms") or {}
         self._az_zooms = {ids[k]: v for k, v in self._az_zooms.items() if k in ids}
         self.settings["grid_now"] = out["dx"]
         self._frame_now = True
         return out
+
+    def _az_weak(self, rec: dict, z, st: dict, gx: float, gy: float, t: float) -> bool:
+        """Has auto zoom ``z`` been on a very weak spin (AZ_WEAK_*) all of AZ_WEAK_FOR s, with its storm ``st``'s own
+        rotation, at (gx, gy), clearly stronger?  Called on every look with no tornado in it; any doubt is a no."""
+        from . import tornado as tz
+        since = rec.get("weak")
+        if since is not None and since > t:            # (the run went back)
+            since = None
+        pts = [p for p in z.track if len(p) > 5 and t - AZ_WEAK_FOR <= p[0] <= t
+               and p[0] >= (t - 5.0 * tz.FOLLOW_EVERY if since is None else since)]
+        ok = (bool(pts) and t - pts[-1][0] <= 5.0 * tz.FOLLOW_EVERY
+              and (st["tornado"] or st["vrot"] >= AZ_KEEP_VROT)
+              and t - (getattr(z, "_tor_t", None) or -math.inf) > AZ_WEAK_FOR
+              and all(p[5] < AZ_WEAK_WIND and p[3] > -AZ_WEAK_DP for p in pts))
+        if ok:
+            now, spin = tz.compare_spin(z.patches(), (gx, gy), (z.x, z.y))
+            ok = now is not None and now >= AZ_WEAK_BETTER * spin
+        if not ok or since is None:
+            rec["weak"] = t if ok else None
+            return False
+        if t - since < AZ_WEAK_FOR:
+            return False
+        mid = t - 0.5 * AZ_WEAK_FOR
+        a, b = [p for p in pts if p[0] < mid], [p for p in pts if p[0] >= mid]
+        if len(a) < 5 or len(b) < 5:
+            return False
+        if any(sum(p[k] for p in b) / len(b) > AZ_WEAK_RISE * sum(p[k] for p in a) / len(a) for k in (4, 5)):
+            rec["weak"] = t                            # (getting stronger: it may yet become a tornado)
+            return False
+        return True
 
     def _own_tornado(self, z, t: float):
         """A tornado on zoom ``z``'s own finest grid: its vortex at EF0 near the ground (tornado.CORE_ON_WIND), as
@@ -3915,7 +3996,7 @@ class Simulation:
         """A storm start at (x, y) now, each with its own character so no two grow alike: a main
         push of its own size (x0.6-1.4), strength (x0.8-1.25), height and timing, moving at about
         the Bunkers right-mover motion (+-20 %, +-15 deg).  In OutbreakLab mode it grows for 7-20 min
-        and lasts 17-42 min, else 4-10 min and 10-20 min.  Then 0-5 smaller satellite towers that go
+        and lasts 17-42 min, else 4-10 min and 10-20 min.  In OutbreakLab mode only: 0-5 smaller satellite towers that go
         up at different times and merge into it, scattered over an ellipse (round cluster .. line of
         towers; lined up along ``axis`` (rad) on a boundary), and 0-3 separate cells sent into it
         later on their own motion (_plan_mergers).  Returns the main start, or None if a fixed-size
@@ -3949,9 +4030,10 @@ class Simulation:
             return None
         # synoptic storms (outbreak): no merger cells or satellite towers -- those are OutbreakLab's forcing; storms
         # that grow out of the simulated weather meet and merge on their own
-        if ao.get("mergers", True) and not outbreak:
+        extras = bool(ao.get("on")) and not outbreak         # (a front's or an initiation area's storms alone get neither)
+        if ao.get("mergers", True) and extras:
             self._plan_mergers(main)
-        if not ao.get("towers", True) or outbreak or (self.env.grid.dx <= CLUSTER_DX and not CLASSIC_STARTS):
+        if not ao.get("towers", True) or not extras or (self.env.grid.dx <= CLUSTER_DX and not CLASSIC_STARTS):
             return main                             # (a thermal cluster has its own towers)
         zc, dp = ((1200, 1600), (1100, 1400)) if CLASSIC_STARTS else ((1000, 1500), (1000, 1300))
         n = r.choices(range(6), weights=[0.08, 0.17, 0.25, 0.25, 0.15, 0.10])[0]
@@ -4599,24 +4681,30 @@ class Simulation:
         self._frame_now, self._frame_wall = False, time.time()
         per = {}
         metas = []
-        dx = self.env.grid.dx
         made = {}                                   # patch id -> its products, for the nests' parents
         for p in eng.patches:
             self._checkpoint()
             prods = made[p.id] = products.patch_products(p, fields_cache.get(p.id))
+            self._frame_owned(p, prods)
             meta = p.to_json()
             metas.append(meta)
             for name, arr in prods.items():
                 per.setdefault(name, []).append((meta, arr))
         self._frame_nests(fields_cache, made, per)
         epoch = self.start_ms + int(round(eng.t * 1000))
-        fr = Frame(t=eng.t, epoch_ms=epoch, patches=metas, products={})
+        fr = Frame(t=eng.t, epoch_ms=epoch, patches=metas, products={}, nests=eng.nests.to_json() if eng.nests else [],
+                   zooms=self._frame_zooms())
         # storm-track swaths live on world tiles, so they stay after a patch moves on (_update_swaths)
-        blobs = {dst: self.tracks.pack(eng.t, dst, dx) for dst in ("uhtrack", "windtrack")}
+        blobs = {}
         try:
             blobs["owtrack"] = self.owswath.snapshot()       # (packed with the frame, _add_frame)
         except Exception as exc:
-            self._ow_note(exc)
+            self._swath_note("owtrack", exc)
+        for name, store in self.tracks.items():
+            try:
+                blobs[name] = store.snapshot()
+            except Exception as exc:
+                self._swath_note(name, exc)
         # the EF swath: packed again only when it has changed (frames share the bytes)
         ef = None
         if self._ef_packed != self.efswath.version:
@@ -4627,6 +4715,16 @@ class Simulation:
         while self._frame_jobs and (self._frame_jobs[0].done() or len(self._frame_jobs) >= 4):
             self._frame_jobs.popleft().result()       # (never more than a few behind)
         self._frame_jobs.append(self._frame_pool.submit(self._pack_frame, fr, per, blobs, ef, radars))
+
+    def _frame_zooms(self) -> list:
+        """The tornado zooms now, as a map frame keeps them: the box, the vortex and the grid, without the track (the page
+        makes it from the running zoom's, or from the frames')."""
+        keys = ("x", "y", "size_km", "dx", "dz0", "box", "found", "waiting")
+        out = []
+        for z in self.engine.zooms:
+            d = z.to_json()
+            out.append({"id": z.id, **{k: d[k] for k in keys}})
+        return out
 
     def _pack_frame(self, fr, per, blobs, ef, radars) -> None:
         """_make_frame's frame packed, compressed and added to the run's (its own thread, one frame at a time).
@@ -4654,12 +4752,17 @@ class Simulation:
         for name, lst in per.items():
             sm = self._storm_motion_json() if name == "wspdsr" else None
             fr.products[name] = products.compress(products.pack_frame_product(fr.t, name, lst, sm))
-        for dst, blob in blobs.items():
+        from . import okubo, swaths
+        tracks = {}
+        for dst, layers in blobs.items():
             if dst == "owtrack":
-                from . import okubo
-                blob = okubo.pack(fr.t, blob)
+                blob = okubo.pack(fr.t, layers)
+            else:
+                tracks[dst] = tiles = swaths.map_tiles(layers, dst)
+                blob = products.pack_frame_product(fr.t, dst, tiles) if tiles else None
             if blob is not None:
                 fr.products[dst] = products.compress(blob)
+        self.swath_tiles = (self.swath_tiles[0] + 1, tracks)
         if ef is not None:
             self._ef_blob = None if ef[0] is None else products.compress(ef[0])
         if self._ef_blob is not None:
@@ -4681,13 +4784,28 @@ class Simulation:
                 keep.append(f)
             self.frames = keep
 
+    def _frame_owned(self, p, prods) -> None:
+        """Where patches overlap, the map shows each cell once, from the patch that owns it (overlap.py): drawn from
+        both, a half see-through colour came out twice as strong, and the other patch's cells showed under a nest."""
+        eng = self.engine
+        own = eng._ovl.owned_mask(p) if eng._overlaps_now() else None
+        if own is None:
+            return
+        import cupy as cp
+        other = ~cp.asnumpy(own)
+        for arr in prods.values():
+            if arr.shape == other.shape:
+                arr[other] = 0
+
     def _frame_nests(self, fields_cache, made, per):
         """The refinement nests' products on their own (finer) cells, after their parents' so the page draws them
         on top: each nest without its boundary frame (driven by the parent), trimmed to whole parent cells, and
-        those parent cells blanked so the coarse grid doesn't show through where the nest has no echo.  Outer
-        levels first, so an inner nest blanks its outer nest's codes before they are packed."""
+        those cells blanked, in its parent and in any other grid of that level over the same ground, so no coarse
+        grid shows through where the nest has no echo.  Outer levels first, so an inner nest blanks its outer
+        nest's codes before they are packed.  Nests over the same ground: _nests_once."""
         from . import okubo
         from .nest import iter_levels
+        drawn = {}
         for lv in iter_levels(self.engine.nests):           # (outer levels first)
             for n in lv.items:
                 pr, r = n.parent_rect(), n.ratio
@@ -4708,6 +4826,7 @@ class Simulation:
                 made[n.patch.id] = prods
                 dxn = n.patch.env.grid.dx
                 pa = made[par.id]
+                under = [g for g in lv._parents() if g.id in made]
                 metas = {}
                 for name, arr in prods.items():
                     if name not in pa:
@@ -4723,9 +4842,39 @@ class Simulation:
                         meta.update(x0=meta["x0"] + f * dxn, y0=meta["y0"] + f * dxn, x1=meta["x1"] - f * dxn,
                                     y1=meta["y1"] - f * dxn, nx=meta["nx"] - 2 * f, ny=meta["ny"] - 2 * f,
                                     nest=getattr(n.patch, "nest_level", 1), dx=dxn)
-                    a0, b0 = pr.i0 + q - par.rect.i0, pr.j0 + q - par.rect.j0
-                    pa[name][b0:b0 + pr.ny - 2 * q, a0:a0 + pr.nx - 2 * q] = 0
-                    per.setdefault(name, []).append((metas[q], arr[f:arr.shape[0] - f, f:arr.shape[1] - f]))
+                    for g in under:
+                        a0, b0 = pr.i0 + q - g.rect.i0, pr.j0 + q - g.rect.j0
+                        if name in made[g.id]:
+                            made[g.id][name][max(b0, 0):max(b0 + pr.ny - 2 * q, 0), max(a0, 0):max(a0 + pr.nx - 2 * q, 0)] = 0
+                    shown = arr[f:arr.shape[0] - f, f:arr.shape[1] - f]
+                    per.setdefault(name, []).append((metas[q], shown))
+                    drawn.setdefault(name, []).append((metas[q], shown, r))
+        for grids in drawn.values():
+            if len(grids) > 1:
+                self._nests_once(grids)
+
+    @staticmethod
+    def _nests_once(grids) -> None:
+        """One product of the nests [(meta, codes, ratio)], each spot left in one of them: the innermost level there,
+        and of that level the nest it is deepest inside, as on the radar (radar._own_share)."""
+        for k, (m, codes, _) in enumerate(grids):
+            x = m["x0"] + (np.arange(codes.shape[1]) + 0.5) * m["dx"]
+            y = m["y0"] + (np.arange(codes.shape[0]) + 0.5) * m["dx"]
+
+            def depth(g):
+                q, _, r = g
+                side = min(q["x1"] - q["x0"], q["y1"] - q["y0"])
+                ramp = max(min(3.0 * q["dx"] * r, 0.2 * side), q["dx"] * r)
+                return np.minimum(np.minimum(x - q["x0"], q["x1"] - x)[None, :],
+                                  np.minimum(y - q["y0"], q["y1"] - y)[:, None]) / ramp
+            mine = depth(grids[k])
+            for j, g in enumerate(grids):
+                q = g[0]
+                if (j == k or q["nest"] < m["nest"] or q["x0"] >= m["x1"] or q["x1"] <= m["x0"]
+                        or q["y0"] >= m["y1"] or q["y1"] <= m["y0"]):
+                    continue
+                d = depth(g)
+                codes[(d > 0) & ((q["nest"] > m["nest"]) | (d > mine) | ((d == mine) & (j < k)))] = 0
 
     def _yield_wanted(self) -> bool:
         """Whether _yield_lock would let the page's requests in now (some waiting, not let in too recently)."""
@@ -4778,44 +4927,59 @@ class Simulation:
                 log.warning("EF swath: %s", exc)
 
     def _ow_add(self, patch) -> None:
-        """A grid's winds into the run-min Okubo-Weiss swath (okubo.MinSwath); never the run's end."""
+        """A nest's winds into the swaths kept at every step (okubo.MinSwath, swaths.MaxSwath); never the run's end."""
+        nests = self.engine.nest_patches()
+        for name, store in self._step_swaths():
+            try:
+                store.add(patch, nests=nests)
+            except Exception as exc:          # (out of memory included)
+                self._swath_note(name, exc)
+
+    def _step_swaths(self) -> tuple:
+        return (("owtrack", self.owswath), ("windtrack", self.tracks["windtrack"]), ("vorttrack", self.tracks["vorttrack"]))
+
+    def _swath_step(self, name, store, own, nests) -> None:
+        eng = self.engine
+        cp_ = eng._checkpoint
         try:
-            self.owswath.add(patch)
-        except Exception as exc:              # (out of memory included)
-            self._ow_note(exc)
+            store.step(eng.t, own, {p.id for p in eng.patches + eng.nest_patches()}, cp_[0] if cp_ is not None else None,
+                       nests)
+        except Exception as exc:
+            self._swath_note(name, exc)
 
     def _ow_step(self) -> None:
-        """The Okubo-Weiss swath after each model step: the run's own patches (the nests come by sub-step)."""
-        eng = self.engine
-        try:
-            cp_ = eng._checkpoint
-            self.owswath.step(eng.t, eng.patches, {p.id for p in eng.patches + eng.nest_patches()},
-                              cp_[0] if cp_ is not None else None)
-        except Exception as exc:
-            self._ow_note(exc)
+        """Those swaths after each model step: the run's own patches (the nests come by sub-step)."""
+        for name, store in self._step_swaths():
+            self._swath_step(name, store, self.engine.patches, self.engine.nest_patches())
 
-    def _ow_note(self, exc) -> None:
-        if not getattr(self, "_ow_failed", False):
-            self._ow_failed = True
-            log.warning("Okubo-Weiss swath: %s", exc)
+    def _swath_note(self, name, exc) -> None:
+        failed = self.__dict__.setdefault("_swath_failed", set())
+        if name not in failed:
+            failed.add(name)
+            log.warning("swath %s: %s", name, exc)
 
     def _update_swaths(self):
-        """The run-max swaths, every SWATH_EVERY s of model time: storm tracks (2-5 km UH) and wind
-        swaths on world tiles that outlive the patches, and the run's strongest UH (when and where)
-        for the page, the placefile and the Log."""
+        """Every SWATH_EVERY s of model time: the storm tracks (run-max 2-5 km UH) of the run's grid and its nests, and
+        the strongest UH on the run's own grid (when and where) for the page, the placefile and the Log."""
         import cupy as cp
         eng, dx = self.engine, self.env.grid.dx
         t = eng.t
         while self.uh_peaks and self.uh_peaks[-1]["t"] > t:      # from a run a rollback discarded
             self.uh_peaks.pop()
-        ox = int(round(self.env.offset[0] / dx))
-        oy = int(round(self.env.offset[1] / dx))
         best = None
+        store = self.tracks["uhtrack"]
+        nests = [q for q in eng.nest_patches() if float(q.env.z_w[-1]) >= 5000.0]     # (a lower one has no such helicity)
+        self._swath_step("uhtrack", store, eng.patches, nests)
+        for p in nests:
+            try:
+                store.add(p, nests=nests)
+            except Exception as exc:
+                self._swath_note("uhtrack", exc)
+        fields, store.fields = store.fields, {}
         for p in eng.patches:
-            r = p.rect
-            codes, uh = products.swath_codes(p)
-            for name, arr in codes.items():
-                self.tracks.update(name, Rect(r.i0 + ox, r.j0 + oy, r.nx, r.ny), arr)
+            r, uh = p.rect, fields.get(p.id)
+            if uh is None:
+                continue
             k = int(cp.argmax(uh))
             v = float(uh.ravel()[k])
             if math.isfinite(v) and (best is None or v > best[0]):
@@ -4825,7 +4989,6 @@ class Simulation:
             self.efswath.flush()
         except Exception:                     # the EF swath must never stop the run
             log.exception("EF swath flush failed")
-        self.swath_version += 1
         self._next_swath = t + SWATH_EVERY
         prev = self.uh_peaks[-1]["value"] if self.uh_peaks else 0.0
         if best is None or best[0] <= prev:

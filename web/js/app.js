@@ -22,7 +22,7 @@ const PRODUCT_FIELDS = [
     ['SRV', 'Storm-relative', 'Radar: storm-relative velocity'], ['ZDR', 'Diff. reflectivity', 'Radar: differential reflectivity'],
     ['RHO', 'Correlation', 'Radar: correlation coefficient'], ['SW', 'Spectrum width', 'Radar: spectrum width']]],
   ['Updraft helicity', [['uh25', '2–5 km', '2–5 km updraft helicity'], ['uhtrack', 'Storm tracks', 'Storm tracks (run-max UH)']]],
-  ['Vorticity', [['vort', 'Lowest', 'Lowest-level vorticity']]],
+  ['Vorticity', [['vort', 'Lowest', 'Lowest-level vorticity'], ['vorttrack', 'Swaths', 'Vorticity swaths (run-max, cyclonic)']]],
   ['Okubo-Weiss', [['ow', 'Lowest', 'Lowest-level Okubo-Weiss'], ['ow01', '0–1 km', '0–1 km minimum Okubo-Weiss'],
     ['ow03', '0–3 km', '0–3 km minimum Okubo-Weiss'], ['ow1km', '1 km', '1 km AGL Okubo-Weiss'], ['ow3km', '3 km', '3 km AGL Okubo-Weiss'],
     ['ow5km', '5 km', '5 km AGL Okubo-Weiss'], ['owtrack', 'Run min', 'Minimum Okubo-Weiss swath']]],
@@ -41,13 +41,17 @@ const RADAR_KEYS = PRODUCT_FIELDS.find(([name]) => name === 'Radar')[1].map(([ke
 // what a product shows, on hovering over the menu
 const OW_TIP = 'Compares horizontal deformation with vertical relative vorticity. Negative values indicate rotation-dominated flow. ' +
   'Positive values indicate deformation-dominated flow. Values depend on the grid spacing.';
+const SWATH_TIP = 'The highest value each place has had since the run began, drawn with the cells of the grid that had it: a nest or tornado zoom ' +
+  'leaves its track at its own spacing, and a finer grid gives stronger values. The pointer shows the grid spacing.';
 const PRODUCT_TIP = { ow: OW_TIP, ow01: OW_TIP + ' The lowest value of any level in the layer.', ow03: OW_TIP + ' The lowest value of any level in the layer.',
   ow1km: OW_TIP, ow3km: OW_TIP, ow5km: OW_TIP,
   owtrack: 'The lowest (most rotation-dominated) lowest-level Okubo-Weiss each place has had since the run began. Each grid at its own spacing: ' +
-    'a finer grid gives stronger values, and the pointer shows whose value it is. Not a tornado or damage track.' };
+    'a finer grid gives stronger values, and the pointer shows whose value it is. Not a tornado or damage track.',
+  uhtrack: SWATH_TIP, windtrack: SWATH_TIP,
+  vorttrack: 'The strongest cyclonic (positive; south of the equator, clockwise) vorticity at the lowest level each place has had. ' + SWATH_TIP };
 const LEGEND_RANGE = {
   dbz: [-10, 80, 10], vel: [-60, 60, 20], zdr: [-2, 6, 1], cc: [0.2, 1.05, 0.1], sw: [0, 20, 4], thp: [-12, 5, 3], pprime: [-20, 10, 5],
-  w: [0, 80, 10], uh: [0, 2000, 250], wspd: [0, 55, 10], vort: [-0.05, 0.25, 0.05], conv: [-0.04, 0.12, 0.02], rain: [0, 8, 1],
+  w: [0, 80, 10], uh: [0, 2000, 250], wspd: [0, 55, 10], vort: [-0.05, 0.25, 0.05], vortmax: [0, 2, 0.5], conv: [-0.04, 0.12, 0.02], rain: [0, 8, 1],
   ir: [-90, 40, 10], sst: [20, 32, 2], vis: [0, 16, 2], snow: [0, 60, 10], slp: [900, 1020, 20], hwind: [0, 75, 15], ef: [25, 100, 15],
 };
 
@@ -109,7 +113,9 @@ async function boot() {
   fillSoundingList('');
   fillPocketList('');
   S.palettes = palettes;
+  const kept = keptFromRestart();                // (Restart on it now: the settings there were)
   if (st.status && st.status !== 'none') adoptRun(st);
+  else if (kept) { Object.assign(S.setup, kept.settings); $('keepSeed').checked = !!kept.keepSeed; }
   applySetupToForm();
   runControls(st);
   if (st.status && st.status !== 'none') setStatus(st.status, st.status[0].toUpperCase()+st.status.slice(1));
@@ -146,10 +152,32 @@ async function checkUpdate(onLoad) {
   $('updateLater').onclick = () => d.remove();
 }
 
+// the settings on the page, kept over a restart for this tab (boot puts them back).  What is changed in a run going on
+// is the run's own: its radars, merger cells and fronts
+const RESTART_KEY = 'arht.restart';
+function keepForRestart() {
+  const s = JSON.parse(JSON.stringify(readSetupFromForm())), run = runActive() && !S.detached && S.run.settings;
+  if (run) for (const k of ['radars', 'nudgers', 'boundaries', 'low']) if (run[k]) s[k] = run[k];
+  sessionStorage.setItem(RESTART_KEY, JSON.stringify({ settings: s, keepSeed: $('keepSeed').checked }));
+}
+
+function keptFromRestart() {                       // once: a later reload starts from the defaults, as ever
+  try {
+    const kept = JSON.parse(sessionStorage.getItem(RESTART_KEY));
+    sessionStorage.removeItem(RESTART_KEY);
+    return kept && kept.settings ? kept : null;
+  } catch (e) { return null; }
+}
+
 async function restartForUpdate(force) {
+  try { keepForRestart(); }
+  catch (e) {
+    console.warn('settings not kept', e);
+    if (!await ask('Restart without keeping your settings?\n\nThis browser could not store them. Cancel and use Save setup to keep them.', 'Restart anyway')) return;
+  }
   setStatus('idle', 'Updating SUS-WRF…');
   try { await api('/api/update/restart', { force: !!force }); }
-  catch (e) { notify('Update: ' + e.message); return; }
+  catch (e) { keptFromRestart(); notify('Update: ' + e.message); return; }
   await new Promise(r => setTimeout(r, 1500));
   for (let i = 0; i < 180; i++) {               // the server goes down and comes back on the new code: then reload
     try { const u = await getJSON('/api/update'); if (!u.changed) { location.reload(); return; } } catch (e) { /* down */ }
@@ -193,7 +221,14 @@ function applySetupToForm() {
   if (s.auto_zoom) { $('tornadoAuto').checked = !!s.auto_zoom.on; $('tornadoAutoSens').value = s.auto_zoom.sensitivity || 'normal';
                      $('tornadoAutoMax').value = String(s.auto_zoom.max || 1);
                      $('tornadoAutoBuild').checked = s.auto_zoom.build !== false;
-                     $('tornadoAutoFrom').value = s.auto_zoom.build_from || 'medium'; }
+                     $('tornadoAutoFrom').value = s.auto_zoom.build_from || 'medium';
+                     if (s.auto_zoom.on) {                 // (off: the tool keeps the detail chosen on this page)
+                       if (s.auto_zoom.detail) $('tornadoDetail').value = s.auto_zoom.detail;
+                       $('tornadoCore').value = s.auto_zoom.core ? String(Math.round(s.auto_zoom.core_dx || 20)) : 'off';
+                       if (!$('tornadoCore').value) $('tornadoCore').value = '20';
+                       if (s.auto_zoom.core_km) $('tornadoCoreKm').value = s.auto_zoom.core_km;
+                       showZoomBox(); }
+                     syncZoomMirror(); }
   $('lat0').value = s.map.lat0; $('lon0').value = s.map.lon0;
   $('startTime').value = s.start_time.replace('Z', '').slice(0, 16);
   $('grid').value = s.grid;
@@ -210,7 +245,7 @@ function applySetupToForm() {
   const rf = s.refine || {};
   $('refineRatio').value = String(rf.ratio || 0);
   $('refineKm').value = rf.size_km || 40;
-  $('refineMax').value = rf.max || 2;
+  $('refineMax').value = rf.max || 1;
   $('refineInner').value = String(rf.inner_ratio || 0);
   $('refineInnerKm').value = rf.inner_km || 16;
   $('refineRow').classList.toggle('hidden', !(+$('refineRatio').value));
@@ -327,7 +362,7 @@ function readSetupFromForm() {
   s.grid_follow_min = +$('gridFollowMin').value;
   s.large_scale = { w_cms: Math.max(0, +$('lsW').value || 0), top_km: Math.min(16, Math.max(4, +$('lsTop').value || 10)) };
   s.refine = { ratio: +$('refineRatio').value, size_km: Math.min(400, Math.max(4, +$('refineKm').value || 40)),
-    max: Math.min(12, Math.max(1, Math.round(+$('refineMax').value || 2))),
+    max: Math.min(12, Math.max(1, Math.round(+$('refineMax').value || 1))),
     inner_ratio: +$('refineInner').value, inner_km: Math.min(200, Math.max(2, +$('refineInnerKm').value || 16)) };
   const tk = $('terrainKind').value;
   s.terrain = tk ? { on: true, kind: tk, scale: Math.min(5, Math.max(0, +$('terrainScale').value || 0)),
@@ -440,14 +475,20 @@ function showGridMotion() {
   renderGridNow();
 }
 
-// what the running run's grid does now, and the button that hands it the motion chosen above
+// a motion chosen during a run is the run's from now on, as the other settings beside it are
+async function applyGridMotion() {
+  if (!runActive() || S.detached || S.run.domain_still) return;
+  try { await api('/api/run/grid', { motion: gridMotionFromForm(), follow_min: +$('gridFollowMin').value }); }
+  catch (e) { notify('Could not change the grid motion: ' + e.message); }
+}
+
+// what the running run's grid does now
 function renderGridNow() {
   const st = runActive() && !S.detached ? S.run : null;
   $('gridNowRow').classList.toggle('hidden', !st || !st.grid_motion);
   if (!st || !st.grid_motion) return;
   if (st.domain_still) {
     $('gridNow').textContent = "This run's domain stays still; its nests follow the storms.";
-    $('gridApply').disabled = true;
     return;
   }
   const [u, v] = st.grid_motion;
@@ -468,7 +509,6 @@ function renderGridNow() {
     txt += next > 0 ? `; next check in ${Math.ceil(next / 60)} min.` : '; checking at the next re-fit.';
   } else txt += '; a domain at its size limit moves with it.';
   setHTML('gridNow', esc(txt));
-  $('gridApply').disabled = false;          // a suite's run: sets how its domain moves
 }
 
 // ------------------------------------------------------------------ panel helpers
@@ -559,7 +599,7 @@ async function drylineDay() {
   const s = S.setup;
   // the storms: only the dryline's
   s.storms = []; s.zones = []; s.nudgers = []; s.cyclones = [];
-  $('olOn').checked = false; $('olTowers').checked = false; $('olMergers').checked = false;
+  $('olOn').checked = false; $('olTowers').checked = false; $('olMergers').checked = false; extrasState();
   s.auto_storms = readAutoForm();
   // the air: the sounding (no simulated weather, HRRR, snow, fire or hurricane run)
   $('winOn').checked = $('fireOn').checked = $('hurOn').checked = false;
@@ -705,6 +745,7 @@ function autoCfg() {                  // the run's while it runs, else the setup
 function applyAutoToForm() {
   const a = { ...((S.defaults && S.defaults.settings.auto_storms) || {}), ...((S.setup && S.setup.auto_storms) || {}) };
   $('olOn').checked = !!a.on; $('olTowers').checked = a.towers !== false; $('olMergers').checked = a.mergers !== false;
+  extrasState();
   $('olRate').value = a.rate; $('olArea').value = a.area_km;
   $('olStart').value = a.start_min; $('olEnd').value = a.end_min;
   $('olPush').value = a.push; $('olRadius').value = a.radius_km;
@@ -718,7 +759,11 @@ function readAutoForm() {
            push: num('olPush', 3, 20, 10), radius_km: num('olRadius', 4, 20, 12), texture: num('olTexture', 0, 3, 1) };
 }
 
+// satellite towers and mergers do nothing without the outbreak (sim._start_storm)
+function extrasState() { $('olTowers').disabled = $('olMergers').disabled = !$('olOn').checked; }
+
 async function onAutoChange() {
+  extrasState();
   const a = readAutoForm();
   try {
     if (runActive()) await api('/api/run/auto', a);
@@ -847,6 +892,9 @@ async function loadSounding(spec, onError) {
     S.snd = { ...d, lat0, lon0 };
     S.setup.sounding = spec;
     showSounding();
+    const from = spec.file || spec.text;
+    if (d.warning && S.sndWarned !== from) notify(d.warning);       // (once, not again at each change of its settings)
+    S.sndWarned = d.warning ? from : null;
     return true;
   } catch (e) { if (onError) onError(e); else notify('Sounding: ' + e.message); return false; }
 }
@@ -991,6 +1039,7 @@ function showPollLinks(p) {
   $('pollUrl').textContent = loopback && p ? p.local : location.origin + '/poll/';
   $('placeUh').textContent = $('pollUrl').textContent + 'uhtrack.txt';
   $('placeWind').textContent = 'windtrack.txt';
+  $('placeVort').textContent = 'vorttrack.txt';
   $('placeWarn').textContent = $('pollUrl').textContent + 'warnings.txt';
   $('placeMetar').textContent = $('pollUrl').textContent + 'metars.txt';
   const el = $('pollLan');
@@ -1141,6 +1190,7 @@ async function poll() {
   WildTab.onPoll();
   Metar.onPoll();
   renderGridNow();
+  tellRefusal(st);
   fillRadarSelect();
   if (!S.detached && st.frames !== S.lastFrameCount) {
     const frames = await getJSON('/api/frames');
@@ -1446,9 +1496,9 @@ async function changeZoomDetail() {
   const all = (S.run && S.run.tornadoes) || (tz ? [tz] : []);
   if (!runActive() || !tz || all.every(z => z.detail === det)) return;
   const usual = ZOOM_BOX_USUAL;
-  if (!await pcConfirm(det, tz.size_km * usual[det] / usual[tz.detail])) { $('tornadoDetail').value = tz.detail; return; }
+  if (!await pcConfirm(det, tz.size_km * usual[det] / usual[tz.detail])) { $('tornadoDetail').value = tz.detail; syncZoomMirror(); return; }
   try { await api('/api/run/tornado/detail', { detail: det }); }
-  catch (e) { notify('Tornado zoom: ' + e.message); $('tornadoDetail').value = tz.detail; }
+  catch (e) { notify('Tornado zoom: ' + e.message); $('tornadoDetail').value = tz.detail; syncZoomMirror(); }
 }
 
 // the tornado zoom's vortex core as asked: off, ~10 or ~20 m, and its box (km)
@@ -1471,6 +1521,31 @@ async function sendAutoZoom() {
   if (!runActive()) return;
   try { await api('/api/run/tornado/auto', S.setup.auto_zoom); }
   catch (e) { notify('Auto zoom: ' + e.message); }
+}
+
+// the Domain panel's tornado zoom settings are the map tool's own, shown twice: each [data-mirror] control follows the
+// one it names, and a change goes through that one
+function syncZoomMirror() {
+  for (const m of document.querySelectorAll('[data-mirror]')) {
+    const o = $(m.dataset.mirror);
+    if (m === document.activeElement && m.type === 'number') continue;       // (being typed in)
+    if (m.type === 'checkbox') m.checked = o.checked; else m.value = o.value;
+    if (o.id === 'tornadoCoreKm') m.disabled = $('tornadoCore').value === 'off';
+  }
+  $('autoZoomRow').classList.toggle('hidden', !$('tornadoAuto').checked);
+}
+function initZoomMirror() {
+  for (const m of document.querySelectorAll('[data-mirror]')) {
+    const o = $(m.dataset.mirror);
+    if (m.tagName === 'SELECT') m.innerHTML = o.innerHTML;
+    m.addEventListener('change', () => {
+      if (m.type === 'checkbox') o.checked = m.checked; else o.value = m.value;
+      m.blur();
+      o.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    o.addEventListener('change', syncZoomMirror);
+  }
+  syncZoomMirror();
 }
 
 // a grid spacing in m for a label: whole metres from 10 m, two figures under (the pc grids: 6.2, 0.83)
@@ -1517,12 +1592,43 @@ function drawLegend(pal, fam, title = '') {
     $('legendTicks').innerHTML = ticks.join('');
     return;
   }
+  if (pal.marks) {
+    for (const v of pal.marks) ticks.push(`<span style="left:${(Colors.legendPlace(pal, lo, hi, v) * 100).toFixed(1)}%">${v}</span>`);
+    $('legendTicks').innerHTML = ticks.join('');
+    return;
+  }
   const label = fam === 'rain' ? v => Colors.rainMm(v) + (v === hi ? ' mm' : '') : v => +v.toFixed(3);
   for (let v = lo; v <= hi + 1e-9; v += step) ticks.push(`<span style="left:${((v - lo) / (hi - lo) * 100).toFixed(1)}%">${label(v)}</span>`);
   $('legendTicks').innerHTML = ticks.join('');
 }
 
 // ------------------------------------------------------------------ overlays
+// the patches and nests as they are now, or, stepping back through the run, where they were in the frame shown
+function shownBoxes(run) {
+  const fr = !S.live && S.frames.length ? S.frames[S.frameIdx < 0 ? S.frames.length - 1 : Math.min(S.frameIdx, S.frames.length - 1)] : null;
+  return { patches: ((fr || run || {}).patches) || [], nests: ((fr || run || {}).nests) || [], past: !!fr };
+}
+
+// the tornado zooms the same way, each with its track up to that frame: the running zoom's own, else (it is gone, or its
+// track no longer goes that far back) where the frames had it
+function shownZooms(run) {
+  const now = run && !S.detached ? (run.tornadoes || (run.tornado ? [run.tornado] : [])) : [];
+  if (S.live || !S.frames.length) return now;
+  const k = S.frameIdx < 0 ? S.frames.length - 1 : Math.min(S.frameIdx, S.frames.length - 1), fr = S.frames[k];
+  return (fr.zooms || []).map(z => {
+    const own = now.find(q => q.id === z.id);
+    let track = ((own && own.track) || []).filter(p => p[0] <= fr.t + 1);
+    if (track.length < 2) {
+      track = [];
+      for (const f of S.frames.slice(0, k + 1)) {
+        const q = (f.zooms || []).find(o => o.id === z.id);
+        if (q) track.push([f.t, q.found ? q.found.x : q.x, q.found ? q.found.y : q.y]);
+      }
+    }
+    return { ...z, track, past: true };
+  });
+}
+
 function drawOverlay(g, m) {
   const run = S.run;
   if (!S.setup) return;
@@ -1544,10 +1650,11 @@ function drawOverlay(g, m) {
     g.fillText('storm firing area', Math.min(ax, bx) + 4, Math.min(ay, by) + 14); g.restore();
   }
   // patches
+  const was = shownBoxes(run);
   if ($('showPatches').checked && run && run.patches && !S.detached) {
     g.strokeStyle = 'rgba(120,180,255,.55)'; g.setLineDash([6, 5]); g.lineWidth = 1;
     g.font = '11px Segoe UI'; g.fillStyle = 'rgba(160,200,255,.8)';
-    for (const p of run.patches) {
+    for (const p of was.patches) {
       const [a, b] = m.toScreen(p.x0 / 1000, p.y1 / 1000), [c, d] = m.toScreen(p.x1 / 1000, p.y0 / 1000);
       g.strokeRect(a, b, c - a, d - b);
       const held = p.held < 0 ? '  · locked' : p.held > 0 ? `  · held ${Math.ceil(p.held / 60)} min` : '';
@@ -1556,7 +1663,7 @@ function drawOverlay(g, m) {
     // refinement nests: solid, with their spacing
     // (white: the warnings' yellow, red and moccasin sit on the same storms)
     g.strokeStyle = 'rgba(255,255,255,.85)'; g.setLineDash([]); g.lineWidth = 1.5; g.fillStyle = 'rgba(255,255,255,.9)';
-    for (const p of (run.nests || [])) {
+    for (const p of was.nests) {
       const [a, b] = m.toScreen(p.x0 / 1000, p.y1 / 1000), [c, d] = m.toScreen(p.x1 / 1000, p.y0 / 1000);
       g.strokeRect(a, b, c - a, d - b);
       g.fillText(`nest ${p.id}  ${fmtM(p.dx)} m${p.hand ? ' (yours)' : ''}`, a + 4, b + 13);
@@ -1570,7 +1677,7 @@ function drawOverlay(g, m) {
     }
     g.strokeStyle = 'rgba(120,180,255,.55)'; g.setLineDash([6, 5]); g.lineWidth = 1; g.fillStyle = 'rgba(160,200,255,.8)';
     // a fixed-size domain: where new storms can start
-    const sa = runActive() && run.start_area;
+    const sa = runActive() && !was.past && run.start_area;
     if (sa && sa[2] > sa[0] && sa[3] > sa[1]) {
       const [a, b] = m.toScreen(sa[0] / 1000, sa[3] / 1000), [c, d] = m.toScreen(sa[2] / 1000, sa[1] / 1000);
       g.strokeStyle = 'rgba(120,180,255,.3)'; g.setLineDash([2, 4]);
@@ -1874,12 +1981,11 @@ function drawTornadoZoom(g, m, run) {
   ol.title = (nm && Object.keys(nm).length ? 'Now: ' + Object.entries(nm).sort().map(([k, v]) =>
     `${k} (${fmtM(v.dx)} m) ${v.nests} nest${v.nests === 1 ? '' : 's'} ${Math.round(v.ms)} ms/step`).join(', ') + '\n\n' : '') + ol.dataset.tip;
   setHTML('tornadoRemove', ico('x') + (list.length > 1 ? ' zooms' : ' zoom'));
-  if (list.length > 1) {                       // the others first, the first (the 3-D view's) on top
-    for (const z of list.slice(1)) drawOneZoom(g, m, run, z, list.length);
-  }
-  drawOneZoom(g, m, run, list[0] || null, list.length);
+  showZoomState(run, list[0] || null);
+  const shown = shownZooms(run);
+  for (const z of [...shown].reverse()) drawOneZoom(g, m, z, shown.length);      // (the first, the 3-D view's, on top)
   // a zoom just put on or moved: its box drawn where it is going until the run shows it there (or 30 s)
-  const pd = S.zoomPending;
+  const pd = shownBoxes(run).past ? null : S.zoomPending;
   if (pd) {
     const there = list.some(z => z.box && (pd.id == null || z.id === pd.id) &&
       Math.hypot((z.box[0] + z.box[2]) / 2000 - pd.x, (z.box[1] + z.box[3]) / 2000 - pd.y) < Math.max(0.35 * pd.size, 0.3));
@@ -1894,7 +2000,8 @@ function drawTornadoZoom(g, m, run) {
     }
   }
 }
-function drawOneZoom(g, m, run, tz, count) {
+// the zoom tools' own state: of the run as it is now, whatever frame is shown
+function showZoomState(run, tz) {
   // the auto zoom's state on its toggle: what it is doing (sim._auto_zoom_step)
   const az = run && run.auto_zoom;
   $('tornadoAutoLabel').classList.toggle('active', !!(az && az.on && az.mine));
@@ -1912,7 +2019,8 @@ function drawOneZoom(g, m, run, tz, count) {
   $('tornadoView').classList.toggle('hidden', !tz);
   $('tornadoRemove').classList.toggle('hidden', !tz);
   $('zoomRun').classList.toggle('hidden', !tz);       // (the running zooms' group: only while there are some)
-  if (!tz) return;
+}
+function drawOneZoom(g, m, tz, count) {
   g.save();
   const tr = tz.track || [];
   if (tr.length > 1) {
@@ -1936,7 +2044,7 @@ function drawOneZoom(g, m, run, tz, count) {
   const [x, y] = m.toScreen(tz.x / 1000, tz.y / 1000);
   g.strokeStyle = '#ffb02e'; g.lineWidth = 1.5;
   g.beginPath(); g.moveTo(x - 6, y); g.lineTo(x + 6, y); g.moveTo(x, y - 6); g.lineTo(x, y + 6); g.stroke();
-  if (tz.box) {                                  // its handle: drag it to move the zoom (zoomGrab)
+  if (tz.box && !tz.past) {                      // its handle: drag it to move the zoom (zoomGrab)
     g.fillStyle = 'rgba(255,176,46,.18)'; g.beginPath(); g.arc(x, y, 9, 0, 2 * Math.PI); g.fill(); g.stroke();
   }
   g.restore();
@@ -2022,7 +2130,7 @@ function showStormKind() {
 // the Move tool: what is under (x, y) km -- a nest (the smallest first, they sit inside patches), else a patch
 function moveHit(x, y) {
   const run = runActive() ? S.run : null;
-  if (!run) return null;
+  if (!run || shownBoxes(run).past) return null;              // (the outlines shown are a past frame's)
   const inside = p => x * 1000 >= p.x0 && x * 1000 <= p.x1 && y * 1000 >= p.y0 && y * 1000 <= p.y1;
   const nests = (run.nests || []).filter(n => inside(n) && !n.pinned)          // the tornado zoom's follow its vortex
     .sort((a, b) => (a.x1 - a.x0) - (b.x1 - b.x0));
@@ -2056,6 +2164,7 @@ function moveGrab(x, y) {
       if (!moved) { await addNestAt(x, y); return; }
       const c = at(a, b);
       try {
+        if (hit.kind === 'nest') S.nestAsked = ((S.run && S.run.nest_refused) || { n: 0 }).n;
         if (hit.kind === 'nest') await api('/api/run/nest/move', { id: p.id, x: c.x, y: c.y });
         else await api('/api/run/patch/move', { id: p.id, x: c.x, y: c.y, lock: shift });
       } catch (e) { notify('Move: ' + e.message); }
@@ -2066,7 +2175,16 @@ function moveGrab(x, y) {
 async function addNestAt(x, y) {
   const run = runActive() ? S.run : null;
   if (!run) { notify('Moving patches and nests works on a running model.'); return; }
+  S.nestAsked = (run.nest_refused || { n: 0 }).n;            // (a refusal after this one is the answer to it)
   try { await api('/api/run/nest/add', { x, y }); } catch (e) { notify('Nest: ' + e.message); }
+}
+
+// why a nest added or moved from this page could not be: the run answers at its next step
+function tellRefusal(st) {
+  const r = st.nest_refused;
+  if (S.nestAsked === undefined || !r || r.n <= S.nestAsked) return;
+  S.nestAsked = r.n;
+  notify(r.text);
 }
 
 // the Radar kind menu: 1 WSR-88D, 3 TDWR, 4 the world's other radars (types 4 S band and 5 C band)
@@ -2385,7 +2503,7 @@ function zoomSoon() { poll(); setTimeout(poll, 350); setTimeout(poll, 900); }
 // a running zoom under (x, y) km: anywhere in its box with the Tornado zoom or Move tool, on its handle (the circle at
 // its centre) when panning, so a drag across the map still pans
 function zoomHit(x, y) {
-  if (!runActive() || S.detached || !['pan', 'tornado', 'move'].includes(S.tool)) return null;
+  if (!runActive() || S.detached || shownBoxes(S.run).past || !['pan', 'tornado', 'move'].includes(S.tool)) return null;
   const list = S.run.tornadoes || (S.run.tornado ? [S.run.tornado] : []);
   for (const z of list) {
     if (!z.box) continue;
@@ -2633,17 +2751,19 @@ function valueAt(x, y) {
     for (const p of [...S.rasterInfo.patches].reverse()) {
       if (x < p.x0 || x >= p.x1 || y < p.y0 || y >= p.y1) continue;
       const i = Math.floor((x - p.x0) / (p.x1 - p.x0) * p.nx), j = Math.floor((y - p.y0) / (p.y1 - p.y0) * p.ny);
-      const c = p.codes[j * p.nx + i];
-      if (S.rasterInfo.header.asinh) {
-        // the swath's tiles lie over each other, a grid spacing each: where this one is empty, the one under it
-        if (!c) { if (S.rasterInfo.header.product === 'owtrack') continue; return 'no data'; }
+      const c = p.codes[j * p.nx + i], swath = ['owtrack', 'uhtrack', 'windtrack', 'vorttrack'].includes(S.rasterInfo.header.product);
+      // a swath's tiles lie over each other, a grid spacing each: where this one is empty, the one under it
+      if (!c && swath) continue;
+      if (S.rasterInfo.header.asinh && S.product !== 'vorttrack') {
+        if (!c) return 'no data';
         return Colors.owText(Colors.codeValue(c, S.rasterInfo.scale, S.rasterInfo.offset, S.rasterInfo.header.asinh),
           p.dx || (p.x1 - p.x0) / p.nx * 1000);
       }
       const units = S.rasterInfo.header.codec[2];
       if (!c) return 'no data';
-      const v = Colors.codeValue(c, S.rasterInfo.scale, S.rasterInfo.offset);
-      return `${(S.product === 'rain' ? Colors.rainMm(v) : v).toFixed(['vort', 'conv'].includes(S.product) ? 4 : 1)} ${units}`;
+      const v = Colors.codeValue(c, S.rasterInfo.scale, S.rasterInfo.offset, S.rasterInfo.header.asinh);
+      return `${(S.product === 'rain' ? Colors.rainMm(v) : v).toFixed(['vort', 'conv', 'vorttrack'].includes(S.product) ? 4 : 1)} ${units}` +
+        (swath ? `\n${fmtM(p.dx)} m grid` : '');
     }
   }
   return null;
@@ -3032,6 +3152,7 @@ function bindUI() {
   showZoomBox();
   $('tornadoAuto').onchange = $('tornadoAutoSens').onchange = $('tornadoAutoMax').onchange = sendAutoZoom;
   $('tornadoAutoBuild').onchange = $('tornadoAutoFrom').onchange = sendAutoZoom;
+  initZoomMirror();
   for (const id of ['stOn', 'stSpeed', 'stMaxDetail', 'stMinDetail', 'stStorms', 'stRegrid']) $(id).onchange = sendSpeedTarget;
   $('rtOn').onchange = sendRealtime;
   $('profileRun').onclick = async () => {
@@ -3075,9 +3196,11 @@ function bindUI() {
     if (runActive()) { try { await api('/api/run/overlap', { on: $('overlapNests').checked }); } catch (e) { notify('Overlap nests: ' + e.message); } }
   };
   $('tornadoCore').onchange = $('tornadoCoreKm').onchange = async () => {   // the running zoom's vortex core
-    const tz = S.run && S.run.tornado;
+    const tz = S.run && S.run.tornado, a = coreAsk();
+    $('tornadoCoreKm').value = a.core_km;                 // (as it is used: within its limits)
+    syncZoomMirror();
+    if ($('tornadoAuto').checked) sendAutoZoom();         // (and that of the zooms it puts on from now on)
     if (!runActive() || !tz) return;
-    const a = coreAsk();
     try { await api('/api/run/tornado/core', { on: a.core, dx: a.core_dx, km: a.core_km }); }
     catch (e) { notify('Vortex core: ' + e.message); }
   };
@@ -3152,12 +3275,8 @@ function bindUI() {
   if ($('speedCustom')) $('speedCustom').onchange = $('speedCustom').oninput = () => applySpeedLimit($('speed'), $('speedCustom'));
   if ($('liveSpeed')) $('liveSpeed').onchange = () => applySpeedLimit($('liveSpeed'), $('liveSpeedCustom'), true);
   if ($('liveSpeedCustom')) $('liveSpeedCustom').onchange = $('liveSpeedCustom').oninput = () => applySpeedLimit($('liveSpeed'), $('liveSpeedCustom'));
-  $('gridMotion').onchange = showGridMotion;
-  $('gridApply').onclick = async () => {
-    if (!runActive()) return;
-    try { await api('/api/run/grid', { motion: gridMotionFromForm(), follow_min: +$('gridFollowMin').value }); }
-    catch (e) { notify('Could not change the grid motion: ' + e.message); }
-  };
+  $('gridMotion').onchange = () => { showGridMotion(); applyGridMotion(); };
+  for (const id of ['gridU', 'gridV', 'gridFollowMin']) $(id).onchange = applyGridMotion;
   $('windFrame').onchange = showFrame;
   $('radarSel').onchange = () => { S.radar = $('radarSel').value; showFrame(); };
   $('palette').onchange = () => {

@@ -76,6 +76,7 @@ CFL_W = 0.9
 MEM_WAIT = 120.0             # s a level places no nest after one did not fit in the GPU's memory
 LOST_AFTER = 600.0          # s a nest keeps its place once its storm is no longer followed
 NEST_MS_STALE = 60.0         # s of wall time: a nest level's timing entry not updated this long is dropped
+COVERED = 0.5                # of a storm nest's box under a tornado zoom's nest of the same level: the zoom's takes its place
 REPLACE_PIN = 0.12           # a pinned nest is re-placed when its pin is this far (x its side) off its centre
 PARENT_MARGIN = 4            # parent cells between a nest and its parent patch's edges (rim, stencils)
 # the prognostic fields fed back to the parent (diagnostics such as p, al are re-diagnosed from them)
@@ -93,7 +94,16 @@ _OVERLAP = [False]
 NEST_TIMING_EVERY = 300.0
 # the hydrometeors a nest's edge frame takes from its parent (_parent_hydro): the boundary tables carry only qv
 HYDRO = ("qc", "qr", "qi", "qs", "qg", "qh", "nc", "nr", "ni", "ns", "ng", "nh")
+# what a scheme has beyond those (_species): NSSL's numbers and its graupel and hail volumes, P3's rime, ISHMAEL's shapes.  A mass passed on without
+# them gave particles of impossible size and density in a zoom; and
+# without its parent's aerosols a nest lost its own through its edges
 BASE_OF = {"thp": "thb", "php": "phb", "mup": "mub2d"}   # perturbation -> its base state (terrain: per column)
+
+
+def _species(state, names: tuple) -> tuple:
+    """``names``, and the other water species ``state`` transports."""
+    from gpuwm.core import moist
+    return names + tuple(n for n in moist._extra_water_species(state) if n not in names)
 
 
 class GridTerrain:
@@ -289,6 +299,67 @@ def _base_part(st, name, j0, j1, i0, i1):
     if b.ndim == 2:
         return b[j0:j1, i0:i1] if b.shape[-1] > 1 else b
     return b[..., j0:j1, i0:i1] if b.shape[-1] > 1 else b
+
+
+# ------------------------------------------------------------------ pressure between levels
+# ArWen works the pressure out of theta, vapour, the dry mass and each layer's depth in geopotential.  Those put one by
+# one onto other levels (straight lines between the levels they came from) no longer fit together: a layer's depth comes
+# out as its old layer's, its theta does not, and the pressure was up to 10 hPa off, up and down from layer to layer --
+# in all the air a tornado zoom took in when it was placed or moved, and along its edges all the time.  It left as waves.
+# So the pressure itself (less the dry air's weight above: PRESSURE) goes onto the new levels, and the geopotential is
+# made to fit it (_fit_phi).
+PRESSURE = "_dp_dry"
+
+
+def _c3(a):
+    return a[:, None, None] if a.ndim == 1 else a
+
+
+def _dry_p(st, mu):
+    """The dry air's hydrostatic pressure on a state's mass levels under the column dry mass ``mu`` (ny, nx)."""
+    return _c3(st.c3h) * mu[None] + _c3(st.c4h) + float(st.p_top)
+
+
+def _theta_m(st, theta, qv):
+    """Full theta as ArWen's equation of state reads it (moist, unless its thp already is)."""
+    from gpuwm.core import constants as c
+    return theta if qv is None or getattr(st, "use_theta_m", 0) else theta * (1.0 + c.RVOVRD * qv)
+
+
+def _base_depth(st, j0, j1, i0, i1):
+    """The base state's layer depths in geopotential (the float64 difference: phb's own float32 one plus its rest)."""
+    f = lambda b: b if b.ndim == 1 or b.shape[-1] == 1 else b[..., j0:j1, i0:i1]
+    phb, rest = f(st.phb), f(st.dphb_resid)
+    return _c3((phb[1:] - phb[:-1]) + rest)
+
+
+def _over_dry(st, j0: int, j1: int, i0: int, i1: int):
+    """The pressure over the dry air's weight (the water's, and the motion's) in cells [j0:j1, i0:i1], as the state's
+    own fields give it (gpuwm diagnostics.cu calc_p_alpha)."""
+    from gpuwm.core import constants as c
+    mu = st.total_mu()[j0:j1, i0:i1]
+    php = st.php[:, j0:j1, i0:i1]
+    depth = _base_depth(st, j0, j1, i0, i1) + (php[1:] - php[:-1])
+    alpha = -_c3(st.rdnw) * depth / (_c3(st.c1h) * mu[None] + _c3(st.c2h))
+    th = _theta_m(st, st.thp[:, j0:j1, i0:i1] + _base_part(st, "thp", j0, j1, i0, i1),
+                  None if st.qv is None else st.qv[:, j0:j1, i0:i1])
+    return (c.P0 * (c.RD * th / (c.P0 * alpha)) ** c.GAMMA - _dry_p(st, mu)).astype(st.php.dtype)
+
+
+def _fit_phi(st, over, theta, qv, mu, bottom, depth_b, low):
+    """php (nz + 1 levels) whose layers give the pressure ``over`` (_over_dry) with full ``theta``, ``qv`` and dry mass
+    ``mu``: from ``bottom`` at the ground up; ``low``: _low_sum(nz)."""
+    from gpuwm.core import constants as c
+    p = _dry_p(st, mu) + over
+    alpha = c.RD * _theta_m(st, theta, qv) / c.P0 * (p / c.P0) ** (-1.0 / c.GAMMA)
+    d = -alpha * (_c3(st.c1h) * mu[None] + _c3(st.c2h)) / _c3(st.rdnw) - depth_b
+    return VMaps._apply(low, d.astype(low.dtype)) + bottom[None]
+
+
+def _low_sum(nz: int):
+    """(nz + 1, nz): each w level's sum of the layers under it."""
+    import cupy as cp
+    return cp.asarray(np.tri(nz + 1, nz, -1), dtype=cp.float32)
 
 
 def _bind_methods():
@@ -547,6 +618,7 @@ def snapshot_patch(p: Patch) -> dict | None:
         "terrain": _terrain_base(st),
         "arrays": arrays,
         "base": base,
+        PRESSURE: cp.asnumpy(_over_dry(st, 0, ny, 0, nx)),
         "id": p.id,
     }
 
@@ -572,6 +644,7 @@ class Nest:
         self.lost_since = None         # model time its storm stopped being followed
         self.placed_at = 0.0
         self.pin = None                # Nests.pins key: a nest kept on a point given from outside (tornado.py)
+        self.adopted = False           # pinned, and in a storm nest's place: one again when its zoom goes (Nests._hand_back)
         self.hand = False              # added by hand (Nests.add_on): not counted in max_nests, never swapped
         self.hold_until = -math.inf    # moved by hand (Nests.move): kept where it was put until then
         self.rank = 0.0                # its storm's Rotation.score at the last placement check
@@ -594,6 +667,12 @@ class Nest:
         d.update(ratio=self.ratio, dx=self.patch.env.grid.dx, track=self.track_id,
                  level=getattr(self.patch, "nest_level", 1), pinned=self.pin is not None, hand=self.hand)
         return d
+
+
+def _share(a: Rect, b: Rect) -> float:
+    """How much of box ``a`` box ``b`` covers (0-1)."""
+    w, h = min(a.i1, b.i1) - max(a.i0, b.i0), min(a.j1, b.j1) - max(a.j0, b.j0)
+    return w * h / (a.nx * a.ny) if w > 0 and h > 0 else 0.0
 
 
 def _pin_label(pin) -> str:
@@ -696,6 +775,9 @@ def _overlap(todo, t0: float, dt: float, sub_step) -> None:
         except Exception as exc:
             log.exception("nest step failed")
             lvl.drop(n, f"its step failed: {exc}")
+
+
+AIRMASS_FIELDS = ("thp", "qv", "u", "v")         # what forcing.apply_airmass and apply_wind_hold change
 
 
 class Siblings:
@@ -817,6 +899,46 @@ def detach_level(eng, parent, lvl) -> None:
         parent.inner = new
 
 
+def _under(node, parent):
+    """(level, nest, its parent's local cells) of the nests of ``node`` (the root, a level's ``inner``) in ``parent``."""
+    for lvl in (node.members if isinstance(node, Siblings) else [node] if node is not None else []):
+        for n, p in lvl._todo(parent):
+            yield lvl, n, lvl._window(parent, n.parent_rect())
+
+
+def held_under(node, parent) -> list:
+    """The parent's air under its nests before the air masses are applied to it, for ``pass_on``."""
+    out = []
+    for lvl, n, win in _under(node, parent):
+        out.append((lvl, n, win, {k: _face_cells(getattr(parent.state, k), k, win).copy() for k in AIRMASS_FIELDS}))
+    return out
+
+
+def pass_on(held, parent) -> None:
+    """What the air masses' keep did to the parent (a kept front's cold air and winds), in the nests under it too, down
+    every level.  Without it a nest had only its edges' air: the front, which the keep moves at its set speed, stalled
+    at the nest's edge, and the nest's feedback took it out of the parent there."""
+    for lvl, n, win, was in held:
+        got = {k: _face_cells(getattr(parent.state, k), k, win) - a for k, a in was.items()}
+        _add_down(lvl, n, parent, win, got)
+
+
+def _face_cells(a, name: str, win: Rect):
+    return a[:, win.j0:win.j1 + (name == "v"), win.i0:win.i1 + (name == "u")]
+
+
+def _add_down(lvl, n, parent, win: Rect, got: dict) -> None:
+    add = {}
+    for k, a in got.items():
+        jpos, ipos = lvl._positions(n.rect, win, parent, k == "u", k == "v")
+        v = _interp(a, jpos, ipos)
+        add[k] = v = v if lvl.vmaps is None else lvl.vmaps.up(v)
+        f = getattr(n.patch.state, k)
+        f += v.astype(f.dtype)
+    for inner, m, w in _under(lvl.inner, n.patch):
+        _add_down(inner, m, n.patch, w, {k: _face_cells(a, k, w) for k, a in add.items()})
+
+
 def iter_levels(node):
     """Every level under ``node`` (the engine's root, a level or a Siblings), outer ones before those inside them."""
     if node is None:
@@ -827,6 +949,38 @@ def iter_levels(node):
         return
     yield node
     yield from iter_levels(node.inner)
+
+
+def sync_overlaps(eng) -> None:
+    """The air that nests of one spacing share (two tornado zooms' boxes side by side, a zoom's levels beside a storm's
+    nests) made one after every step of the run, as the patches' is (overlap.py): each shared cell is, in every nest
+    over it, the one of the nest it is deepest inside.  Each simulated it on its own before: their storms drifted
+    apart, and the map and the radar, which go from one nest to the other halfway, had a seam there."""
+    from .overlap import Overlaps
+    groups = {}
+    for lvl in iter_levels(eng.nests):
+        for n in lvl.items:
+            host = lvl._parent_of(n.parent_rect())
+            if host is not None:                       # (one outside its parent was not stepped: moved or dropped next)
+                key = (round(float(lvl.env.grid.dx), 3), len(lvl.env.z_h))
+                groups.setdefault(key, []).append((n, host))
+    store = eng.__dict__.setdefault("_nest_ovl", {})
+    for key in [k for k in store if len(groups.get(k, ())) < 2]:
+        del store[key]                                 # (it holds their patches)
+    inside = [(n.parent_rect().expanded(PARENT_MARGIN), host) for g in groups.values() for n, host in g]
+    for key, g in groups.items():
+        if len(g) < 2:
+            continue
+        ps = [n.patch for n, _ in g]
+        o = store.get(key) or store.setdefault(key, Overlaps())
+        if any(q not in ps for a, b, *_ in o.pairs for q in (a, b)):
+            o.key = None                               # (a nest built again on the same cells)
+        had = bool(o.pairs)
+        if o.refresh(ps, [(r, h) for r, h in inside if h in ps]):
+            o.sync()
+            if not had:
+                eng.note("nest", "nests overlapping (" + ", ".join(f"{a.id}/{b.id}" for a, b, *_ in o.pairs) +
+                                 f", {key[0]:.3g} m): their shared air is exchanged every step")
 
 
 class Nests:
@@ -857,6 +1011,9 @@ class Nests:
         # points a nest of this level is kept centred on (key -> ground x, y m), besides (and not counted in)
         # the max_nests placed on storms: the tornado zoom's (tornado.py)
         self.pins: dict = {}
+        self.pin_next: dict = {}              # a tornado zoom's pin -> its next level in, if any (_holder)
+        self.shares: dict = {}                # a tornado zoom's pin -> the id of the other zoom's nest it goes in
+        self._split = None                    # the nest a zoom's own is made beside, for _new_patch
         self.owner = None                     # the tornado zoom whose own chain this level is (tornado.py), or None
 
     def _parents(self) -> list:
@@ -943,6 +1100,12 @@ class Nests:
         q = parent.rect
         return Rect(pr.i0 - q.i0 - halo, pr.j0 - q.j0 - halo, pr.nx + 2 * halo, pr.ny + 2 * halo)
 
+    def _low(self):
+        got = getattr(self, "_low_cache", None)
+        if got is None:
+            got = self._low_cache = _low_sum(len(self.env.coord.znu))
+        return got
+
     def _fill_from_parent(self, nest_patch: Patch, parent: Patch, pr: Rect) -> int:
         """Every array the nest carries, interpolated from the parent's (same name, same stagger)."""
         import cupy as cp
@@ -982,7 +1145,7 @@ class Nests:
         cp.cuda.Stream.null.synchronize()
         return done
 
-    def _seed_from_snapshots(self, nest_patch: Patch, seeds: list[dict]) -> int:
+    def _seed_from_snapshots(self, nest_patch: Patch, seeds: list[dict], over=None) -> int:
         """Overlay carried fields from prior high-res zoom snapshots onto ``nest_patch`` where they overlap:
         exact-copy at matching spacing, bilinear downscale when old is coarser than new (yet finer than parent),
         and box-averaged upscale when old is finer than new (with eta vertical remapping when levels differ)."""
@@ -1000,7 +1163,7 @@ class Nests:
         dst_terrain = _terrain_base(nst)
         dst_x0, dst_y0 = dst_rect.i0 * dx_dst + ox_dst, dst_rect.j0 * dx_dst + oy_dst
         dst_x1, dst_y1 = dst_x0 + cnx * dx_dst, dst_y0 + cny * dx_dst
-        dst_items = list(_carried_arrays(nst))
+        dst_items = list(_carried_arrays(nst)) + ([("attr", PRESSURE, over)] if over is not None else [])
         applied = 0
         # Coarsest to finest so finer old nests overwrite coarser old nests wherever they overlap
         for snap in sorted(seeds, key=lambda s: -s["dx"]):
@@ -1031,6 +1194,8 @@ class Nests:
             k_box = min(15, max(1, int(round(ratio_s)))) if ratio_s > 1.05 else 1
             h_pad = max(2, k_box)
             src_arrays = snap["arrays"]
+            if over is not None and snap.get(PRESSURE) is not None:
+                src_arrays = {**src_arrays, ("attr", PRESSURE): snap[PRESSURE]}
             src_base = snap.get("base") or {}
             geom_cache = {}
             did_snap = 0
@@ -1125,6 +1290,19 @@ class Nests:
             cp.cuda.Stream.null.synchronize()
         return applied
 
+    def _over_from_parent(self, nest_patch: Patch, parent: Patch, pr: Rect):
+        """The parent's pressure over the dry air's weight (_over_dry), on the nest's points and levels."""
+        win = self._window(parent, pr)
+        jp, ip = self._positions(nest_patch.rect, win, parent, False, False)
+        a = _interp(_over_dry(parent.state, win.j0, win.j1, win.i0, win.i1), jp, ip)
+        return a if self.vmaps is None else self.vmaps.up(a)
+
+    def _fit_pressure(self, st, over) -> None:
+        """The state's geopotential made to give the pressure ``over`` with its theta, vapour and dry mass."""
+        ny, nx = st.mup.shape
+        st.php[...] = _fit_phi(st, over, st.thp + _base_part(st, "thp", 0, ny, 0, nx), st.qv, st.total_mu(),
+                               st.php[0].copy(), _base_depth(st, 0, ny, 0, nx), self._low()).astype(st.php.dtype)
+
     def _new_patch(self, nest_rect: Rect, parent: Patch, pr: Rect, old: Nest | None, held=None) -> Patch:
         from gpuwm.core.diagnostics import update_diagnostics
         from .patch import _copy_carried
@@ -1134,12 +1312,19 @@ class Nests:
         p.around = lambda: self._parent_of(pr)           # the grid it lies in now (volume._around)
         self._fill_from_parent(p, parent, pr)
         seeds = getattr(eng, "_nest_seeds", None)
+        # (what is resolved already comes with its own geopotential, below: only air from other levels is fitted)
+        over = self._over_from_parent(p, parent, pr) if self.vmaps is not None or (
+            seeds and any(len(q["znu"]) != len(self.env.coord.znu) for q in seeds)) else None
         if seeds:
-            self._seed_from_snapshots(p, seeds)
+            self._seed_from_snapshots(p, seeds, over)
+        if over is not None:
+            self._fit_pressure(p.state, over)
         if held is not None:
             held.put(p.state, nest_rect)
         elif old is not None:                             # what the nest already resolved stays
             _copy_carried(list(_carried_arrays(old.patch.state)), old.patch.rect, p.state, nest_rect)
+        elif self._split is not None and not seeds:       # (a zoom's own again, after sharing that one)
+            _copy_carried(list(_carried_arrays(self._split.patch.state)), self._split.patch.rect, p.state, nest_rect)
         update_diagnostics(p.state)
         p.state.elapsed_seconds = eng.t
         p.created_at = eng.t
@@ -1237,11 +1422,14 @@ class Nests:
         return False
 
     def drop(self, n: Nest, why: str) -> None:
-        if self.inner:                                    # the nests inside it go with it
-            for m in [m for m in self.inner.items if n.patch.rect.intersects(m.parent_rect())]:
-                self.inner.drop(m, why)
-        n.patch.free()
         self.items.remove(n)
+        # the nests inside it go with it (not one that also lies in another nest of this level: a tornado zoom's own)
+        inner = self.inner.members if isinstance(self.inner, Siblings) else [self.inner] if self.inner else []
+        for lvl in inner:
+            for m in [m for m in lvl.items if n.patch.rect.intersects(m.parent_rect())]:
+                if (m.pin is None and m.track_id == n.id) or lvl._parent_of(m.parent_rect()) is None:
+                    lvl.drop(m, why)
+        n.patch.free()
         release_freed()
         self.engine.note("nest", f"nest {n.id} removed ({why})")
 
@@ -1266,6 +1454,89 @@ class Nests:
     def _auto(self) -> list:
         """The nests placed on storms (not on pins, not added by hand): the ones max_nests counts."""
         return [n for n in self.items if n.pin is None and not n.hand]
+
+    def _auto_count(self) -> int:
+        """What counts against max_nests: the automatic nests, and those a tornado zoom has taken the place of."""
+        return len(self._auto()) + sum(1 for n in self.items if n.pin is not None and n.adopted and not n.hand)
+
+    # ---------------------------------------------------------------- storm nests and a tornado zoom's
+    def _covered(self, pr: Rect) -> "Nest | None":
+        """The tornado zoom's nest of this level over at least COVERED of parent cells ``pr``, or None."""
+        return next((p for p in self.items if str(p.pin).startswith("tornado")
+                     and _share(pr, p.parent_rect()) >= COVERED), None)
+
+    def _storm_nest_under(self, pr: Rect) -> "Nest | None":
+        """The storm nest (automatic or added by hand) most covered by a zoom's box ``pr``, if at least COVERED is."""
+        n = max(self._followers(), key=lambda m: _share(m.parent_rect(), pr), default=None)
+        return n if n is not None and _share(n.parent_rect(), pr) >= COVERED else None
+
+    def _holder(self, key) -> "Nest | None":
+        """The nest of another tornado zoom (one put on before) that zoom ``key``'s next level fits in: near each
+        other they share it instead of simulating the same storm twice.  Shared already: as long as it fits; not yet:
+        with a tenth of that level's side to spare, so it does not come and go."""
+        nxt = self.pin_next.get(key)
+        if nxt is None:
+            return None
+        pr = nxt._parent_rect_at(*self.pins[key])
+        earlier = []
+        for k in self.pins:
+            if k == key:
+                break
+            earlier.append(k)
+        for p in self.items:
+            if p.pin not in earlier or not str(p.pin).startswith("tornado"):
+                continue
+            slack = 0 if self.shares.get(key) == p.id else -(-pr.nx // 10)
+            if not p.patch.rect.contains(pr.expanded(PARENT_MARGIN + slack)):
+                continue
+            m = next((m for m in nxt.items if m.pin == key), None)       # (its next nest as it is now, too)
+            if m is None or p.patch.rect.contains(m.parent_rect().expanded(PARENT_MARGIN)):
+                return p
+        return None
+
+    def _share_nest(self, key, n: "Nest | None", p: "Nest") -> None:
+        """Zoom ``key`` in the other zoom's nest ``p`` from now on; its own on this level (``n``), if any, goes."""
+        if self.shares.get(key) != p.id:
+            self.shares[key] = p.id
+            self.engine.note("nest", f"nest {p.id}: shared by two tornado zooms (both fit in it)")
+        if n is not None:
+            p.adopted, p.hand = p.adopted or n.adopted, p.hand or n.hand
+            self._inner_to(n, p)
+            self.drop(n, f"nest {p.id} holds its zoom's too")
+
+    def _inner_to(self, n: Nest, p: Nest) -> None:
+        """The storm nest inside ``n``, about to go, is ``p``'s now (unless that has one)."""
+        for lvl in iter_levels(self.inner):
+            if lvl.parent is self and not any(m.track_id == p.id for m in lvl._followers()):
+                for m in [m for m in lvl._followers() if m.track_id == n.id][:1]:
+                    m.track_id = p.id
+
+    def _hand_back(self, n: Nest) -> None:
+        """A nest its tornado zoom no longer holds, taken from a storm: that storm's nest again, with all it resolved."""
+        n.pin, n.adopted, n.lost_since, n.hold_until = None, False, None, -math.inf
+        if self.parent is not None:
+            outer = self._parent_of(n.parent_rect())
+            n.track_id = outer.id if outer is not None else n.track_id
+        else:
+            d = n.patch.to_json()
+            tr = self.engine.tracks.nearest(0.5 * (d["x0"] + d["x1"]), 0.5 * (d["y0"] + d["y1"]), self.engine.t,
+                                            within=0.3 * (d["x1"] - d["x0"]))
+            n.track_id = tr.id if tr is not None else n.track_id
+        if n.track_id is not None and any(m.track_id == n.track_id for m in self._followers() if m is not n):
+            self.drop(n, "its storm has another nest")
+        else:
+            self.engine.note("nest", f"nest {n.id}: a storm nest again (the tornado zoom left it)")
+
+    def _give_way(self) -> None:
+        """Automatic storm nests that have come to lie mostly under a tornado zoom's nest of this level are dropped: the
+        zoom's does their work, and both cost the same.  (Not one added or just moved by hand.)"""
+        for n in self._auto():
+            p = self._covered(n.parent_rect()) if self.engine.t >= n.hold_until else None
+            if p is None:
+                continue
+            p.adopted = True
+            self._inner_to(n, p)
+            self.drop(n, f"nest {p.id}, the tornado zoom's, covers it")
 
     def _followers(self) -> list:
         """Every nest kept on a storm (automatic or added by hand)."""
@@ -1311,8 +1582,7 @@ class Nests:
             # it goes just where it was put (it follows its storm's near-ground rotation from the next check)
         moved = lv.place(lv._parent_rect_at(x, y), n.track_id, old=n)
         if moved is None:
-            eng.note("nest", f"nest {nid} cannot go there: it has to sit inside a patch (or its outer nest)")
-            return False
+            return eng.refuse(f"Nest {nid} cannot go there: it has to sit inside a patch (or its outer nest).")
         n.hold_until = -math.inf if tr is not None else eng.t + HAND_HOLD
         eng.note("nest", f"nest {nid} moved by hand to ({x / 1000:.0f}, {y / 1000:.0f}) km"
                          + (f", now on storm {n.track_id}" if lv.parent is None and n.track_id is not None else ""))
@@ -1322,16 +1592,19 @@ class Nests:
         """A nest added by hand on the storm nearest ground point (x, y) (or on the point, without one near)."""
         eng = self.engine
         if sum(1 for n in self.items if n.hand) >= HAND_MAX:
-            eng.note("nest", f"already {HAND_MAX} nests added by hand: move one, or let one end, first")
-            return False
+            return eng.refuse(f"No nest added: there are {HAND_MAX} added by hand already. Move one of them instead.")
         tr = eng.tracks.nearest(x, y, eng.t, within=15000.0)
         if tr is not None and any(n.track_id == tr.id for n in self._followers()):
-            eng.note("nest", f"storm {tr.id} has a nest already")
-            return False
-        n = self.place(self._parent_rect_at(x, y), tr.id if tr is not None else None, why=" (added by hand)")
+            return eng.refuse(f"No nest added: storm {tr.id}, the nearest one to your click, has a nest already.")
+        pr = self._parent_rect_at(x, y)
+        self._mem_wait = -math.inf                       # (asked for by hand: look at the memory now)
+        n = self.place(pr, tr.id if tr is not None else None, why=" (added by hand)")
         if n is None:
-            eng.note("nest", "no nest there: it has to sit inside a patch, with room for its whole box")
-            return False
+            km = pr.nx * self.base.grid.dx / 1000.0
+            return eng.refuse(f"No nest added: its {km:.0f} km box has to fit inside a patch there, with some room round it."
+                              if self._fit(pr) is None else
+                              "No nest added: there is not enough GPU memory left for it." if self.mem_note else
+                              "No nest added: it could not be built. The Console tab says why.")
         n.hand = True
         if tr is None:
             n.hold_until = eng.t + HAND_HOLD
@@ -1347,12 +1620,42 @@ class Nests:
         """A nest centred on every pin of this level (re-placed when its parent moved off it or the pin is
         REPLACE_PIN of its side off, keeping resolved fields via old=n); a pinned nest whose pin is gone is dropped."""
         for n in [n for n in self.items if n.pin is not None and n.pin not in self.pins]:
-            self.drop(n, f"{_pin_label(n.pin)}: no longer there")
+            heir = next((k for k in self.pins if self.shares.get(k) == n.id), None)
+            if heir is not None:                   # its zoom went, another one is in it too: that one's now
+                n.pin = heir
+                self.shares.pop(heir)
+            elif n.adopted:
+                self._hand_back(n)
+            else:
+                self.drop(n, f"{_pin_label(n.pin)}: no longer there")
         side = self._side_cells() * self.base.grid.dx
+        self.shares = {k: v for k, v in self.shares.items() if k in self.pins}
         for key, (x, y) in list(self.pins.items()):
             n = next((m for m in self.items if m.pin == key), None)
+            p = self._holder(key)
+            if p is not None:
+                self._share_nest(key, n, p)
+                continue
+            was = self.shares.pop(key, None)
+            want = self._parent_rect_at(x, y)
+            # a zoom put (or gone) where a storm nest already is takes that one over, with all it resolved, instead of
+            # running a second one on the same storm
+            if str(key).startswith("tornado") and (n is None or _share(want, n.parent_rect()) < COVERED):
+                got = self._storm_nest_under(want)
+                if got is not None:
+                    got.pin, got.adopted = key, True
+                    if n is not None and n.adopted:
+                        self._hand_back(n)
+                    elif n is not None:
+                        self.drop(n, "the tornado zoom went to another storm's nest")
+                    n = got
+                    self.engine.note("nest", f"nest {n.id}: the tornado zoom's now, in place of a second one there")
             if n is None:
-                self.place(self._parent_rect_at(x, y), None, pin=key)
+                self._split = next((m for m in self.items if m.id == was), None)
+                try:
+                    self.place(want, None, pin=key)
+                finally:
+                    self._split = None
                 continue
             d = n.patch.to_json()
             outside = self._parent_of(n.parent_rect()) is None
@@ -1362,6 +1665,7 @@ class Nests:
                 if got is None and outside:
                     # Fallback: try fitting at the nest's current centre before giving up
                     self.place(self._parent_rect_at(0.5 * (d["x0"] + d["x1"]), 0.5 * (d["y0"] + d["y1"])), None, old=n)
+        self._give_way()
 
     def _manage_inner(self) -> None:
         """One nest in each outer nest that has run INNER_MIN_AGE, on its UH03 maximum when that is a mesocyclone
@@ -1404,8 +1708,9 @@ class Nests:
                 vx, vy = tr.velocity(getattr(eng.env, "storm_motion", None) or (0.0, 0.0))
                 x, y = x + 0.5 * vx * FOCUS_LEAD, y + 0.5 * vy * FOCUS_LEAD
             if n is None:
-                if len(self._auto()) < self.max_nests:
-                    self.place(self._parent_rect_at(x, y), outer.id)
+                pr = self._parent_rect_at(x, y)
+                if self._auto_count() < self.max_nests and self._covered(pr) is None:
+                    self.place(pr, outer.id)
                 continue
             n.lost_since = None
             if eng.t < n.hold_until:
@@ -1469,14 +1774,16 @@ class Nests:
             _, x, y, _ = tr.last
             if any(math.hypot(x - cx, y - cy) < 0.5 * side for cx, cy in map(centre, self.items)):
                 continue                           # inside another nest already
-            if len(self._auto()) >= self.max_nests:
+            ax, ay = self._aim(tr, low)
+            if self._covered(self._parent_rect_at(ax, ay)) is not None:
+                continue                           # (a tornado zoom's nest does for it)
+            if self._auto_count() >= self.max_nests:
                 # full: a much higher ranked storm (a rotating one) takes the weakest automatic nest's place
                 old = [n for n in self._auto() if eng.t - n.placed_at >= SWAP_AFTER and eng.t >= n.hold_until]
                 weak = min(old, key=lambda n: n.rank, default=None)
                 if weak is None or rank[tr.id] < SWAP_RANK * max(weak.rank, 1e-6):
                     break
                 self.drop(weak, f"storm {tr.id} rotates harder (rank {rank[tr.id]:.0f} over {weak.rank:.0f})")
-            ax, ay = self._aim(tr, low)
             n = self.place(self._parent_rect_at(ax, ay), tr.id)
             if n is not None:
                 n.rank = rank[tr.id]
@@ -1575,7 +1882,9 @@ class Nests:
         nr = n.patch.rect
         c1h, c2h, c1f, c2f = self._cols()
         thp = pst.thp[:, j0:j1, i0:i1] + _base_part(pst, "thp", j0, j1, i0, i1)
-        php = pst.php[:, j0:j1, i0:i1] + _base_part(pst, "php", j0, j1, i0, i1)
+        ground = pst.php[0, j0:j1, i0:i1] + _base_part(pst, "php", j0, j1, i0, i1)[0]
+        over, depth = _over_dry(pst, j0, j1, i0, i1), _base_depth(nst, 0, nr.ny, 0, nr.nx)
+        qv_w = None if pst.qv is None else pst.qv[:, j0:j1, i0:i1]
         mup_w = pst.mup[j0:j1, i0:i1]
         mu_tot = pst.total_mu()[j0:j1, i0:i1]
         nphb = _base_part(nst, "php", 0, nr.ny, 0, nr.nx)
@@ -1594,9 +1903,12 @@ class Nests:
             return chm_at(mjp, mip) * (vm.up(_interp(thp, jp, ip)) - 300.0)
 
         def phi(jp, ip, mjp, mip, sel):
-            chf = c1f * _interp(mu_tot, mjp, mip)[None] + c2f
-            nb = nphb if nphb is None or nphb.shape[-1] == 1 else _cut(nphb, sel)
-            return chf * (vm.up(_interp(php, jp, ip)) - nb)
+            mu = _interp(mu_tot, mjp, mip)
+            cut = lambda b: b if b.shape[-1] == 1 else _cut(b, sel)
+            return (c1f * mu[None] + c2f) * _fit_phi(
+                nst, vm.up(_interp(over, jp, ip)), vm.up(_interp(thp, jp, ip)),
+                None if qv_w is None else vm.up(_interp(qv_w, jp, ip)), mu,
+                _interp(ground, jp, ip) - cut(nphb)[0], cut(depth), self._low())
 
         def u(jp, ip, mjp, mip, sel):
             return chm_at(mjp, mip) * vm.up(_interp(u_w, jp, ip))
@@ -1635,7 +1947,9 @@ class Nests:
             return vm.up(_interp(a, jp, ip))
 
         theta = onto(pst.thp[:, j0:j1, i0:i1] + _base_part(pst, "thp", j0, j1, i0, i1))
-        phi = onto(pst.php[:, j0:j1, i0:i1] + _base_part(pst, "php", j0, j1, i0, i1))
+        nphb = _base_part(nst, "php", 0, nr.ny, 0, nr.nx)
+        ground = _interp(pst.php[0, j0:j1, i0:i1] + _base_part(pst, "php", j0, j1, i0, i1)[0],
+                         *self._positions(nr, win, parent, False, False)) - nphb[0]
         mup = _interp(pst.mup[j0:j1, i0:i1], *self._positions(nr, win, parent, False, False))
         mu_tot = pst.total_mu()[j0:j1, i0:i1]
         mu_at = lambda xs, ys: _interp(mu_tot, *self._mass_positions(nr, win, parent, xs, ys))
@@ -1644,12 +1958,14 @@ class Nests:
         c1h, c2h, c1f, c2f = col(co.c1h), col(co.c2h), col(co.c1f), col(co.c2f)
         mu = mu_at(False, False)[None]
         chm, chf = c1h * mu + c2h, c1f * mu + c2f
-        nphb = _base_part(nst, "php", 0, nr.ny, 0, nr.nx)
+        php = _fit_phi(nst, onto(_over_dry(pst, j0, j1, i0, i1)), theta,
+                       None if pst.qv is None else onto(pst.qv[:, j0:j1, i0:i1]), mu[0], ground,
+                       _base_depth(nst, 0, nr.ny, 0, nr.nx), self._low())
         out = {
             "u": (c1h * mu_at(True, False)[None] + c2h) * onto(pst.u[:, j0:j1, i0:i1 + 1], xs=True),
             "v": (c1h * mu_at(False, True)[None] + c2h) * onto(pst.v[:, j0:j1 + 1, i0:i1], ys=True),
             "theta": chm * (theta - 300.0),
-            "phi": chf * (phi - nphb),
+            "phi": chf * php,
             "mu": mup[None],
         }
         for name in names:
@@ -1875,7 +2191,7 @@ class Nests:
         jpos, ipos = self._positions(n.patch.rect, win, parent, False, False)
         jj, ii, _ = self._frame_cells(n)
         out = {}
-        for name in HYDRO:
+        for name in _species(parent.state, HYDRO):
             src, dst = getattr(parent.state, name, None), getattr(n.patch.state, name, None)
             if src is None or dst is None or src.ndim != 3:
                 continue
@@ -1936,7 +2252,7 @@ class Nests:
             self._feedback_levels(n, parent, I0, J0, NI, NJ, a0, b0)
             return
         terrain = _terrain_base(pst) and _terrain_base(nst)
-        for name in FEEDBACK:
+        for name in _species(pst, FEEDBACK):
             src, dst = getattr(nst, name, None), getattr(pst, name, None)
             if src is None or dst is None:
                 continue
@@ -1968,7 +2284,7 @@ class Nests:
         pst, nst = parent.state, n.patch.state
         terrain = _terrain_base(pst) and _terrain_base(nst)
         jb, ib = slice(b0, b0 + NJ * r), slice(a0, a0 + NI * r)
-        for name in FEEDBACK:
+        for name in _species(pst, FEEDBACK):
             src, dst = getattr(nst, name, None), getattr(pst, name, None)
             if src is None or dst is None:
                 continue
