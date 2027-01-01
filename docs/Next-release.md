@@ -65,6 +65,7 @@
 - The tornado zoom's and auto zoom's settings are in the Domain panel too, not only beside the map's zoom tool.
 - The Domain panel also sets the size of the vortex core, the finest grid that goes onto the tornado itself. A change during a run now also applies to the zooms the auto zoom puts on later.
 - With a physics suite, all nests and the tornado zoom could vanish for a moment and start again from coarser air, just after the time step got shorter ("RRTMGP input validation failed: qv is non-finite or negative" in the Log). Fixed.
+- The vortex core can also be 15, 25, 30 or 40 m. Its cells divide the zoom's finest grid evenly, so with a zoom running the list says which spacing each choice gives. A core too coarse for its zoom no longer stops the zoom, and no longer takes a running core away.
 
 ### Moving domains
 

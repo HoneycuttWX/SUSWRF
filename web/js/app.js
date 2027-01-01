@@ -1666,7 +1666,26 @@ async function changeZoomDetail() {
   catch (e) { notify('Tornado zoom: ' + e.message); $('tornadoDetail').value = tz.detail; syncZoomMirror(); }
 }
 
-// the tornado zoom's vortex core as asked: off, ~10 or ~20 m, and its box (km)
+// the spacing (m) a vortex core of about ``ask`` m gets inside a zoom's finest grid: that grid's divided by a whole
+// number, 2 or more; null where it is too fine for such a core (tornado.core_ratio)
+function coreSpacing(fine, ask) {
+  if (fine < 1.5 * ask) return null;
+  const r = Math.max(2, Math.floor(fine / ask));
+  return fine / (fine / ask <= Math.sqrt(r * (r + 1)) ? r : r + 1);
+}
+// the core choices, with what each gives in the running zoom where that is another spacing
+function showCoreSizes(zoom) {
+  for (const sel of document.querySelectorAll('#tornadoCore, [data-mirror="tornadoCore"]')) {
+    for (const o of sel.options) {
+      if (o.value === 'off') continue;
+      const d = zoom ? coreSpacing(zoom.dx, +o.value) : +o.value;
+      const t = `${o.value} m core` + (d === null ? ' (too coarse for this zoom)' : fmtM(d) === o.value ? '' : ` (${fmtM(d)} m here)`);
+      if (o.text !== t) o.text = t;
+    }
+  }
+}
+
+// the tornado zoom's vortex core as asked: off or about 10 to 40 m, and its box (km)
 function coreAsk() {
   const v = $('tornadoCore').value, km = Math.min(3, Math.max(0.2, +$('tornadoCoreKm').value || 0.8));
   return { core: v !== 'off', core_dx: v === 'off' ? null : +v, core_km: km };
@@ -2141,6 +2160,7 @@ function drawTornadoZoom(g, m, run) {
   showSpeedTarget(run);
   const list = run && !S.detached ? (run.tornadoes || (run.tornado ? [run.tornado] : [])) : [];
   zoomButtons(list);
+  showCoreSizes(list.find(z => z.core && z.core.on) || list[0]);
   // the nest levels' time a model step (nest.Nests._timing) on the overlap switch's tooltip
   const ol = $('overlapLabel'), nm = run && run.nest_ms;
   if (ol.dataset.tip === undefined) ol.dataset.tip = Tips.of(ol);
