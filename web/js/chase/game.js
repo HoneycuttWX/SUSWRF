@@ -2917,7 +2917,7 @@ const Chase = (() => {
     return [s.x + dx * dist, s.y + dy * dist];
   }
   function openPicker(msg) {
-    const c = st.car ? activeActor() : null, s = storm(), driving = c && (st.spawned || !!st.spec);
+    const c = st.car ? activeActor() : null, s = storm(), driving = !!c;
     const at = driving ? [c.p[0], c.p[1]] : s ? [s.x, s.y] : [0, 0];
     Object.assign(pick, { open: true, cx: at[0], cy: at[1], km: driving ? 40 : 90, drag: null, hover: null });
     $('pickMsg').textContent = msg;
@@ -2936,6 +2936,38 @@ const Chase = (() => {
     return { W, H, S, x0: (W - S) / 2, y0: (H - S) / 2, sc: S / (pick.km * 1000) };
   }
   const pickToWorld = (mx, my) => { const G = pickGeom(); return [pick.cx + (mx - G.W / 2) / G.sc, pick.cy - (my - G.H / 2) / G.sc]; };
+  // where you are on the big map: {p, yaw, name}; a spectator: the chaser watched, or the free / tornado camera; null: no car yet
+  function pickSelf() {
+    if (!st.car) return null;
+    if (!st.spec) { const me = activeActor(); return { p: me.p, yaw: headingOf(me), name: 'You' }; }
+    const v = st.spec.view;
+    if (specView()) return { p: specActor().p, yaw: null, name: 'Watching' };
+    return v ? { p: v.eye, yaw: Math.atan2(v.target[1] - v.eye[1], v.target[0] - v.eye[0]), name: 'You' } : null;
+  }
+  // ... drawn over everything else, a slow pulse round it, its name under it (the storms' and starts' are beside theirs);
+  // with the map dragged away from it: an arrow at the edge that points there, and how far from the map's middle it is
+  function pickYou(g, P, G, label) {
+    const me = pickSelf();
+    if (!me) return;
+    const q = P(me.p[0], me.p[1]), x = Math.max(34, Math.min(G.W - 34, q[0])), y = Math.max(104, Math.min(G.H - 50, q[1]));
+    const away = q[0] < 0 || q[0] > G.W || q[1] < 0 || q[1] > G.H;
+    const [sx, sy] = away ? [x, y] : q;
+    const under = t => { g.font = '600 12px Segoe UI'; const w = g.measureText(t).width + 10; label(t, Math.max(4, Math.min(G.W - w - 4, sx - w / 2)), sy + 34, '#bfe9ff'); };
+    g.save(); g.translate(sx, sy); g.lineJoin = 'round';
+    if (!away) {
+      const k = (performance.now() / 1800) % 1;
+      g.strokeStyle = `rgba(79,195,255,${(0.9 * (1 - k)).toFixed(3)})`; g.lineWidth = 3; g.beginPath(); g.arc(0, 0, 16 + 18 * k, 0, 7); g.stroke();
+      g.fillStyle = 'rgba(6,16,28,.55)'; g.strokeStyle = '#fff'; g.lineWidth = 2; g.beginPath(); g.arc(0, 0, 16, 0, 7); g.fill(); g.stroke();
+    }
+    g.fillStyle = '#4fc3ff'; g.beginPath();
+    if (away || Number.isFinite(me.yaw)) {
+      g.rotate(away ? Math.atan2(q[1] - sy, q[0] - sx) : -me.yaw);
+      g.moveTo(12, 0); g.lineTo(-8, 8); g.lineTo(-4, 0); g.lineTo(-8, -8); g.closePath();
+    } else g.arc(0, 0, 6, 0, 7);
+    g.strokeStyle = '#06101c'; g.lineWidth = 5; g.stroke(); g.strokeStyle = '#fff'; g.lineWidth = 2; g.stroke(); g.fill();
+    g.restore();
+    under(away ? `${me.name} · ${fmtDist(Math.hypot(me.p[0] - pick.cx, me.p[1] - pick.cy))}` : me.name);
+  }
   function drawPicker() {
     if (!pick.open) return;
     pick.raf = requestAnimationFrame(drawPicker);
@@ -2982,14 +3014,7 @@ const Chase = (() => {
       label(nm, q[0] + 8, q[1] + 4, '#b8f5cc');
     }
     remoteMap(g, P);
-    if (st.car && st.spawned && !st.spec) {
-      const me = activeActor(), q = P(me.p[0], me.p[1]);
-      g.save(); g.translate(q[0], q[1]); g.rotate(-headingOf(me));
-      g.fillStyle = '#4fc3ff'; g.strokeStyle = '#fff'; g.lineWidth = 1.5;
-      g.beginPath(); g.moveTo(10, 0); g.lineTo(-7, 7); g.lineTo(-3, 0); g.lineTo(-7, -7); g.closePath(); g.fill(); g.stroke();
-      g.restore();
-      label('you', q[0] + 12, q[1] + 4, '#bfe9ff');
-    }
+    pickYou(g, P, G, label);
     // under the pointer: where that is from the storm
     if (pick.hover && !pick.drag) {
       const [mx, my] = pick.hover, [wx, wy] = pickToWorld(mx, my);

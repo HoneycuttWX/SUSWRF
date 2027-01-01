@@ -6,6 +6,7 @@
 
 - **Buttons work while the shaders compile:** the menu, the settings, Drive / Spectate and the bug report no longer wait for them; only **Drive** does. They also work if the 3-D view cannot start, with the reason shown.
 - **Windows PCs without an NVIDIA card:** the model runs on the processor there, on every core. It now gives way to the browser, so that shader compiling and the chase page are not held up by it. `ARHT_CPU_PRIORITY=normal` turns this off.
+- **You on the big map (G):** a larger, pulsing marker shows where you are and which way you face, also while a jump is still loading and when you spectate. Drag the map away and an arrow at its edge points back to you.
 
 ### Map
 
