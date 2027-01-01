@@ -4273,7 +4273,8 @@ const Render = (() => {
     float w = 0.11 + 0.05 * (n - 0.5);
     float band = exp(-b * b / (w * w)) * (0.45 + 0.55 * pow(0.5 + 0.5 * cos(l), 2.0));
     float bulge = exp(-(l * l / 0.22 + b * b / 0.035));
-    float rift = 1.0 - 0.75 * exp(-pow((b - 0.012 + 0.02 * (n2 - 0.5)) / 0.028, 2.0)) * smoothstep(1.4, 0.4, abs(l + 0.35));
+    float q = (b - 0.012 + 0.02 * (n2 - 0.5)) / 0.028;        // (squared by hand: pow() of a negative number is undefined)
+    float rift = 1.0 - 0.75 * exp(-q * q) * smoothstep(1.4, 0.4, abs(l + 0.35));
     return (band + 1.3 * bulge) * rift * (0.55 + 0.9 * n2);
   }
   vec3 aces(vec3 x) { return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }

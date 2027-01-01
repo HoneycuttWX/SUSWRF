@@ -271,6 +271,8 @@ class MapView {
   // ---------------------------------------------------------------- input
   _bind() {
     const c = this.canvas;
+    const touches = new Map();                           // the fingers down on the map: id -> [x, y] px
+    let pinch = null;                                    // two of them: { d px apart, scale, at [x, y] km between them }
     c.addEventListener('wheel', e => {
       e.preventDefault();
       const r = c.getBoundingClientRect();
@@ -281,17 +283,43 @@ class MapView {
       this.cx += wx - nx; this.cy += wy - ny;
       this.redraw();
     }, { passive: false });
-    c.addEventListener('mousedown', e => {
+    // (pointer events: a mouse, a pen or a finger; the browser neither scrolls nor zooms the page from here)
+    c.style.touchAction = 'none';
+    c.addEventListener('pointerdown', e => {
+      tap = null;
       const r = c.getBoundingClientRect();
+      if (e.pointerType === 'touch') {
+        touches.set(e.pointerId, [e.clientX - r.left, e.clientY - r.top]);
+        if (touches.size === 2 && !this._grab) {         // a second finger: zoom and pan, whatever the tool
+          this._drag = null;
+          const [a, b] = [...touches.values()], mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+          pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]) || 1, scale: this.scale, at: this.toWorld(...mid) };
+          this.redraw();
+        }
+        if (touches.size > 1 || pinch) return;
+        hover(e);                                        // (a finger has no hover of its own before it lands)
+      }
       if (e.button === 0 && this.onPress) {
         const g = this.onPress(...this.toWorld(e.clientX - r.left, e.clientY - r.top), e);
-        if (g) { this._grab = g; e.preventDefault(); return; }
+        if (g) { this._grab = g; return; }
       }
       this._drag = { x: e.clientX - r.left, y: e.clientY - r.top, cx: this.cx, cy: this.cy, moved: false };
     });
-    window.addEventListener('mousemove', e => {
+    c.addEventListener('mousedown', e => { if (this._grab) e.preventDefault(); });
+    const hover = e => {
       const r = c.getBoundingClientRect();
       const px = e.clientX - r.left, py = e.clientY - r.top;
+      if (touches.has(e.pointerId)) touches.set(e.pointerId, [px, py]);
+      if (pinch) {
+        if (touches.size < 2) return;
+        const [a, b] = [...touches.values()], mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+        this.scale = Math.min(200, Math.max(0.05, pinch.scale * Math.hypot(a[0] - b[0], a[1] - b[1]) / pinch.d));
+        const [nx, ny] = this.toWorld(...mid);           // the ground under the fingers stays under them
+        this.cx += pinch.at[0] - nx; this.cy += pinch.at[1] - ny;
+        this.redraw();
+        return;
+      }
+      if (e.pointerType === 'touch' && touches.size && e.pointerId !== touches.keys().next().value) return;
       if (this._grab) { this._grab.move(...this.toWorld(px, py)); return; }
       if (!this._drag && this.grabbable && px >= 0 && py >= 0 && px <= this.W && py <= this.H) {
         c.style.cursor = this.grabbable(...this.toWorld(px, py)) ? 'move' : '';
@@ -326,7 +354,8 @@ class MapView {
       if (inside && this.onHover) {
         this.onHover(...this.toWorld(px, py));
       }
-    });
+    };
+    window.addEventListener('pointermove', hover);
     c.addEventListener('dblclick', e => {
       e.preventDefault();
       const r = c.getBoundingClientRect();
@@ -334,7 +363,26 @@ class MapView {
       if (this.onDblClick) this.onDblClick(...this.toWorld(e.clientX - r.left, e.clientY - r.top));
     });
     c.addEventListener('contextmenu', e => { if (this.tool === 'ruler') { e.preventDefault(); this.rulerClear(); } });
-    window.addEventListener('mouseup', e => {
+    // the browser took the touch over, or the pen left: no click
+    window.addEventListener('pointercancel', e => {
+      const own = touches.delete(e.pointerId) || e.pointerType !== 'touch';
+      if (!touches.size) pinch = null;
+      if (!own || touches.size) return;
+      if (this._grab) { const g = this._grab, r = c.getBoundingClientRect(); this._grab = null; g.end(...this.toWorld(e.clientX - r.left, e.clientY - r.top)); }
+      this._drag = null;
+      this.redraw();
+    });
+    // a tap clicks with the browser's own click, which comes after pointerup: a question opened before it had its button
+    // pressed by that same tap
+    let tap = null;
+    c.addEventListener('click', e => { const t = tap; tap = null; if (t) t(e); });
+    window.addEventListener('pointerup', e => {
+      if (e.pointerType === 'touch') {
+        const first = e.pointerId === touches.keys().next().value;
+        if (!touches.delete(e.pointerId)) return;        // (a finger that came down somewhere else on the page)
+        if (pinch) { if (!touches.size) pinch = null; return; }
+        if (!first) return;
+      }
       if (this._grab) {
         const g = this._grab, r = c.getBoundingClientRect();
         this._grab = null;
@@ -353,10 +401,12 @@ class MapView {
         const [x0, y0] = this.toWorld(d.x, d.y), [x1, y1] = this.toWorld(px, py);
         this.onDragRect(Math.min(x0, x1), Math.min(y0, y1), Math.max(x0, x1), Math.max(y0, y1));
         this.redraw();
-      } else if (!d.moved && this.tool === 'ruler') {      // the ruler takes the clicks (no other tool's)
-        if (e.button === 0) this._rulerAdd(...this.toWorld(px, py));
-      } else if (e.button === 0 && !d.moved && this.onClick) {
-        this.onClick(...this.toWorld(px, py), e);
+      } else if (e.button === 0 && !d.moved) {
+        const click = ev => {
+          if (this.tool === 'ruler') this._rulerAdd(...this.toWorld(px, py));        // (it takes the clicks, no other tool's)
+          else if (this.onClick) this.onClick(...this.toWorld(px, py), ev);
+        };
+        if (e.pointerType === 'touch') tap = click; else click(e);
       }
     });
   }

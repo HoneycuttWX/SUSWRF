@@ -596,7 +596,6 @@ const SndEdit = (() => {
     const px = hodoT.cx + pivot[0] * hodoT.s, py = hodoT.cy - pivot[1] * hodoT.s;
     const r0 = Math.hypot(x - px, y - py);
     if (r0 < 14) return;                          // on the pivot itself: no direction to turn from
-    e.preventDefault();
     drag = { plot: 'hodo', xform: true, O, pivot, snap: snapshot(), moved: false, vmax: hodoT.vmax, px, py, r0,
              a0: Math.atan2(py - y, x - px), mode: e.shiftKey ? 'rot' : (e.altKey || e.ctrlKey) ? 'scale' : 'both',
              ccw: 0, ratio: 1 };
@@ -624,7 +623,6 @@ const SndEdit = (() => {
     const hit = plot === 'skew' ? pickSkew(x, y) : pickHodo(x, y);
     if (e.button !== 0) return;
     if (!hit) { if (plot === 'hodo') startXform(e, x, y); return; }
-    e.preventDefault();
     const l = L[hit.k];                     // where the point is: it keeps its offset from the cursor
     const [px, py] = plot === 'skew' ? [skewT.xOf(l[hit.f], l.p), skewT.yOf(l.p)]
       : [hodoT.cx + l.u * hodoT.s, hodoT.cy - l.v * hodoT.s];
@@ -723,12 +721,14 @@ const SndEdit = (() => {
     rows.addEventListener('click', onRowButton);
     rows.addEventListener('focusin', e => { const tr = e.target.closest('tr'); if (tr && +tr.dataset.k !== sel) { selectRow(+tr.dataset.k); status(); } });
     for (const [id, plot] of [['seSkew', 'skew'], ['seHodo', 'hodo']]) {
-      el(id).addEventListener('mousedown', e => startDrag(e, plot));
-      el(id).addEventListener('mousemove', e => hoverAt(e, plot));
-      el(id).addEventListener('mouseleave', () => { if (!drag && hover) { hover = null; draw(); status(); } });
+      el(id).style.touchAction = 'none';
+      el(id).addEventListener('pointerdown', e => { if (e.isPrimary) startDrag(e, plot); });
+      el(id).addEventListener('mousedown', e => { if (drag) e.preventDefault(); });
+      el(id).addEventListener('pointermove', e => { if (e.isPrimary) hoverAt(e, plot); });
+      el(id).addEventListener('pointerleave', () => { if (!drag && hover) { hover = null; draw(); status(); } });
     }
-    window.addEventListener('mousemove', moveDrag);
-    window.addEventListener('mouseup', endDrag);
+    window.addEventListener('pointermove', e => { if (e.isPrimary) moveDrag(e); });
+    for (const type of ['pointerup', 'pointercancel']) window.addEventListener(type, e => { if (e.isPrimary) endDrag(e); });
     // while the editor is open the map's keys (Space, arrows) are off; Esc closes it, Ctrl+Z / Ctrl+Y undo / redo
     document.addEventListener('keydown', e => {
       if (!isOpen) return;

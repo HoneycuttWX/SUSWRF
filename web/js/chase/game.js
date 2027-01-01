@@ -1088,7 +1088,7 @@ const Chase = (() => {
       // (the buildings rebuilt without the stations' own only when which stations stand changed: a mesh rebuilt for
       // the other map's ground covers the same ground)
       if (Stations.near(c.p[0], c.p[1], stationGround, wl ? 'world' : 'basic')) {
-        const sk = Stations.state && Stations.state.built ? [...Stations.state.built.keys()].sort().join(',') : null;
+        const sk = Stations.state && Stations.state.built ? [...Stations.state.built].map(([id, b]) => id + (b.L.road ? '' : '?')).sort().join(',') : null;
         if (sk === null || sk !== st.skipKey) { st.skipKey = sk; Scenery.setSkip(Stations.covers); }
       }
       const me = activeActor();
@@ -1433,7 +1433,7 @@ const Chase = (() => {
     const sp = Stations.push(x, y, z, rad);
     if (sp) return sp;
     if (Stations.covers(x, y)) return null;
-    if (detailed() && WorldLink.ready()) return WorldLink.pushOut(x, y, rad);
+    if (detailed() && WorldLink.ready()) return WorldLink.pushOut(x, y, rad, st.foot ? st.foot.p[2] + 0.6 : undefined);
     let s = null;
     for (const [ox, oy] of [[rad, 0], [-rad, 0], [0, rad], [0, -rad], [0, 0]]) {
       s = Scenery.solid(x + ox, y + oy, z);
@@ -1711,7 +1711,7 @@ const Chase = (() => {
     // the detailed map: loaded the first time it is wanted, streamed in round the car (round you, on foot), what the
     // car runs into
     if (detailed() && st.run && st.run.proj) {
-      WorldLink.start(Render.gl(), st.run.proj, act.p[0], act.p[1]);
+      WorldLink.start(Render.gl(), st.run.proj, act.p[0], act.p[1], m => say(m, 8000));
       WorldLink.update(act, Render.terrain);
     }
     groundTrack(act, now);

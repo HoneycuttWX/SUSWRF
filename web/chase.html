@@ -74,6 +74,8 @@
   #start h1 { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; font-size: 20px; line-height: 28px; font-weight: 500; }
   #start p { margin: 0 0 16px; color: var(--dim); }
   #start .seg button { flex: 1; }
+  #start #noTouch { display: none; color: var(--warn); }          /* (shown on a phone or a tablet) */
+  @media (hover: none) and (pointer: coarse) { #start #noTouch { display: block; } }
   #start #roleHint { font-size: 13px; margin: 8px 0 0; }
   #go { margin-top: 24px; width: 100%; height: 40px; }
   #startMsg { color: var(--warn); margin-top: 8px; min-height: 20px; }
@@ -276,6 +278,7 @@
 <div id="start" class="panel">
   <h1><svg class="mark" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 3.2C10.6 1.6 6 1.9 3.8 4.6c-2.3 2.9-1.4 7 1.7 8.6 2.5 1.3 5.5.2 6.1-2.2.5-2-1-3.8-2.9-3.6-1.4.1-2.3 1.3-1.9 2.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>Chase mode</h1>
   <p id="intro">Drive the real roads under the live run's storms. Pick a car: you start on a road ahead of the strongest storm or tornado.</p>
+  <p id="noTouch">Chase mode has no touch controls: it needs a keyboard and mouse, or a game controller.</p>
   <div class="seg" id="roleSeg" role="radiogroup" aria-label="Drive or spectate">
     <button type="button" data-role="drive" class="on" role="radio" aria-checked="true">Drive</button>
     <button type="button" data-role="spectate" role="radio" aria-checked="false">Spectate</button>

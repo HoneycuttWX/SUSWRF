@@ -249,6 +249,7 @@ def buildings(proj, box_km) -> dict:
 # each building's peak gust into its degree of damage (the EF scale's, by the kind of building).
 DMG_MIN = 26.0                   # m/s: the weakest gust that does visible damage (EF0's lower end ~29 m/s)
 DMG_FINE, DMG_COARSE, DMG_FINE_DX = 25.0, 250.0, 150.0
+DMG_TILE = 128          # cells a side of a tile of the maps (_damage_merge)
 _DMG = {"run": None, "t": -1.0, "fine": {}, "coarse": {}, "ver": 0, "thread": None, "sim": None, "asked": 0.0}
 _DMG_LOCK = threading.Lock()
 
@@ -291,23 +292,56 @@ def _damage_scan(sim) -> list:
     return out
 
 
+def _damage_cells(x0, y0, dx, jj, ii, g, cell) -> tuple:
+    """(i, j, peaks): the strongest of the model's gusts in each damage cell its cells reach into, as an array [y, x]
+    whose corner is the damage cell i, j (0 where none).  All of them: a spacing that is no multiple of the damage
+    cell's left gaps in a tornado's path."""
+    o = np.argsort(g)                                       # (weakest first: where several meet, the last one written stays)
+    ii, jj, g = ii[o], jj[o], g[o]
+    lo = lambda c0, k: np.floor((c0 + k * dx) / cell + 1e-6).astype(np.int64)
+    hi = lambda c0, k: np.ceil((c0 + (k + 1) * dx) / cell - 1e-6).astype(np.int64)       # (one past the last)
+    i0, i1, j0, j1 = lo(x0, ii), hi(x0, ii), lo(y0, jj), hi(y0, jj)
+    ci, cj = int(i0.min()), int(j0.min())
+    out = np.zeros((int(j1.max()) - cj, int(i1.max()) - ci))
+    for a in range(int((i1 - i0).max())):
+        for b in range(int((j1 - j0).max())):
+            x, y = i0 + a, j0 + b
+            m = (x < i1) & (y < j1)
+            x, y, v = x[m] - ci, y[m] - cj, g[m]
+            up = v > out[y, x]
+            out[y[up], x[up]] = v[up]
+    return ci, cj, out
+
+
 def _damage_merge(samples) -> None:
-    """_damage_scan's gusts into the peak maps: each cell's peak and the version it last rose in."""
-    changed = False
+    """_damage_scan's gusts into the peak maps, kept in tiles of DMG_TILE cells a side, {(ti, tj): (peak [y, x], the
+    version it last rose in [y, x])}."""
+    T, changed = DMG_TILE, False
+    looks = []
+    for fine, x0, y0, dx, jj, ii, g in samples:             # (a tile's cells at a time: winds far apart span a lot of calm)
+        cell = DMG_FINE if fine else DMG_COARSE
+        at = np.floor((x0 + ii * dx) / (cell * T)) * 1e6 + np.floor((y0 + jj * dx) / (cell * T))
+        o = np.argsort(at, kind="stable")
+        for k in np.split(o, np.nonzero(np.diff(at[o]))[0] + 1):
+            looks.append((fine, *_damage_cells(x0, y0, dx, jj[k], ii[k], g[k], cell)))
     with _DMG_LOCK:
         ver = _DMG["ver"] + 1
-        for fine, x0, y0, dx, jj, ii, g in samples:
-            cell, store = (DMG_FINE, _DMG["fine"]) if fine else (DMG_COARSE, _DMG["coarse"])
-            n = max(1, int(round(dx / cell)))
-            for j, i, v in zip(jj.tolist(), ii.tolist(), g.tolist()):
-                ci = int(math.floor((x0 + i * dx) / cell))
-                cj = int(math.floor((y0 + j * dx) / cell))
-                for a in range(n):
-                    for b in range(n):
-                        k = (ci + a, cj + b)
-                        if v > store.get(k, (0.0, 0))[0] + 0.05:
-                            store[k] = (v, ver)
-                            changed = True
+        for fine, ci, cj, new in looks:
+            store = _DMG["fine" if fine else "coarse"]
+            for tj in range(cj // T, (cj + new.shape[0] - 1) // T + 1):
+                for ti in range(ci // T, (ci + new.shape[1] - 1) // T + 1):
+                    y, x = max(cj, tj * T), max(ci, ti * T)
+                    w = new[y - cj:(tj + 1) * T - cj, x - ci:(ti + 1) * T - ci]
+                    if not w.any():
+                        continue
+                    if (ti, tj) not in store:
+                        store[ti, tj] = np.zeros((T, T)), np.zeros((T, T), np.int64)
+                    box = np.s_[y - tj * T:y - tj * T + w.shape[0], x - ti * T:x - ti * T + w.shape[1]]
+                    peak, when = (q[box] for q in store[ti, tj])
+                    up = w > peak + 0.05
+                    if up.any():
+                        peak[up], when[up] = w[up], ver
+                        changed = True
         if changed:
             _DMG["ver"] = ver
 
@@ -357,10 +391,17 @@ def damage(sim, box_km, since: int = -1) -> dict:
     out = {"ver": ver, "cell": [DMG_FINE, DMG_COARSE], "reset": reset or since < 0}
     for name, cell in (("fine", DMG_FINE), ("coarse", DMG_COARSE)):
         i0, i1, j0, j1 = x0 / cell, x1 / cell, y0 / cell, y1 / cell
+        rows = out[name] = []
         with _DMG_LOCK:
-            items = list(_DMG[name].items())
-        out[name] = [[i, j, int(round(v * 10))] for (i, j), (v, vv) in items
-                     if vv > since and i0 <= i <= i1 and j0 <= j <= j1]
+            for (ti, tj), (peak, when) in _DMG[name].items():
+                i, j = ti * DMG_TILE, tj * DMG_TILE
+                if i > i1 or i + DMG_TILE <= i0 or j > j1 or j + DMG_TILE <= j0:
+                    continue
+                y, x = np.nonzero((peak > 0) & (when > since))
+                v = np.rint(peak[y, x] * 10).astype(int)
+                x, y = x + i, y + j
+                m = (x >= i0) & (x <= i1) & (y >= j0) & (y <= j1)
+                rows += np.stack([x[m], y[m], v[m]], 1).tolist()
     return out
 
 

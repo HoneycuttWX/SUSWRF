@@ -84,7 +84,7 @@ const Stations = (() => {
       const e = Roads.HALF[r.cls] + ROAD_EDGE;
       O = [r.x + Y[0] * e, r.y + Y[1] * e];
     }
-    s.L = { X, Y, O }; s.Lgen = Roads.state.gen;
+    s.L = { X, Y, O, road: !!r }; s.Lgen = Roads.state.gen;
     return s.L;
   }
   const toW = (L, u, w) => [L.O[0] + L.X[0] * u + L.Y[0] * w, L.O[1] + L.X[1] * u + L.Y[1] * w];
@@ -206,6 +206,12 @@ const Stations = (() => {
     if (hKey !== st.hKey) { for (const b of st.built.values()) if (window.Render && Render.dropPart) Render.dropPart(b.data); st.built.clear(); st.hKey = hKey; }
     st.baseH = baseH;
     let changed = false;
+    // one built before its road had loaded stood square to the map, off the road: built again once the road is there
+    for (const [id, b] of st.built) {
+      if (b.L.road || !frame(b.s).road) continue;
+      if (window.Render && Render.dropPart) Render.dropPart(b.data);
+      st.built.delete(id); changed = true;
+    }
     // one new station a call, the nearest (a town's all built in one go made a hitch; the rest come next call)
     let next = null, nd = Infinity;
     if (Roads.state.segs) for (const s of st.list) {

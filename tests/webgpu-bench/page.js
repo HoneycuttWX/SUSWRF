@@ -84,9 +84,9 @@
     mark('prepared');
     const gl = window.Vol.gl?.() || [...contexts.keys()].find(c => c.canvasOf === cv);
     check(gl, 'no context for the volume view (the WebGPU build has to offer Vol.gl())');
-    over.dispatchEvent(new MouseEvent('mousedown', { clientX: 500, clientY: 300 }));
+    over.dispatchEvent(new PointerEvent('pointerdown', { clientX: 500, clientY: 300 }));
     return { cv, gl, step(i) {
-      window.dispatchEvent(new MouseEvent('mousemove', { clientX: 500 + 200 * Math.sin(2 * Math.PI * i / CYCLE) + i % 2, clientY: 300 }));
+      window.dispatchEvent(new PointerEvent('pointermove', { clientX: 500 + 200 * Math.sin(2 * Math.PI * i / CYCLE) + i % 2, clientY: 300 }));
       const now = queue; queue = [];
       check(now.length === 1, 'the volume view asked for ' + now.length + ' frames');
       now[0](performance.now());

@@ -433,7 +433,7 @@ const Scenery = (() => {
     const i0 = Math.max(0, Math.floor((x - R - bx0) / dx)), i1 = Math.min(lc.W - 1, Math.ceil((x + R - bx0) / dx));
     const j0 = Math.max(0, Math.floor((by1 - (y + R)) / dy)), j1 = Math.min(lc.H - 1, Math.ceil((by1 - (y - R)) / dy));
     const fill = budget / 70000;
-    const fine = !!(window.Damage && Damage.state.fine.size);
+    const hurt = !!(window.Damage && (Damage.state.fine.size || Damage.state.coarse.size));
     const lodAt = r => (r < NEAR ? 1 : (NEAR / r) ** 2), per0 = dx * dy * Math.min(1, fill * 1.4);
     // more than the budget (thick forest): thinned alike on every side -- filled from the north, it ran out before the south
     let all = 0;
@@ -463,7 +463,7 @@ const Scenery = (() => {
           const hgt0 = (c === 10 || c === 95 ? 9 + 9 * s : c === 20 ? 3.5 + 3 * s : 6 + 7 * s) * Math.min(1.3, Math.sqrt(big));
           const crown0 = hgt0 * (0.3 + 0.14 * hash(gi, gj, 40 + t)) * Math.min(1.6, big);
           const r80 = hash(gi, gj, 80 + t), r81 = hash(gi, gj, 81 + t);
-          const tg = fine ? Damage.gustAt(tx, ty) * 2.23694 : 0;
+          const tg = hurt ? Damage.gustAt(tx, ty) * 2.23694 : 0;
           const B = broken(hgt0, crown0, tg, r80, r81), hgt = B[0], crown = B[1];
           const z = terrain(tx, ty);
           out[6 * n] = tx - origin[0]; out[6 * n + 1] = ty - origin[1]; out[6 * n + 2] = z;
@@ -516,11 +516,10 @@ const Scenery = (() => {
     const box = window.Damage ? Damage.dirtySince(st.treeDGen) : null;
     if (box) {
       st.treeDGen = Damage.state.gen; st.treeDmgAt = now;
-      const fine = Damage.state.fine.size > 0;
       for (let i = 0; i < n; i++) {
         const wx = T[6 * i] + o[0], wy = T[6 * i + 1] + o[1];
         if (wx < box[0] || wx > box[2] || wy < box[1] || wy > box[3] || !(X[4 * i] > 0)) continue;
-        const tg = fine ? Damage.gustAt(wx, wy) * 2.23694 : 0;
+        const tg = Damage.gustAt(wx, wy) * 2.23694;
         const B = broken(X[4 * i], X[4 * i + 1], tg, X[4 * i + 2], X[4 * i + 3]);
         const fh = Math.fround(B[0]), fc = Math.fround(B[1]);
         if (T[6 * i + 3] === fh && T[6 * i + 4] === fc) continue;

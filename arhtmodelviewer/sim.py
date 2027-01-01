@@ -717,6 +717,7 @@ class Simulation:
         self._model0 = 0.0              # the run loop's pacing clock: model0 + wall seconds x the speed cap
         self._disp = None               # (wall, model t) last shown: the display clock never runs past the speed cap
         self._disp_lock = threading.Lock()
+        self._held = None               # the model time shown while the run is paused (_run), None otherwise
         self.wall_start = time.perf_counter()
         self._az_seen = None            # the warnings' look last read
         self._az_status = ""
@@ -3440,12 +3441,14 @@ class Simulation:
                     log.warning("GPU usage switch: %s", exc)
                 if self._pause.is_set():
                     self.status = "paused"
+                    if self._held is None:            # (what is shown stays put: the buffer is kept)
+                        self._held = self.display_t()
                     if self._stop.wait(0.05):
                         break
-                    hold = self.display_t()          # (what is shown stays put: the buffer is kept)
+                    self._model0 = self.display_t()
                     self.wall_start = time.perf_counter()
-                    self._model0 = hold
                     continue
+                self._held = None
                 eng = self.engine
                 if not eng.patches and not self._work_ahead():
                     # no storm and nothing scheduled: hold the clock instead of racing through
@@ -5220,7 +5223,11 @@ class Simulation:
         if lim <= 0.0:
             self._disp = None
             return t
-        now = time.perf_counter()
+        now, held = time.perf_counter(), self._held
+        if held is not None and self._pause.is_set() and not self._stop.is_set():
+            with self._disp_lock:
+                self._disp = (now, min(held, t))
+            return min(held, t)
         d = min(self._model0 + (now - self.wall_start) * lim, t)
         # (never faster than the speed cap: behind, the model races to catch up -- the pacer's RT_CATCHUP -- and what
         # was shown raced with it, over real time now and then; the race goes into the buffer instead)
