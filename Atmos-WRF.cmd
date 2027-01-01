@@ -6,6 +6,8 @@ rem (the Radars tab and this window show it).  Windows asks once whether Python 
 rem allow it on private networks.  The first run on a PC runs Setup.cmd by itself.
 cd /d "%~dp0"
 set PYTHONUTF8=1
+rem the webgpu test branch stays as it is: a release would put the WebGL2-only version over it
+set ARHTMODELVIEWER_NO_UPDATE=1
 if not exist "update.ps1" goto :notunpacked
 rem a newer release on GitHub is installed first (update.ps1).  Kept on one line: the update replaces this very file,
 rem and cmd would go on reading the new one from the middle

@@ -15,6 +15,8 @@
 # Python packages and tables go to ~/.local/share/atmos-wrf-amd, shared by every version, and this folder's
 # "runtime" links there.
 set -euo pipefail
+# The webgpu test branch stays as it is: a release would put the WebGL2-only version over it.
+export ARHTMODELVIEWER_NO_UPDATE=1
 
 ROCM_VERSION=7.2.4        # the version ArWen's authors ran on an AMD card
 CUPY_VERSION=14.2.0       # ArWen's AMD code does not work with 14.3

@@ -17,6 +17,8 @@
 # A newer release on GitHub is installed first (update.py).  ARHTMODELVIEWER_NO_UPDATE=1 switches that off.
 # Nothing is installed outside this folder.  Python and Apple's Command Line Tools have to be there already.
 set -euo pipefail       # (macOS has bash 3.2: no mapfile, no flock)
+# The webgpu test branch stays as it is: a release would put the WebGL2-only version over it.
+export ARHTMODELVIEWER_NO_UPDATE=1
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 SELF="$HERE/Atmos-WRF-Mac.command"

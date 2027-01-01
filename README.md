@@ -1,5 +1,7 @@
 # SUS-WRF (atmos-wrf)
 
+> **This is the WebGPU test branch.** It can draw chase mode and the 3-D window with WebGPU instead of WebGL2. Switch it on in chase mode under **Menu > Display > Renderer**, or in the 3-D window. Expect bugs. This version does not update itself: download the branch again for a newer one. The normal version is on `main` and under Releases, and draws with WebGL2 only.
+
 Maintained and further developed by contributors
 
 A simple GPU-based app that runs a modified version of WRF, with a 3-D storm chasing mode. It can run ERA5, HRRR and single-sounding storms.
