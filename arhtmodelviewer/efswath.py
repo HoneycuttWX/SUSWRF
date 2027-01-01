@@ -21,7 +21,7 @@ TILE = 128                       # pixels a side of a layer's tile (at its own s
 COMP_M = 2560.0                  # m a side of the map product's tiles (world-fixed)
 COMP_MAX = 1024                  # most pixels a side of one (a ~1 m grid's swath at 2.5 m)
 REACH = 1000.0                   # m round a tornado
-FINE_DX = 200.0                  # grids this fine or finer (radar.VORTEX_DX)
+FINE_DX = 300.0                  # grids this fine or finer (radar.VORTEX_DX)
 SCALE, OFFSET = 2.0, 1.0         # code = m/s * SCALE + OFFSET (products.CODECS "efswath"); 0 = none
 
 

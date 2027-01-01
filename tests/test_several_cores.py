@@ -165,6 +165,22 @@ class SeveralCores(unittest.TestCase):
                 self.assertTrue(bool(cp.isfinite(a).all()))
             self.assertLess(float(abs(n.patch.state.u).max()), 120.0)
 
+    def test_fewer_keeps_the_stronger_winds(self):
+        """Two to one: the tornado with the stronger winds keeps its core, not a smaller one that spins tighter."""
+        for first, big in ((1, 1), (-1, 1), (1, -1)):                # (which spin the zoom is on; the big one's)
+            self.most(2, anti=True)
+            self.z.set_core(False)
+            self.z.spin = float(first)
+            self.z.set_core(True, 50.0, 1.5)
+            self.paint((-1800.0, 0.0, big * 60.0, 500.0), (1800.0, 0.0, -big * 45.0, 180.0))
+            self.assertEqual(len(self.look()), 2, (first, big, self.notes))
+            tight = {c.spin: c.zeta for c in self.z.cores}
+            self.assertGreater(tight[-big], tight[big])
+            self.most(1, anti=True)
+            self.near(self.look(60), [(-1.8, 0.0)])                  # (and it stays there)
+            self.assertEqual([c.spin for c in self.z.cores], [float(big)])
+        self.z.spin = 1.0
+
     def test_the_other_spin_only_with_the_option(self):
         self.paint((-1800.0, 0.0, 60.0, 250.0), (1800.0, 0.0, -50.0, 250.0))
         self.assertEqual(len(self.look()), 1)

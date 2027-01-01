@@ -11,7 +11,8 @@
 - **Core controls in the zoom bar:** each tornado zoom in the top bar now has its own vortex core settings: spacing or off, box size, and up to how many. They also show how many are on a tornado.
 - **Several vortex cores in one zoom:** set **Vortex cores a zoom, at most** to 2 or 3, and each other tornado in the zoom that is EF0 or stronger gets a core too. Cores whose tornadoes merge become one.
 - **Tornadoes during a storm start:** a tornado that forms while the start is still pushing the air now counts like any other: tornado list, track, EF rating and swath, survey, warnings. Untick **Count tornadoes while a start is still pushing** in the Storms panel for the old way.
-- **Anticyclonic tornadoes:** on grids of 200 m or finer, tornadoes that spin the other way are now found too. They get a track, an EF rating, an EF swath and a line in the tornado list and damage survey, marked anticyclonic. Tornado warnings still go by cyclonic tornadoes only, and so do tornado zooms unless you tick **Follow anticyclonic tornadoes too** in the tornado zoom settings. With it on, a click goes onto the nearest spin of either kind, and an auto zoom takes in a strong anticyclonic vortex beside its storm's tornado.
+- **Tornadoes on 250 m nests:** grids of 300 m or finer (it was 200 m) now find tornadoes by the vortex's own strength, without waiting for the storm to be 25 minutes old, and draw their EF swath.
+- **Anticyclonic tornadoes:** on those grids, tornadoes that spin the other way are now found too. They get a track, an EF rating, an EF swath and a line in the tornado list and damage survey, marked anticyclonic. Tornado warnings still go by cyclonic tornadoes only, and so do tornado zooms unless you tick **Follow anticyclonic tornadoes too** in the tornado zoom settings. With it on, a click goes onto the nearest spin of either kind, and an auto zoom takes in a strong anticyclonic vortex beside its storm's tornado.
 
 ### Chase mode
 

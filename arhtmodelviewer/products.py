@@ -40,7 +40,7 @@ CODECS = {
     "wtrack": (2.0, 1.0, "m/s", "Run-max updraft at any height (updraft swaths)"),
     # (the lower the pressure the higher the code, as the strongest is in every swath; to -125 hPa)
     "ptrack": (-2.0, 5.0, "hPa", "Run-min surface pressure perturbation (pressure swaths)"),
-    "efswath": (2.0, 1.0, "m/s", "EF swath: the tornadoes' run-max wind (grids of 200 m or finer)"),
+    "efswath": (2.0, 1.0, "m/s", "EF swath: the tornadoes' run-max wind (grids of 300 m or finer)"),
     # Okubo-Weiss (okubo.py): the codes are of asinh(value / ASINH[name])
     "ow": (okubo.CODE_SCALE, okubo.CODE_OFFSET, "1/s2", "Lowest-level Okubo-Weiss"),
     "ow01": (okubo.CODE_SCALE, okubo.CODE_OFFSET, "1/s2", "0-1 km minimum Okubo-Weiss"),

@@ -203,6 +203,7 @@ class Core:
         self.v = (0.0, 0.0)
         self.lost = None                     # since when it is too weak
         self.zeta = 0.0                      # its vortex's spin at the last look
+        self.wind = 0.0                      # its strongest wind (m/s), over the last few looks: which core is the stronger
 
 
 class TornadoZoom:
@@ -925,7 +926,7 @@ class TornadoZoom:
             self._core_off(c, "anticyclonic tornadoes are not followed any more")
         on = [c for c in self.cores if self._core_nest(c) is not None]
         while len(on) > most:                     # (fewer asked for meanwhile)
-            c = min(on, key=lambda q: q.zeta)
+            c = min(on, key=lambda q: q.wind)     # (by the winds: a small weak one may spin tighter than a big one)
             on.remove(c)
             self._core_off(c, "fewer cores a zoom asked for")
         if on and len(self.cores) < most and t >= self.core_look:
@@ -947,7 +948,7 @@ class TornadoZoom:
         """Core ``c`` onto its vortex, or off once that has weakened."""
         lvl = self.core
         n = self._core_nest(c)
-        if most == 1 or c.xy is None:
+        if n is None:                             # (one on a vortex keeps to that one's spin)
             c.spin = self.spin
         ref = c.xy or ((self.found[3], self.found[4]) if self.found else (self.x, self.y))
         reach = SEARCH_FRAC * self.chain[-1]._side_cells() * self.chain[-1].base.grid.dx
@@ -986,6 +987,7 @@ class TornadoZoom:
                     vx, vy = vx * 40.0 / sp, vy * 40.0 / sp
                 c.v = (0.82 * c.v[0] + 0.18 * vx, 0.82 * c.v[1] + 0.18 * vy)
             c.last, c.xy, c.lost, c.zeta = (t, px, py), (px, py), None, got[2]
+            c.wind = 0.8 * c.wind + 0.2 * got[6] if c.wind else got[6]
             if n is None:
                 self.eng.note("nest", f"zoom #{self.id}'s vortex core placed on the vortex at {px / 1000:.2f}, {py / 1000:.2f} km "
                                       f"({got[6]:.0f} m/s, {got[2]:.2f}/s on the {self.chain[-1].env.grid.dx:.3g} m grid)")
@@ -1024,7 +1026,7 @@ class TornadoZoom:
         """Cores whose vortices have come together (CORE_MEET) made one: the stronger's, with what the other resolved of
         the ground it did not have."""
         from .nest import snapshot_patch
-        on = sorted((c for c in self.cores if c.xy is not None and self._core_nest(c) is not None), key=lambda c: -c.zeta)
+        on = sorted((c for c in self.cores if c.xy is not None and self._core_nest(c) is not None), key=lambda c: -c.wind)
         for a in range(len(on)):
             for c in on[a + 1:]:
                 keep = on[a]
@@ -1055,7 +1057,7 @@ class TornadoZoom:
         sigma, best = CORE_BLUR / self.chain[-1].env.grid.dx, None
         for spin in (1.0, -1.0) if followed(self.eng) is not None else (self.spin,):
             got = vortex(fin, *mid, 1.5 * half, gaussian_sigma=sigma, spin=spin, where=far, near=0.5 * apart, made=made)
-            if got is None or got[6] < CORE_ON_WIND or got[2] < CORE_ON_ZETA or (best is not None and got[2] <= best[0][2]):
+            if got is None or got[6] < CORE_ON_WIND or got[2] < CORE_ON_ZETA or (best is not None and got[6] <= best[0][6]):
                 continue
             if all(_spin_between(fin, made[sigma], spin, got[:2], q) < CORE_DIP * got[2] for q in on):
                 best = got, spin
@@ -1067,7 +1069,7 @@ class TornadoZoom:
             self.core_seen = (got[0], got[1], spin)
             return
         c = Core(next(k for k in CORE_PINS if all(k != q.pin for q in self.cores)), spin)
-        c.xy, c.last, c.zeta = (got[0], got[1]), (t, got[0], got[1]), got[2]
+        c.xy, c.last, c.zeta, c.wind = (got[0], got[1]), (t, got[0], got[1]), got[2], got[6]
         lvl.pins[c.pin] = c.xy
         self.cores.append(c)
         lvl._pins_here()

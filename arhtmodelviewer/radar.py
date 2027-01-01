@@ -1430,7 +1430,7 @@ TORNADO_COLD = -1.0           # K
 TORNADO_COLD_KM = 5.0
 TORNADO_MIN_AGE = 1500.0      # s
 TORNADO_CONFIRM = 120.0       # s
-# On a grid that resolves the tornado itself (VORTEX_DX or finer: the nests, the tornado zoom, a sub-200 m run) a
+# On a grid that resolves the tornado itself (VORTEX_DX or finer: the nests, the tornado zoom, a 300 m run) a
 # tornado is the vortex's own strength (find_vortex_tornadoes), not the storm-scale gates above: the updraft
 # tracker's age (TORNADO_MIN_AGE) and the outflow test kept turning real, resolved tornadoes away -- or split them
 # -- whenever the storm's tracking re-linked its updrafts (the user, 2026-11-10: "unreliable mesocyclone
@@ -1439,10 +1439,11 @@ TORNADO_CONFIRM = 120.0       # s
 # mesocyclone), and its strongest ground-relative wind within VORTEX_REACH_X of that radius reaches EF0 (EF_WIND[0]).
 # Only hurricane eyewalls still rule one out, and storm-start and nudger pushes with "push_tornadoes" off
 # (Simulation._tornado_forced).
-VORTEX_DX = 200.0             # m: grids this fine or finer
+VORTEX_DX = 300.0             # m: grids this fine or finer (a storm's 250 m nest too: at 200 m, an EF2 anticyclonic
+                              # tornado there went uncounted until a tornado zoom's box reached it)
 VORTEX_ZETA = 0.03            # 1/s at the lowest level: a candidate's core
 VORTEX_VT = 18.0              # m/s of azimuthal-mean tangential wind (grids of 100 m or finer) ...
-VORTEX_VT_COARSE = 12.0       # ... easing to this at VORTEX_DX: a 200 m grid smooths a tornado's core over two or three
+VORTEX_VT_COARSE = 12.0       # ... easing to this at 200 m and coarser: a 200 m grid smooths a tornado's core over two or three
                               # cells, its tangential wind reads ~zeta r / 2 (a 0.14/s vortex with 33 m/s ground winds
                               # read 14 m/s at 200 m and was missed, test run 2026-11-10)
 VORTEX_RMAX = 1000.0          # m
@@ -1716,7 +1717,7 @@ def find_vortex_tornadoes(f: "PatchRadarFields", env) -> list:
     zeta = f.cyc * (cp.gradient(v0, dx, axis=1) - cp.gradient(u0, dx, axis=0))      # cyclonic positive
     n = min(max(1, int(round(500.0 / dx))), FEATURE_CELLS)
     spd = cp.hypot(u0, v0)
-    vt_need = VORTEX_VT + (VORTEX_VT_COARSE - VORTEX_VT) * min(max((dx - 100.0) / (VORTEX_DX - 100.0), 0.0), 1.0)
+    vt_need = VORTEX_VT + (VORTEX_VT_COARSE - VORTEX_VT) * min(max((dx - 100.0) / 100.0, 0.0), 1.0)
     cands = []
     for anti, z in ((False, zeta), (True, -zeta)):       # (the cyclonic ones first: the others look where they are)
         peak = (z >= VORTEX_ZETA) & (z == filters.maximum_filter(z, size=2 * n + 1))

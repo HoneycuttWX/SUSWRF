@@ -62,14 +62,35 @@ class Anticyclonic(unittest.TestCase):
               vc=cp.asarray(v, cp.float32)[None].repeat(3, 0), wc=cp.full((3,) + u.shape, 20.0, cp.float32), nz=3, vrot=None)
         self.assertEqual(rd.find_tornadoes(f, N(z_h=np.array([50.0, 500.0, 1200.0]))), [])
 
+    def test_on_a_storms_250_m_nest(self):
+        """A pair as in a run of the user's: the anticyclonic one is found before any zoom's box reaches it, also under a
+        young storm, as is the cyclonic one: a grid of 300 m or finer goes by the vortex's own strength."""
+        def on(dx, *vs):
+            u, v = winds(dx, vs)
+            lev = lambda q: cp.asarray(q, cp.float32)[None].repeat(3, 0)
+            f = N(dx=dx, x0=0.0, y0=0.0, nx=u.shape[1], ny=u.shape[0], cyc=1.0, uc=lev(u), vc=lev(v), nz=3, vrot=None,
+                  wc=cp.full((3,) + u.shape, 20.0, cp.float32))
+            return rd.find_tornadoes(f, N(z_h=np.array([50.0, 500.0, 1200.0]), tornado_ok=lambda x, y: False))
+        pair = (4000.0, 3500.0, 55.0, 400.0), (6000.0, 9000.0, -50.0, 400.0)
+        got = on(250.0, *pair)
+        self.assertEqual(sorted(d["anti"] for d in got), [False, True])
+        for d in got:
+            x, y = pair[d["anti"]][:2]
+            self.assertLess(math.hypot(d["x"] - x, d["y"] - y), 250.0)
+            self.assertGreaterEqual(d["wmax"], rd.EF_WIND[1])
+        self.assertEqual(len(on(300.0, *pair)), 2)
+        self.assertEqual(on(250.0, (6000.0, 6000.0, -14.0, 400.0)), [])
+        self.assertEqual(on(500.0, pair[1]), [])
+
     def test_no_shear_line(self):
         # a gust front's sheet of anticyclonic shear (25 m/s across 200 m) turns nothing round
-        dx, n = 100.0, 120
-        y = (np.arange(n) + 0.5) * dx
-        u = np.repeat((12.5 * np.tanh((y - 6000.0) / 100.0) + 20.0)[:, None], n, 1)
-        a = lambda q: cp.asarray(q, dtype=cp.float32)[None]
-        f = N(dx=dx, x0=0.0, y0=0.0, nx=n, ny=n, cyc=1.0, uc=a(u), vc=a(0 * u), vrot=None)
-        self.assertEqual(rd.find_tornadoes(f, N()), [])
+        for dx in (100.0, 250.0):
+            n = int(12000.0 / dx)
+            y = (np.arange(n) + 0.5) * dx
+            u = np.repeat((12.5 * np.tanh((y - 6000.0) / 100.0) + 20.0)[:, None], n, 1)
+            a = lambda q: cp.asarray(q, dtype=cp.float32)[None]
+            f = N(dx=dx, x0=0.0, y0=0.0, nx=n, ny=n, cyc=1.0, uc=a(u), vc=a(0 * u), vrot=None)
+            self.assertEqual(rd.find_vortex_tornadoes(f, N()), [], dx)
 
     def test_a_pair_stays_two(self):
         pair = [(5000.0, 6000.0, 75.0, 300.0), (6200.0, 6000.0, -35.0, 200.0)]

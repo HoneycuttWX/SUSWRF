@@ -27,7 +27,7 @@ const PRODUCT_FIELDS = [
     ['ow03', '0–3 km', '0–3 km minimum Okubo-Weiss'], ['ow1km', '1 km', '1 km AGL Okubo-Weiss'], ['ow3km', '3 km', '3 km AGL Okubo-Weiss'],
     ['ow5km', '5 km', '5 km AGL Okubo-Weiss'], ['owtrack', 'Run min', 'Minimum Okubo-Weiss swath']]],
   ['Wind', [['wspd', 'Lowest', 'Lowest-level wind'], ['wind10', '10 m', '10 m wind (1-min sustained)'], ['windtrack', 'Swaths', 'Wind swaths (run-max)'],
-    ['efswath', 'EF swath', 'EF swath (tornado winds, ≤200 m grids)']]],
+    ['efswath', 'EF swath', 'EF swath (tornado winds, ≤300 m grids)']]],
   ['Max updraft', [['wmax', 'Column', 'Max updraft'], ['wtrack', 'Swaths', 'Updraft swaths (run-max)']]],
   ['Convergence', [['conv', 'Surface', 'Surface convergence']]],
   ['Cold pools', [['thp', 'Surface', 'Surface θ′ (cold pools)']]],
