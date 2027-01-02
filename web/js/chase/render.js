@@ -6769,7 +6769,7 @@ ${pass === 'near' ? `    float th = float[7](0.02, 0.05, 0.02, 0.012, 0.17, 0.4,
   // view: { eye, target, up (world m / unit), fov, sun [x, y, z], scale, density, rain, wet, quality, blend }
   // Sample GPU time asynchronously. Fall back to frame intervals where timer
   // queries are unavailable. Never increase resolution above the user's setting.
-  const perf = {scale:1, ms:0, raw:0, gap:0, last:0, change:0, count:0, over:0, pending:null, up:-1e9, down:-1e9, wait:3500, slow:false, jitter:9, at30:false};
+  const perf = {scale:1, ms:0, raw:0, gap:0, last:0, change:0, count:0, over:0, pending:null, up:-1e9, down:-1e9, wait:3500, slow:false, jitter:9, at30:false, blind:0};
   // the time a frame may take: the frame limit's, or a screen's that gives the page no more than 30 a second
   // (no timer: the time between frames is never under the screen's own, so a frame limit over 60 asks for 60)
   const targetMs = view => Math.max(perf.at30 ? 33.4 : perf.ext ? 0 : 16.67, view.frameBudget || 16.67);
@@ -6783,8 +6783,10 @@ ${pass === 'near' ? `    float th = float[7](0.02, 0.05, 0.02, 0.012, 0.17, 0.4,
   }
   function budget(view) {
     if (perf.ext === undefined) perf.ext = gl.getExtension('EXT_disjoint_timer_query_webgl2');
-    if (view.resting) { perf.last = perf.over = perf.low = 0; return perf.scale; }     // (few frames on purpose: they say nothing of the GPU)
-    const ext=perf.ext, now = performance.now(), target = targetMs(view);
+    const now = performance.now();
+    // (few frames on purpose: they say nothing of the GPU, nor do the first after them, when its clocks are still low)
+    if (view.resting) { perf.last = perf.over = perf.low = perf.ms = perf.count = 0; perf.change = Math.max(perf.change, now + 2000); return perf.scale; }
+    const ext=perf.ext, target = targetMs(view);
     let ms=0;
     perf.dis = ext ? !!gl.getParameter(ext.GPU_DISJOINT_EXT) : false;   // (read once a frame: reading clears it)
     if (ext && perf.pending && gl.getQueryParameter(perf.pending,gl.QUERY_RESULT_AVAILABLE)) {
@@ -6796,12 +6798,15 @@ ${pass === 'near' ? `    float th = float[7](0.02, 0.05, 0.02, 0.012, 0.17, 0.4,
     if (!ext && gap<250) ms=perf.ms ? Math.min(gap,2*perf.ms) : gap;       // (one long gap is a hitch of the browser's, not the GPU's work)
     perf.last=now;
     // A frame cannot keep the GPU longer than the time between frames; a Mac's timer said 122 ms at 25 frames a second.
-    if (ext && ms>0) { perf.raw=ms; ms=Math.min(ms,Math.max(perf.gap,gap)); }
+    // Then it says only that the frames are on time, as without a timer (blind): 16.7 ms at 60 a second is no reason to stay at
+    // a low resolution, or one hitch kept it there for good, and a fast Mac went to 720p (game.js macLines)
+    if (ext && ms>0) { const most=Math.max(perf.gap,gap); perf.raw=ms; perf.blind=.9*perf.blind+(most>0 && ms>most ? .1 : 0); ms=Math.min(ms,most); }
+    const sure = !!ext && perf.blind<.5;
     if (!ext) screenAt30(gap);
     if (ms>0 && ms<500) {
       perf.ms = perf.ms ? .85*perf.ms+.15*ms : ms;
       if (++perf.count >= 8 && now >= perf.change) {
-        let direction=perf.ms>target*1.24 ? -1 : perf.ms<target*(ext ? .82 : 1.06) ? 1 : 0;
+        let direction=perf.ms>target*1.24 ? -1 : perf.ms<target*(sure ? .82 : 1.06) ? 1 : 0;
         const far = perf.ms>target*2.2;              // (a long way over: two steps at once, and with the clouds)
         if (direction<0 && perf.hold && !far) direction=0;   // (3.4.8) Automatic temporal clouds: their own scale goes down first
         if (direction>0 && now < perf.down+perf.wait*(ext ? 1 : 3)) direction=0;      // (no timer: a try in the dark)
@@ -6824,7 +6829,7 @@ ${pass === 'near' ? `    float th = float[7](0.02, 0.05, 0.02, 0.012, 0.17, 0.4,
     // distances, the dust) is done half as often, or a slow GPU does all of it in every frame.  Until it is back near full
     if (view.dynRes!==false && perf.over && now-perf.over>1500) perf.slow=true; else if (view.dynRes===false || perf.scale>.8) perf.slow=false;
     // and since when it has been drawn at the lowest dynamic resolution, in time there or not (game.js macLines)
-    const low = gap<1000 && (view.dynRes===false ? over : perf.scale<=.625 && (!!ext || perf.wait>3500));     // (no timer: only once a step up has failed)
+    const low = gap<1000 && (view.dynRes===false ? over : perf.scale<=.625 && (sure || perf.wait>3500));     // (no timer: only once a step up has failed)
     perf.low = low ? perf.low || now : 0;
     return perf.scale;
   }

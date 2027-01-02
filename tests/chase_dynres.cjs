@@ -71,3 +71,24 @@ function play({ a, b, timer = true, least, secs = 120, screen = 16.667, hitch = 
   assert.deepEqual([limit.scale, limit.slow, limit.low], [1, false, 0], 'a frame limit over what the screen shows costs nothing');
   console.log('PASS no timer: hitches, a screen at 60 with a limit of 144, and a GPU that needs a lower resolution for 60');
 }
+// Apple's timer says more than the time between frames (30 ms at 60 a second): a hitch must not keep a fast Mac at the lowest
+// scale, where game.js macLines takes it to 720p for good after 8 s
+function mac({ cost, secs = 90, rest = () => false }) {
+  let now = 0, q = 0, low = 0, over = 0, lowest = 1;
+  const gl = { getExtension: () => ({}), getParameter: () => false, deleteQuery() {}, QUERY_RESULT: 1, QUERY_RESULT_AVAILABLE: 2, getQueryParameter: (_, k) => (k === 2 ? true : q * 1e6) };
+  const { perf, budget } = new Function('gl', 'cv', 'window', 'performance', js.slice(a0, z0) + '; return { perf, budget };')(gl, { clientHeight: 1080 }, { devicePixelRatio: 1 }, { now: () => now + 1000 });
+  while (now < secs * 1000) {
+    const t = now / 1000, resting = rest(t), g = cost(t) * (0.25 + 0.75 * perf.scale ** 2), frame = resting ? 100 : Math.ceil(Math.max(g, 16.6) / 8.333) * 8.333;
+    q = 1.8 * frame; perf.pending = {}; now += frame; budget({ frameBudget: 16.67, resting });
+    lowest = Math.min(lowest, perf.scale); low = Math.max(low, perf.low ? perf.last - perf.low : 0); over = Math.max(over, perf.over ? perf.last - perf.over : 0);
+  }
+  return { scale: perf.scale, drops: low >= 8000 || over >= 4000, lowest };
+}
+{
+  const hitch = mac({ cost: t => (t > 20 && t < 23 ? 45 : 9) }), slow = mac({ cost: () => 40 });
+  assert(hitch.lowest < 1); assert.equal(hitch.scale, 1); assert.equal(hitch.drops, false);
+  const wake = mac({ cost: t => (t > 10 && t % 20 < 1.5 ? 30 : 9), rest: t => t > 10 && t % 20 >= 10 });
+  assert.equal(wake.lowest, 1); assert.equal(wake.drops, false);
+  assert.equal(slow.scale, .625); assert.equal(slow.drops, true);
+}
+console.log('PASS a fast Mac is back at full resolution after a hitch or a rest; a slow one still goes to 720p');

@@ -8,3 +8,7 @@
 - **When the graphics can't start:** a red box says what happened and what to try, with buttons to reload, to try with temporal clouds off and to save a bug report. The browser's own error is under Details.
 - **During a drive:** a message over the view says when the graphics driver was reset, with a Reload button, and when temporal clouds don't work on your graphics card.
 - **Shorter freeze on Windows:** the largest temporal clouds shader can now be built in the background with the others. Direct3D used to build it at its first use, one thread, with the page frozen. Not measured on Windows yet.
+
+### Chase mode on a Mac
+
+- **No more 720p after one hitch:** on Automatic resolution, a short slowdown could leave a fast Mac at its lowest detail and then switch it to 720p for good. It now comes back to full detail. A Mac that really is too slow still goes to 720p.
