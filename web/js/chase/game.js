@@ -2394,7 +2394,7 @@ const Chase = (() => {
     if (Scenery.state.bErr) lines.push(`Buildings: ${Scenery.state.bErr}`);
     if (Roads.state.pending && !osmBusy) lines.push(`Fetching roads from OpenStreetMap (${Roads.state.pending} area${Roads.state.pending > 1 ? 's' : ''} to go)…`);
     if (st.volErr) lines.push(`Storm volume: ${st.volErr}`);
-    if (st.glLost) lines.push('The graphics were reset (GPU driver): reload the page (F5) to draw the 3-D view again');
+    if (st.glLost && $('gfxNote').classList.contains('hidden')) lines.push('The graphics were reset (GPU driver): reload the page (F5) to draw the 3-D view again');
     const infoW = Math.max(...lines.map(l => g.measureText(l).width), 10) + 24, infoH = 12 + lines.length * 20;
     g.fillStyle = 'rgba(8,12,18,.5)'; roundRect(g, 14, 14, infoW, infoH, 8); g.fill();
     lines.forEach((l, i) => { g.fillStyle = l.includes('TORNADO WARNING') ? '#ff6b6b' : '#e6edf3'; g.fillText(l, 26, 34 + i * 20); });
@@ -3533,11 +3533,12 @@ const Chase = (() => {
     // (3.4.11) the shaders made side by side with their count on the start panel, then the rest of the page
     // (the page's own buttons work meanwhile, and if the 3-D view cannot start at all: only Drive waits for the shaders)
     $('go').disabled = true;
+    st.gfxState = 'preparing';
     bindPage();
+    goText();
     if (typeof Render.prepare !== 'function') { begin(); return; }
     const went = shaderProgress(), temporal = st.vis.temporal;
-    Render.prepare($('view'), { temporal }, went).then(result => {
-      went(null);
+    Render.prepare($('view'), { temporal }, went).finally(() => went(null)).then(result => {
       if (result === 'recovered' && st.decalImg) Render.setDecal(st.decalImg);   // (its picture went with the old context)
       if (result === 'recovered' && temporal !== 'off') {
         // (and not by themselves on a slow card: the same stall in the middle of a drive)
@@ -3545,7 +3546,44 @@ const Chase = (() => {
         $('startMsg').textContent = 'The graphics driver stopped while preparing Temporal clouds, so they are now Off. You can turn them on again in Settings.';
       }
       begin(result === 'recovered' ? 'off' : st.vis.temporal);
-    }, e => { went(null); $('startMsg').textContent = 'WebGL: ' + e.message; });
+    }, gfxFail);
+  }
+  // The 3-D view cannot start: what happened in plain words, what to try, and the browser's own text under Details.
+  // e: null (no WebGL2), code 'driver' (render.js: the driver stopped twice), else a shader's own log
+  function gfxFail(e) {
+    const text = e ? String(e.message || e) : 'No WebGL2 context', box = $('gfxFail');
+    const [head, tell] = !e ? ['This browser cannot show 3-D graphics', 'Chase mode needs WebGL2. Turn on hardware acceleration in the browser\'s settings, or update the browser and the graphics driver, then reload.']
+      : e.code === 'driver' ? ['The graphics driver stopped', 'It stopped while the shaders were compiling. Close other programs that use the graphics card, or pause the run, then reload.']
+      : ['The graphics could not start', 'A shader did not work with this graphics card. Update the graphics driver and the browser, then reload. If it happens again, please send us a bug report.'];
+    console.error('chase start:', text);                       // (for the bug report too, which keeps its known words)
+    st.gfxState = 'failed'; goText();
+    $('startMsg').textContent = ''; $('gfxBar').classList.add('hidden'); $('gfxFreeze').classList.add('hidden');
+    box.querySelector('h2').textContent = head; box.querySelector('p').textContent = tell; box.querySelector('pre').textContent = text;
+    $('gfxNoTemporal').classList.toggle('hidden', !e || st.vis.temporal === 'off');
+    box.classList.remove('hidden'); box.scrollIntoView({ block: 'nearest' });
+  }
+  // The same kind of news during a drive, over the view until it is closed (or for ms). bad: only a reload helps
+  let noteTimer = 0;
+  function gfxNote(text, bad, ms) {
+    const box = $('gfxNote');
+    clearTimeout(noteTimer);
+    box.querySelector('span').textContent = text;
+    box.classList.toggle('bad', !!bad); $('gfxNoteReload').classList.toggle('hidden', !bad);
+    box.classList.remove('hidden');
+    if (ms) noteTimer = setTimeout(() => box.classList.add('hidden'), ms);
+  }
+  // temporal clouds asked for and given up (a shader, the card's limits, an error in a frame): said once
+  function temporalWatch() {
+    if (st.tcTold || st.glLost || !st.started || temporalMode() === 'off') return;
+    const t = Render.temporalStats?.();
+    if (!t || !t.fallback) return;
+    st.tcTold = true;
+    gfxNote('Temporal clouds do not work on this graphics card, so you see the normal clouds. They may run slower. To stop this message, set Temporal clouds to Off in Settings.', false, 20000);
+  }
+  // Drive's own label: not before the graphics are ready
+  function goText() {
+    const spec = st.role === 'spectate';
+    $('go').textContent = st.gfxState === 'preparing' ? 'Preparing graphics…' : spec ? (Net.local ? 'Watch' : 'Join and watch') : (Net.local ? 'Drive' : 'Join and drive');
   }
   // "Compiling shaders: 27 of 31 ready (12 s)": programs really done, of those the start waits for. still: one is being
   // made in the graphics driver's own thread, when the page cannot be redrawn
@@ -3555,19 +3593,22 @@ const Chase = (() => {
     const show = () => {
       const s = Math.round((performance.now() - t0) / 1000);
       $('startMsg').textContent = (m ? `Compiling shaders: ${n} of ${m} ready` : 'Compiling shaders') + (s >= 2 ? ` (${s} s)` : '')
-        + (still ? '. The largest ones are being finished: this page may stand still until then.' : '')
-        + (s >= 4 ? ' The first start after an update or a new graphics driver takes longest.' : '');
+        + (s >= 4 ? '. The first start after an update or a new graphics driver takes longest.' : '');
+      const bar = $('gfxBar');
+      bar.firstElementChild.style.width = `${m ? 100 * n / m : 0}%`; bar.setAttribute('aria-valuemax', m || 1); bar.setAttribute('aria-valuenow', n);
+      $('gfxFreeze').classList.toggle('hidden', !still);
     };
+    $('gfxBar').classList.remove('hidden');
     show();
     const timer = setInterval(show, 500);
     return (a, b, c) => {
-      if (a === null) { clearInterval(timer); $('startMsg').textContent = ''; return; }
+      if (a === null) { clearInterval(timer); $('startMsg').textContent = ''; $('gfxFreeze').classList.add('hidden'); return; }
       n = a; m = b; still = c; show();
     };
   }
   function begin(temporal = st.vis.temporal) {
-    try { if (!Render.init($('view'), { temporal })) { $('startMsg').textContent = 'This browser has no WebGL2.'; return; } }
-    catch (e) { $('startMsg').textContent = 'WebGL: ' + e.message; return; }
+    try { if (!Render.init($('view'), { temporal })) { gfxFail(null); return; } }
+    catch (e) { gfxFail(e); return; }
     // 3.4.8: the tab back in front (rAF stopped while hidden), and the GPU driver resetting WebGL: no temporal cloud
     // history across either. render.js cannot rebuild its textures and programs after a restore (nor could 3.4.7), so
     // the restored page asks for a reload rather than drawing with dead resources.
@@ -3576,12 +3617,11 @@ const Chase = (() => {
     // the dead context's objects after a restore)
     $('view').addEventListener('webglcontextlost', () => {
       st.glLost = 'lost'; camCut('context lost');
-      say('The graphics were reset (GPU driver): reload the page (F5) to draw the 3-D view again', 30000);
+      gfxNote('The graphics driver was reset, so the 3-D view has stopped. Reload the page (F5) to go on.', true);
     });
     $('view').addEventListener('webglcontextrestored', () => {
       st.glLost = 'lost'; camCut('context restored');      // (not fired without preventDefault; harmless if a browser does)
       if (typeof Render.resetTemporal === 'function') { try { Render.resetTemporal('context restored'); } catch (e) { /* (a dead resource) */ } }
-      say('WebGL is back after a driver reset: reload the page (F5) to draw the 3-D view again', 30000);
     });
     if (st.decalImg) Render.setDecal(st.decalImg);             // (read before there was anything to draw with)
     if (Net.local) poll().then(() => {
@@ -3594,6 +3634,9 @@ const Chase = (() => {
       }
     }).catch(() => {});
     perfInit();
+    setInterval(temporalWatch, 1000);
+    $('gfxBar').classList.add('hidden');
+    st.gfxState = 'ready'; goText();
     $('go').disabled = false;
   }
   function saveVis() { presetSync(); try { localStorage.setItem('chase.vis', JSON.stringify(st.vis)); } catch (e) { /* private */ } }
@@ -3602,6 +3645,10 @@ const Chase = (() => {
     bindDecalAndSpeed();
     bindChat();
     $('go').onclick = start;
+    $('gfxReload').onclick = $('gfxNoteReload').onclick = () => location.reload();
+    $('gfxNoTemporal').onclick = () => { st.vis.temporal = st.vis.temporalAuto = 'off'; saveVis(); location.reload(); };
+    $('gfxReport').onclick = () => $('bugReport').click();
+    $('gfxNoteClose').onclick = () => $('gfxNote').classList.add('hidden');
     window.addEventListener('keydown', e => {
       // driving keys always reach the car, unless a text box is being typed in: a menu control that still has
       // the keyboard (a dropdown, a slider, a button) lets go of it instead of eating W A S D and the arrows
@@ -4511,7 +4558,7 @@ const Chase = (() => {
       const it = $('intro');
       if (it) it.textContent = st.role === 'spectate' ? "Watch the live run's storms with the other chasers: no car of your own, you start ahead of the strongest storm or tornado."
                                                       : "Drive the real roads under the live run's storms. Pick a car: you start on a road ahead of the strongest storm or tornado.";
-      $('go').textContent = st.role === 'spectate' ? (Net.local ? 'Watch' : 'Join and watch') : (Net.local ? 'Drive' : 'Join and drive');
+      goText();
     };
     for (const b of document.querySelectorAll('#roleSeg button')) b.onclick = () => setRoleUi(b.dataset.role);
     let r0 = 'drive';

@@ -3552,6 +3552,7 @@ const Render = (() => {
             [V, BLOOM_DOWN_FS], [V, BLOOM_UP_FS], [V, BLOOM_OUT_FS], [LAMP_VS, LAMP_FS], [BOLT_VS, BOLT_FS], [DEBRIS_VS, MESH_FS], [DUST_VS, DUST_FS], [V, STAR_FS], [PWR_VS, PWR_FS]];
   }
   const DRIVER_STOPPED = 'the graphics driver stopped while the shaders were compiling. Close other programs that use the graphics card, or pause the run, then reload the page (F5).';
+  const driverStopped = () => Object.assign(new Error(DRIVER_STOPPED), { code: 'driver' });      // (code: game.js gfxFail)
   async function prepare(canvas, o, say) {
     // The driver can go away and come back between polls. Only during the start can we rebuild everything.
     let losses = 0, restored, timer;
@@ -3566,9 +3567,9 @@ const Render = (() => {
           const ok = await prepareOnce(canvas, retry ? { temporal: 'off' } : o, say, stopped);
           if (!stopped()) return retry && ok ? 'recovered' : ok;
         } catch (e) { if (!stopped()) throw e; }
-        if (retry) throw new Error(DRIVER_STOPPED);
+        if (retry) throw driverStopped();
         const timeout = new Promise(r => { timer = setTimeout(r, 10000); });
-        if (!await Promise.race([back, timeout]) || losses > 1 || gl.isContextLost()) throw new Error(DRIVER_STOPPED);
+        if (!await Promise.race([back, timeout]) || losses > 1 || gl.isContextLost()) throw driverStopped();
         losses = 0;
         boot.on = false; boot.pool.clear(); boot.main = boot.log = null; boot.t0 = 0;
         slabFs.clear(); decalTexs.clear(); tc = freshTemporal();
@@ -3617,6 +3618,7 @@ const Render = (() => {
       if (tell(false) && occDone) break;
       if (!ext) {                                  // (no way to ask without waiting: one waited for at a time)
         const h = need().find(x => !x.ok);
+        if (h) tell(true);
         await shown();
         if (stopped()) return false;
         if (h) { gl.getProgramParameter(h.p, gl.LINK_STATUS); h.ok = true; }
@@ -3666,14 +3668,14 @@ const Render = (() => {
     const initOpts = arguments[1];                 // (3.4.8) {temporal: the saved setting}: prepare the temporal clouds now
     try {
       if (!openGl(canvas)) return false;
-      if (gl.isContextLost()) throw new Error(DRIVER_STOPPED);
+      if (gl.isContextLost()) throw driverStopped();
       hintedPrograms(initOpts);
       initResources();
       if (initOpts && initOpts.temporal && initOpts.temporal !== 'off' && tc.ok) tcPrepareNow('init');
       nearReady();
       if (!gl.isContextLost()) return true;
     } catch (e) { if (!gl?.isContextLost()) throw e; }  // keep a live shader's own log
-    throw new Error(DRIVER_STOPPED);
+    throw driverStopped();
   }
   function initResources() {
     nearStart();                                   // (3.4.11) debris close by

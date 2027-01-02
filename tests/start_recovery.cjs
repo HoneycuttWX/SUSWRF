@@ -6,7 +6,8 @@ const fs = require('fs'), http = require('http'), os = require('os'), path = req
 const { spawn, spawnSync } = require('child_process'), sleep = ms => new Promise(r => setTimeout(r, ms));
 const args = process.argv.slice(2), web = path.resolve(__dirname, '../web');
 const exe = args.includes('--browser') ? args[args.indexOf('--browser') + 1] :
-  ['C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Google/Chrome/Application/chrome.exe', '/usr/bin/chromium'].find(f => fs.existsSync(f));
+  ['C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Google/Chrome/Application/chrome.exe',
+   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/usr/bin/chromium'].find(f => fs.existsSync(f));
 if (!exe) { console.log('SKIP no browser'); process.exit(0); }
 
 const srv = http.createServer((req, res) => {
@@ -32,13 +33,15 @@ function watch(temporal, crashes) {
       if (go.disabled && m && +m[1] >= 3 && sent < crashes && sent === back && sent === lost && Render.startLog() !== last) {
         last = Render.startLog(); sent++; reportStart(JSON.stringify({ crash: text }));
       }
-      if (go.disabled && !/^WebGL:|no WebGL2/.test(text)) return;
+      const fail = document.getElementById('gfxFail');
+      if (go.disabled && fail.classList.contains('hidden')) return;
       obs.disconnect();
       const gl = cv.getContext('webgl2');
-      reportStart(JSON.stringify({ text, drive: !go.disabled, lost, back, live: !!gl && !gl.isContextLost(), error: gl?.getError(),
+      reportStart(JSON.stringify({ text, fail: fail.classList.contains('hidden') ? '' : fail.querySelector('pre').textContent, head: fail.querySelector('h2').textContent, label: go.textContent, drive: !go.disabled, lost, back, live: !!gl && !gl.isContextLost(), error: gl?.getError(),
         saved: JSON.parse(localStorage.getItem('chase.vis')).temporal, auto: JSON.parse(localStorage.getItem('chase.vis')).temporalAuto, control: document.querySelector('[data-k=temporal]').value }));
     });
     obs.observe(msg, { childList: true });
+    obs.observe(document.getElementById('gfxFail'), { attributes: true, attributeFilter: ['class'] });
     obs.observe(go, { attributes: true, attributeFilter: ['disabled'] });
   });
 }
@@ -87,13 +90,14 @@ async function run(temporal, crashes) {
     });
     const d = await result;
     console.log(name, d);
-    assert.doesNotMatch(d.text, /link failed|null/i);
+    assert.doesNotMatch(d.text + d.fail, /link failed|null/i);
     assert.equal(sent, crashes);
     if (crashes === 2) {
       assert.equal(d.drive, false);
-      assert.equal(d.text, 'WebGL: the graphics driver stopped while the shaders were compiling. Close other programs that use the graphics card, or pause the run, then reload the page (F5).');
+      assert.equal(d.text, ''); assert.equal(d.head, 'The graphics driver stopped');
+      assert.equal(d.fail, 'the graphics driver stopped while the shaders were compiling. Close other programs that use the graphics card, or pause the run, then reload the page (F5).');
     } else {
-      assert.ok(d.drive && d.live);
+      assert.ok(d.drive && d.live); assert.equal(d.fail, ''); assert.equal(d.label, 'Drive');
       assert.equal(d.lost, 1); assert.equal(d.back, 1); assert.equal(d.error, 0);
       if (temporal !== 'off') assert.equal(d.auto, 'off');      // (nor switched on by themselves on a slow card)
       assert.equal(d.saved, 'off'); assert.equal(d.control, 'off');
