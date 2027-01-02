@@ -2044,7 +2044,7 @@ function zoomCoreControls(z) {
     'Changing it builds the core again from the zoom around it';
   sel.setAttribute('aria-label', `Tornado ${z.id} vortex core`);
   const km = document.createElement('input');
-  km.type = 'number'; km.min = '0.2'; km.max = '3'; km.step = '0.1'; km.className = 'zoomKm';
+  km.type = 'number'; km.min = '0.2'; km.max = '5'; km.step = '0.1'; km.className = 'zoomKm';
   km.value = String(+(+(c.ask_km || 0.8)).toFixed(2));
   km.title = `${name}'s core box, km a side: bigger than the tornado, at most half the zoom's box. Twice the size costs about four times as much`;
   km.setAttribute('aria-label', `Tornado ${z.id} core box size in km`);
@@ -2123,7 +2123,7 @@ function zoomButtons(list) {
     // speed target draws them in first, before the finest box or the detail); bigger feeds the finest box from
     // farther out
     const out = document.createElement('input');
-    out.type = 'number'; out.min = '1.5'; out.max = '3'; out.step = '0.25'; out.className = 'zoomKm zoomOut';
+    out.type = 'number'; out.min = '1.5'; out.max = '5'; out.step = '0.25'; out.className = 'zoomKm zoomOut';
     out.value = (+(z.out || 2)).toFixed(2);
     out.title = `Tornado zoom #${z.id}'s outer boxes: each this many times the side of the one inside it (1.5-3, ` +
       'usually 2). The finest box and its detail stay as they are. Smaller is cheaper (at x1.5 a 55 m Ultra zoom costs ' +
