@@ -1890,12 +1890,14 @@ class Engine:
             return self._cover_fixed(s)
         if getattr(self, "window_mode", False) and not self._window_take(s):
             return False
-        core = self._start_rect(s).expanded(self.trigger)
+        footprint = self._start_rect(s)
+        core = footprint.expanded(self.trigger)
         for p in self.patches:
             if p.rect.contains(core):
                 return True
-        want = self._snap(self._start_rect(s).expanded(self.margin), self.min_side)
-        got = self._place(want, reason=f"storm start #{s.id}", core=core)
+        want = self._snap(footprint.expanded(self.margin), self.min_side)
+        got = self._place(want, reason=f"storm start #{s.id}", core=core,
+                          nudge=footprint if s.kind == "nudge" else None)
         if got is _REFUSED:
             self.note("domain", f"storm start #{s.id} at ({s.x / 1000:.0f}, {s.y / 1000:.0f}) km is too close to "
                                 f"storms whose patch is at its size limit ({self.cap * self.env.grid.dx / 1000:.0f} km) "
@@ -2340,7 +2342,7 @@ class Engine:
         it replaces, on the device."""
         return rect.cells * self.env.grid.nz * getattr(self, "_cell_bytes", CELL_BYTES) * 1.25
 
-    def _place(self, want: Rect, reason: str, core: Rect | None = None):
+    def _place(self, want: Rect, reason: str, core: Rect | None = None, nudge: Rect | None = None):
         """Cover ``want``: extend/merge the patches it touches, or start a new one
         beside them when merging would mostly add empty air (or, with a size limit,
         make a patch wider than the limit).  Returns the patch, None when the GPU
@@ -2351,6 +2353,20 @@ class Engine:
         if touching and core is not None and (self._over_cap(rect) or
                                               self._apart(rect, want, touching, [want] + [q.rect for q in touching])):
             if self.opt.storm_patches and not self.fixed:
+                if nudge is not None:
+                    # A moving push can cross a patch edge without the two padded
+                    # rectangles overlapping by 60%. Extend the cheapest host,
+                    # without pulling in a chain of unrelated neighbours.
+                    best, extra = None, want.cells
+                    for q in touching:
+                        if not q.rect.intersects(nudge):
+                            continue
+                        grown = self._snap(q.rect.union(core), self.min_side)
+                        if not self._over_cap(grown) and grown.cells - q.rect.cells < extra:
+                            best, extra = (grown, q), grown.cells - q.rect.cells
+                    if best is not None:
+                        grown, host = best
+                        return self._commit(grown, [host], reason)
                 return self._commit(want, [], reason + ", its own patch overlapping patch "
                                     + ", ".join(str(t.id) for t in touching))
             trimmed = self._trim_away(self._snap(want, self.min_side), touching, core)

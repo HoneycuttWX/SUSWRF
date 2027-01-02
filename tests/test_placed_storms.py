@@ -81,6 +81,59 @@ class PlacedStorms(unittest.TestCase):
         self.assertIn("never got GPU memory in time", self.e.events[-1])
 
 
+class OverlappingNudges(unittest.TestCase):
+    def setUp(self):
+        e = self.e = E.Engine.__new__(E.Engine)
+        e.env = N(grid=N(dx=1000.), offset_at=lambda t: (0., 0.))
+        e.opt = N(block=8, storm_patches=True)
+        e.fixed, e.cap, e.trigger, e.margin, e.min_side = 0, 0, 8, 24, 64
+        e.storm_sized = True
+        e.patches, e.starts, e._next_start_id = [], [], 1
+        e.note = lambda *args: None
+
+        def commit(rect, members, reason):
+            p = members[0] if members else N(id=len(e.patches)+1)
+            if not members:
+                e.patches.append(p)
+            p.rect = rect
+            return p
+        e._commit = commit
+
+    def start(self, x, t=0, kind="nudge"):
+        return self.e.add_start(StormStart(x=x*1000., y=0., t0=t, kind=kind, radius=6000.))
+
+    def test_nudges_share_at_start_and_during_run(self):
+        self.start(0)
+        for x, t in [(34, 0), (50, 600)]:
+            s = self.start(x, t)
+            self.assertEqual(len(self.e.patches), 1)
+            self.assertTrue(self.e.patches[0].rect.contains(self.e._start_rect(s).expanded(8)))
+
+    def test_nudge_joins_another_kind_of_storm(self):
+        self.start(0, kind="bubble")
+        self.start(34, 600)
+        self.assertEqual(len(self.e.patches), 1)
+
+    def test_moving_nudger_crosses_patch_later(self):
+        self.start(0)
+        self.e.t = 600.
+        s = self.e.add_start(StormStart(x=48000., y=0., t0=self.e.t, radius=6000.,
+                                        vx=-20., why="nudger", hand=True))
+        self.assertEqual(len(self.e.patches), 1)
+        self.assertTrue(self.e.patches[0].rect.contains(self.e._start_rect(s).expanded(8)))
+
+    def test_only_margins_overlap(self):
+        self.start(0)
+        self.start(48)
+        self.assertEqual(len(self.e.patches), 2)
+
+    def test_size_limit(self):
+        self.e.cap = 64
+        self.start(0)
+        self.start(34)
+        self.assertEqual(len(self.e.patches), 2)
+
+
 class Extras(unittest.TestCase):
     """Satellite towers and merger cells (sim._start_storm): only while the auto outbreak is on."""
 
