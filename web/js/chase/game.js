@@ -511,7 +511,9 @@ const Chase = (() => {
       g.fx += (g.tx - g.fx) * k; g.fy += (g.ty - g.fy) * k;          // from where it is drawn now
       // a jump of kilometres is a different vortex (or the first fix): no glide
       const far = Math.hypot(x - g.fx, y - g.fy) > 4000;
-      g.dur = far ? 0 : Math.max(BLEND_MIN, Math.min(BLEND_MAX, now - g.at));
+      // (after a pause of the storm: not over as long as that took, three times the last glide at the most)
+      g.dur = far ? 0 : Math.max(BLEND_MIN, Math.min(BLEND_MAX, g.iv ? 3 * g.iv : BLEND_MAX, now - g.at));
+      if (!far) g.iv = g.dur;
       if (far) { g.fx = x; g.fy = y; }
       g.tx = x; g.ty = y; g.t0 = now; g.at = now;
     }
@@ -801,14 +803,27 @@ const Chase = (() => {
   let skyRun = 0;
   function skyReset() {
     skyRun++;
-    Object.assign(st, { box: null, volT: null, volModelT: null, volNewAt: 0, volIv: 0, volAt: 0 });
+    Object.assign(st, { box: null, volT: null, volModelT: null, volNewAt: 0, volIv: 0, volIdle: false, volBack: 0, volAt: 0 });
     farSt.forEach((s, i) => { s.box = null; s.at = 0; Render.setFar(i, null); });
+  }
+  // the tab hidden, and back: no volumes come meanwhile.  After more than a moment the storm is shown where it is now at
+  // once, not blended or glided there from where it was
+  let hidAt = 0;
+  function tabHidden() { hidAt = performance.now(); st.volIdle = true; }
+  function tabShown() {
+    const now = performance.now();
+    st.volIdle = true;
+    if (hidAt && now - hidAt > 3000) { st.volBack = now; torGlide.clear(); }
+    hidAt = 0;
+    camCut('tab visible');
   }
   async function loadVolume(force) {
     const b0 = activeActor();
     if (st.volBusy || !b0 || (!force && document.hidden)) return;
     const x = b0.p[0] / 1000, y = b0.p[1] / 1000;
     let b = st.box;
+    const rp = typeof ChaseReplay !== 'undefined' ? ChaseReplay.st.rp : null;
+    if (!st.run || st.run.status !== 'running' || rp && rp.paused) st.volIdle = true;
     const asked = performance.now();                 // (3.4.8: a replay seek before this request: see below)
     const far = !b || Math.hypot(x - (b[0] + b[2]) / 2, y - (b[1] + b[3]) / 2) > RECENTRE_KM;
     if (!far && !force && performance.now() - st.volAt < Math.max(st.volGap || VOL_MIN, weatherGap(0))) return;
@@ -824,6 +839,9 @@ const Chase = (() => {
     const same = !far && !!st.box && Render.head();
     const blendMs = () => {
       if (!same || !st.volNewAt) return 0;
+      // (not the time in which none could come, tab hidden or storm paused: five minutes away made the next blend 90 s
+      // long and the dozen after it too long as well, the clouds far behind the storm.  As before it, then)
+      if (st.volIdle) return st.volIv ? Math.max(BLEND_MIN, Math.min(BLEND_MAX, 1.15 * st.volIv)) : 0;
       const gap = performance.now() - st.volNewAt;
       st.volIv = st.volIv ? st.volIv + (gap - st.volIv) * 0.35 : gap;
       return Math.max(BLEND_MIN, Math.min(BLEND_MAX, 1.15 * st.volIv));
@@ -862,8 +880,11 @@ const Chase = (() => {
       }
       const buf = await r.arrayBuffer();
       if (run !== skyRun) { st.volT = st.volModelT = null; st.volBusy = false; return; }
-      Render.setVolume(b, buf, st.seekAt && asked >= st.seekAt ? 0 : blendMs());   // (a seek: no blend across it)
-      st.volNewAt = performance.now();
+      // (a seek, or back from a hidden tab: no blend across it)
+      const back = st.volBack;
+      Render.setVolume(b, buf, back || st.seekAt && asked >= st.seekAt ? 0 : blendMs());
+      st.volNewAt = performance.now(); st.volIdle = false;
+      if (back && asked >= back) { st.volBack = 0; camCut('volume after a hidden tab'); }
       // 3.4.8: the first volume asked for after a replay seek is the new time's: no cloud history across its crossfade
       if (st.seekAt && asked >= st.seekAt) { st.seekAt = 0; camCut('replay volume'); }
       st.box = b; st.volErr = ''; st.noStorm = false;
@@ -3612,7 +3633,7 @@ const Chase = (() => {
     // 3.4.8: the tab back in front (rAF stopped while hidden), and the GPU driver resetting WebGL: no temporal cloud
     // history across either. render.js cannot rebuild its textures and programs after a restore (nor could 3.4.7), so
     // the restored page asks for a reload rather than drawing with dead resources.
-    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') camCut('tab visible'); });
+    document.addEventListener('visibilitychange', () => (document.visibilityState === 'visible' ? tabShown() : tabHidden()));
     // (no preventDefault: as in 3.4.7 the context stays lost and Render.frame returns early, rather than drawing with
     // the dead context's objects after a restore)
     $('view').addEventListener('webglcontextlost', () => {

@@ -21,3 +21,7 @@
 
 - **Faster steps on NVIDIA cards:** the model uses ArWen's fused kernels for the same WRF equations, and air masses and tornado zooms cost less. On an RTX 4070 Ti a model step takes 20 to 40 % less time: one storm 32 to 25 ms, a 400 km domain 296 to 185 ms, a High tornado zoom 356 to 282 ms.
 - **Storms differ slightly from earlier versions:** results move at rounding level, so the same seed no longer gives the same storm bit for bit. Setting `ARHTMODELVIEWER_FAST_STEP=0` before starting brings the old kernels back.
+
+### Back from another tab
+
+- **Clouds no longer fall behind:** after a while in another tab, the clouds could play far behind the storm and take many updates to catch up. They now show the storm as it is as soon as its next update comes in, and so does a tornado's marker. A paused storm or replay that goes on no longer slows them either.
