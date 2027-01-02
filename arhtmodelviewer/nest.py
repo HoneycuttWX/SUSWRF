@@ -562,10 +562,46 @@ def _blend(a, target, weight) -> None:
 _INTERP_K = None
 
 
+_FLAT_K = None
+
+
+def _interp_flat(a, j0, j1, wj, i0, i1, wi):
+    """_interp_one off an NVIDIA card: the same values from a contiguous copy.  The stand-ins for CuPy (cpu, metal) take
+    one index for a raw array, not one a dimension, and no strided one: with _interp_one's own text no nest was placed."""
+    global _FLAT_K
+    import cupy as cp
+    if _FLAT_K is None:
+        _FLAT_K = cp.ElementwiseKernel(
+            "raw float32 a, raw int64 j0, raw int64 j1, raw float32 wj, raw int64 i0, raw int64 i1, raw float32 wi, "
+            "int64 nj, int64 ni, int64 NY, int64 NX",
+            "float32 y",
+            """
+            const long long x = i % ni, r = (i / ni) % nj, k = i / (ni * nj);
+            const long long base = k * NY * NX;
+            const long long ra = base + j0[r] * NX, rb = base + j1[r] * NX;
+            const float w = wj[r];
+            // rows = lo + (hi - lo) * wj, at the two columns this point needs
+            const float lo0 = a[ra + i0[x]], hi0 = a[rb + i0[x]];
+            const float lo1 = a[ra + i1[x]], hi1 = a[rb + i1[x]];
+            const float l2 = __fadd_rn(lo0, __fmul_rn(__fsub_rn(hi0, lo0), w));
+            const float h2 = __fadd_rn(lo1, __fmul_rn(__fsub_rn(hi1, lo1), w));
+            y = __fadd_rn(l2, __fmul_rn(__fsub_rn(h2, l2), wi[x]));
+            """,
+            "atmos_nest_interp")
+    src = a if a.flags.c_contiguous else cp.ascontiguousarray(a)
+    lead = a.shape[:-2]
+    nj, ni = len(j0), len(i0)
+    out = cp.empty(lead + (nj, ni), dtype=cp.float32)
+    _FLAT_K(src, j0, j1, wj, i0, i1, wi, nj, ni, a.shape[-2], a.shape[-1], out)
+    return out
+
+
 def _interp_one(a, j0, j1, wj, i0, i1, wi):
     """_interp's bilinear formula for a float32 array in one GPU kernel (it was ~11 array operations, and the nests
     are held up by how many they launch): the same operations in the same order, each rounded on its own (no fused
     multiply-add), so the same values bit for bit."""
+    if not nestedges.on_nvidia():
+        return _interp_flat(a, j0, j1, wj, i0, i1, wi)
     global _INTERP_K
     import cupy as cp
     if _INTERP_K is None:
