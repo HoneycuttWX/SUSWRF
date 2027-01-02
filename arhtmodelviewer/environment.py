@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from . import backend
 from .sounding import CP, G, KAPPA, P0, Sounding, qv_sat
 
 OMEGA = 7.292e-5
@@ -398,7 +399,7 @@ class Environment:
     LBC_AHEAD = 2             # with one: intervals attached at once -- enough to reach past the engine's renewal
                               # margin (Engine.opt.lbc_renew_margin, 300 s), each renewal then adding the one new frame
 
-    def ground_xy(self, rect, sx: int = 0, sy: int = 0, t: float | None = None):
+    def ground_xy(self, rect, sx: int = 0, sy: int = 0, t: float | None = None, *, sparse=False):
         """Ground coordinates (m) of a patch's mass points (sx = sy = 0) or of
         its u (sx = 1) / v (sy = 1) faces at time t (the grid may be moving)."""
         t = self.clock if t is None else t
@@ -406,7 +407,7 @@ class Environment:
         ox, oy = self.offset_at(t)
         x = (rect.i0 + np.arange(rect.nx + sx) + (0.0 if sx else 0.5)) * dx + ox
         y = (rect.j0 + np.arange(rect.ny + sy) + (0.0 if sy else 0.5)) * dx + oy
-        return np.meshgrid(x, y)
+        return np.meshgrid(x, y, sparse=sparse)
 
     # ----------------------------------------------------------- grid motion
     def offset_at(self, t: float):
@@ -741,6 +742,9 @@ class Environment:
 
     def airmass_wind(self, X, Y, t: float, which: str, xp=np):
         """Air-mass wind anomaly (du or dv, (nz, ...)) at ground points (X, Y)."""
+        if getattr(self.airmass, "texture_only", False):
+            # Both wind maps are +0 throughout, multiplied by a nonnegative profile.
+            return xp.zeros((len(self.z_h), *np.shape(X)), dtype=xp.float64)
         m = self.airmass.maps(X, Y, t)
         if xp is not np:
             m = self.airmass.to_device(m)
@@ -864,6 +868,8 @@ class Environment:
         if self.f != 0.0:
             s.set_map_coriolis(f=np.full((cfg.ny, cfg.nx), self.f),
                                e=np.zeros((cfg.ny, cfg.nx)))
+            if cfg.specified and backend.fast_step():
+                s.has_msf = True        # the fused kernels ask for map factors: these are all exactly 1
         mark("turbulence and Coriolis")
         if self.needs_driver(cfg):
             self.attach_physics(s, cfg, rect)

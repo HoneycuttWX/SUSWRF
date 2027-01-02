@@ -647,19 +647,27 @@ class WarmSectorTexture:
         Xs, Ys = X - self.flow[0] * t, Y - self.flow[1] * t
         acc = 0.0 * Xs
         for k in range(self.MODES):
-            acc = acc + self.a[c, k] * xp.cos(self.kx[c, k] * Xs + self.ky[c, k] * Ys + self.om[c, k] * t + self.ph[c, k])
+            phase = self.kx[c, k] * Xs + self.ky[c, k] * Ys
+            phase += self.om[c, k] * t
+            phase += self.ph[c, k]
+            acc = acc + self.a[c, k] * xp.cos(phase)
         return acc
 
-    def maps(self, X, Y, t: float) -> dict:
+    def _thermo(self, X, Y, t: float):
         xp = _xp(X)
-        g = [self._field(c, X, Y, t) for c in range(self.FIELDS)]
-        moist = 0.6 * g[0] + 0.8 * g[1]
+        # Keep all five rows in the seeded draws above: depth is still row 4.
+        warm = self._field(0, X, Y, t)
+        moist = 0.6 * warm + 0.8 * self._field(1, X, Y, t)
+        depth = self._field(4, X, Y, t)
         A = self.amp
-        zero = 0.0 * g[2]
-        return {"dT": xp.clip(0.25 * A * g[0], -0.6 * A, 0.6 * A),
-                "dq": xp.clip(-0.025 * A * moist, -0.07 * A, 0.07 * A),
-                "du": zero, "dv": zero,
-                "H": 1150.0 + 250.0 * xp.clip(g[4], -1.0, 1.0)}
+        return (xp.clip(0.25 * A * warm, -0.6 * A, 0.6 * A),
+                xp.clip(-0.025 * A * moist, -0.07 * A, 0.07 * A),
+                1150.0 + 250.0 * xp.clip(depth, -1.0, 1.0))
+
+    def maps(self, X, Y, t: float) -> dict:
+        dT, dq, H = self._thermo(X, Y, t)
+        zero = 0.0 * self._field(2, X, Y, t)   # preserve the signed zeros of the standalone maps
+        return {"dT": dT, "dq": dq, "du": zero, "dv": zero, "H": H}
 
     def favour(self, X, Y, t: float):
         """0..1: how ready the air is for a storm (warm and moist toward 1)."""
@@ -760,6 +768,22 @@ class AirMasses:
 
     def __bool__(self):
         return bool(self.boundaries) or self.texture is not None or bool(self.brushes) or self.pockets is not None
+
+    @property
+    def texture_only(self):
+        return self.texture is not None and not self.boundaries and not self.brushes and self.pockets is None
+
+    def texture_stack(self, X, Y, t: float):
+        """stack(maps(...)) for open warm air on a sparse meshgrid."""
+        dT, dq, H = self.texture._thermo(X, Y, t)
+        # No coverage: op = iw = 1, all three depths are H (900..1400 m).
+        # Adding the initial +0 clears even a negative zero, including for du/dv.
+        out = np.zeros((len(MAP_NAMES), *H.shape), dtype=np.float32)
+        out[0] = np.clip(0.0 + dT, -20.0, 10.0)
+        out[2] = np.clip(0.0 + dq, -0.25, 0.92)
+        out[1] = H
+        out[3] = out[6] = out[1]
+        return out
 
     def maps(self, X: np.ndarray, Y: np.ndarray, t: float) -> dict:
         """Per-column anomaly parameters at ground points (X, Y) (m) and time t (s)."""

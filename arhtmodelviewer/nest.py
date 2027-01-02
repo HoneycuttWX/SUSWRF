@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+import functools
 import inspect
 import logging
 import math
@@ -118,12 +119,23 @@ class GridTerrain:
                 + wj * ((1 - wi) * h(i0, j0 + 1) + wi * h(i0 + 1, j0 + 1)))
 
 
+_FLAG_BAD = None
+
+
 def _finite(state) -> bool:
-    """Are a nest's winds, theta and pressure all finite (one reduction each, on the device)?"""
+    """Check all six fields with one shared failure flag and one device read."""
+    global _FLAG_BAD
     import cupy as cp
-    oks = [cp.isfinite(a).all() for a in (getattr(state, n, None) for n in ("u", "v", "w", "thp", "php", "mup"))
-           if a is not None]
-    return bool(cp.stack(oks).all()) if oks else True        # (one read from the GPU, not one an array)
+    fields = [a for name in ("u", "v", "w", "thp", "php", "mup") if (a := getattr(state, name, None)) is not None]
+    if not nestedges.on_nvidia() or any(a.dtype != cp.float32 for a in fields):
+        return bool(cp.stack([cp.isfinite(a).all() for a in fields]).all()) if fields else True
+    if _FLAG_BAD is None:
+        _FLAG_BAD = cp.ElementwiseKernel("float32 x", "raw int32 bad",
+                                         "if (!isfinite(x)) atomicExch(&bad[0], 1);", "atmos_nest_flag_bad")
+    bad = cp.zeros(1, dtype=cp.int32)
+    for a in fields:
+        _FLAG_BAD(a, bad)
+    return not bool(bad)
 
 
 def _terrain_base(state) -> bool:
@@ -156,9 +168,15 @@ class FineEnv:
         return self._parent._boundary_snapshot()
 
     def lateral_boundaries(self, nx: int, ny: int, width: int = 5, rect=None, t0=None, state=None):
-        # what a new nest starts with until its first FORCE: the environment's (constant) tables
+        # Same-size moves can share the immutable host tables until the environment replaces
+        # its snapshot. Each new state still gets its own device tables and first FORCE.
         from .environment import Environment
-        return Environment.lateral_boundaries(self, nx, ny, width, None, t0)
+        snapshot = self._boundary_snapshot()
+        cached = self.__dict__.get("_initial_edges")
+        if cached is None or cached[0] is not snapshot or cached[1] != (nx, ny, width):
+            tables = Environment.lateral_boundaries(self, nx, ny, width, None, t0)
+            self._initial_edges = cached = (snapshot, (nx, ny, width), tables)
+        return cached[2]
 
 
 class VFineEnv(FineEnv):
@@ -307,6 +325,15 @@ _AXIS_CACHE: dict = {}
 _AXIS_MAX = 512
 
 
+@functools.lru_cache(maxsize=256)
+def _positions_1d(start, size, origin, ratio, staggered, mass=False):
+    """Parent-window coordinates shared by fields on the same axis. Keep the world-index arithmetic."""
+    i = np.arange(size + int(staggered), dtype=np.float64)
+    if staggered and not mass:
+        return (start + i) / ratio - origin
+    return (start + i + (0.0 if staggered else 0.5)) / ratio - 0.5 - origin
+
+
 def _axis(pos: np.ndarray, n: int):
     """(lower index, upper index, weight) on the device for fractional indices ``pos`` along an axis of n points.
     Cached: the positions a nest's tables are interpolated at are the same every step until it moves, and building
@@ -431,7 +458,7 @@ def _extract_sides(snapshot, width: int):
     if pieces and all(isinstance(q, cp.ndarray) for q in pieces):
         dts = {q.dtype for q in pieces}
         if nestedges.usable(dts):
-            return nestedges.Strips(cp.concatenate([cp.ravel(q) for q in pieces]), tuple(meta))
+            return nestedges.pack(pieces, tuple(meta))
         flat = (cp.concatenate([cp.ravel(q) for q in pieces]).astype(cp.float64) if len(dts) == 1   # (one conversion)
                 else cp.concatenate([cp.ravel(q).astype(cp.float64) for q in pieces])).get()
     else:
@@ -473,26 +500,27 @@ def _interp_one(a, j0, j1, wj, i0, i1, wi):
     if _INTERP_K is None:
         _INTERP_K = cp.ElementwiseKernel(
             "raw float32 a, raw int64 j0, raw int64 j1, raw float32 wj, raw int64 i0, raw int64 i1, raw float32 wi, "
-            "int64 nj, int64 ni, int64 NY, int64 NX",
+            "int64 nj, int64 ni",
             "float32 y",
             """
             const long long x = i % ni, r = (i / ni) % nj, k = i / (ni * nj);
-            const long long base = k * NY * NX;
-            const long long ra = base + j0[r] * NX, rb = base + j1[r] * NX;
+            const long long p00[3] = {k, j0[r], i0[x]}, p10[3] = {k, j1[r], i0[x]};
+            const long long p01[3] = {k, j0[r], i1[x]}, p11[3] = {k, j1[r], i1[x]};
             const float w = wj[r];
             // rows = lo + (hi - lo) * wj, at the two columns this point needs
-            const float lo0 = a[ra + i0[x]], hi0 = a[rb + i0[x]];
-            const float lo1 = a[ra + i1[x]], hi1 = a[rb + i1[x]];
+            const float lo0 = a[p00], hi0 = a[p10];
+            const float lo1 = a[p01], hi1 = a[p11];
             const float l2 = __fadd_rn(lo0, __fmul_rn(__fsub_rn(hi0, lo0), w));
             const float h2 = __fadd_rn(lo1, __fmul_rn(__fsub_rn(hi1, lo1), w));
             y = __fadd_rn(l2, __fmul_rn(__fsub_rn(h2, l2), wi[x]));
             """,
             "atmos_nest_interp")
-    src = a if a.flags.c_contiguous else cp.ascontiguousarray(a)
+    # Index each corner by (level, row, column) using the parent window's own strides.
     lead = a.shape[:-2]
+    src = a if a.ndim == 3 else a.reshape((math.prod(lead),) + a.shape[-2:])
     nj, ni = len(j0), len(i0)
     out = cp.empty(lead + (nj, ni), dtype=cp.float32)
-    _INTERP_K(src, j0, j1, wj, i0, i1, wi, nj, ni, a.shape[-2], a.shape[-1], out)
+    _INTERP_K(src, j0, j1, wj, i0, i1, wi, nj, ni, out)
     return out
 
 
@@ -668,6 +696,7 @@ def _overlap(todo, t0: float, dt: float, sub_step) -> None:
             if cb is not None and (wanted is None or wanted()):
                 for j in jobs:
                     j["stream"].synchronize()
+                eng._nest_yields = getattr(eng, "_nest_yields", 0) + 1
                 cb()
                 PROF.lap("nests/the page's requests during the zooms' sub-steps")
     finally:
@@ -932,11 +961,8 @@ class Nests:
         """Fractional indices, in the parent window ``win`` (the parent's local cells), of a nest array's points."""
         r = self.ratio
         oi, oj = parent.rect.i0 + win.i0, parent.rect.j0 + win.j0      # the window's first world parent cell
-        i = np.arange(nest_rect.nx + (1 if xs else 0), dtype=np.float64)
-        j = np.arange(nest_rect.ny + (1 if ys else 0), dtype=np.float64)
-        ipos = (nest_rect.i0 + i) / r - oi if xs else (nest_rect.i0 + i + 0.5) / r - 0.5 - oi
-        jpos = (nest_rect.j0 + j) / r - oj if ys else (nest_rect.j0 + j + 0.5) / r - 0.5 - oj
-        return jpos, ipos
+        return (_positions_1d(nest_rect.j0, nest_rect.ny, oj, r, ys),
+                _positions_1d(nest_rect.i0, nest_rect.nx, oi, r, xs))
 
     def _window(self, parent: Patch, pr: Rect, halo: int = 2) -> Rect:
         """``pr`` plus a halo, in the parent's local cells."""
@@ -977,7 +1003,7 @@ class Nests:
                 v = vm.up(v)
             if full:
                 v = v - _base_part(nst, name, 0, cny, 0, cnx)
-            dst[...] = v.astype(dst.dtype)
+            dst[...] = v.astype(dst.dtype, copy=False)
             done += 1
         cp.cuda.Stream.null.synchronize()
         return done
@@ -1549,11 +1575,8 @@ class Nests:
         put the parent's dry mass on the nest's u / v faces."""
         r = self.ratio
         oi, oj = parent.rect.i0 + win.i0, parent.rect.j0 + win.j0
-        i = np.arange(nest_rect.nx + (1 if xs else 0), dtype=np.float64)
-        j = np.arange(nest_rect.ny + (1 if ys else 0), dtype=np.float64)
-        ipos = (nest_rect.i0 + i + (0.0 if xs else 0.5)) / r - 0.5 - oi
-        jpos = (nest_rect.j0 + j + (0.0 if ys else 0.5)) / r - 0.5 - oj
-        return jpos, ipos
+        return (_positions_1d(nest_rect.j0, nest_rect.ny, oj, r, ys, mass=True),
+                _positions_1d(nest_rect.i0, nest_rect.nx, oi, r, xs, mass=True))
 
     def _cols(self):
         """The nest coordinate's c1/c2 columns on the device (constant: uploaded once)."""
@@ -1621,8 +1644,6 @@ class Nests:
         """_sides for a nest on its own levels: the parent's air uncoupled (full theta and geopotential, the
         winds, the scalars), onto the nest's points and levels (VMaps.up), coupled again with the nest's
         coordinate and dry mass (WRF's coupled boundary units, as lateral_bc._coupled_device_fields)."""
-        import cupy as cp
-        from gpuwm.ingest.lateral_bc import extract_lateral_side
         vm = self.vmaps
         names = sorted(self.env._boundary_snapshot())
         win = self._window(parent, n.parent_rect())
@@ -1639,9 +1660,7 @@ class Nests:
         mup = _interp(pst.mup[j0:j1, i0:i1], *self._positions(nr, win, parent, False, False))
         mu_tot = pst.total_mu()[j0:j1, i0:i1]
         mu_at = lambda xs, ys: _interp(mu_tot, *self._mass_positions(nr, win, parent, xs, ys))
-        co = self.env.coord
-        col = lambda a: cp.asarray(np.asarray(a, np.float64), dtype=cp.float32)[:, None, None]
-        c1h, c2h, c1f, c2f = col(co.c1h), col(co.c2h), col(co.c1f), col(co.c2f)
+        c1h, c2h, c1f, c2f = self._cols()
         mu = mu_at(False, False)[None]
         chm, chf = c1h * mu + c2h, c1f * mu + c2f
         nphb = _base_part(nst, "php", 0, nr.ny, 0, nr.nx)
@@ -1746,6 +1765,7 @@ class Nests:
             try:
                 PROF.lap("nests/our work between sub-steps (edges relaxed, inner levels' setup)")
                 after = self._sides(n, parent)
+                yields = getattr(self.engine, "_nest_yields", 0)
                 PROF.lap("nests/boundary strips from the parent: interpolation (a nest step)")
                 before = n.sides if n.sides is not None else after
                 n.patch.state.elapsed_seconds = t0
@@ -1771,7 +1791,9 @@ class Nests:
                     for k in range(nsub):
                         sub_step(n.patch, t0 + k * h, h)
                         cb = getattr(self.engine, "yield_cb", None)     # the page's requests in, mid-step (sim.py)
-                        if cb is not None and not _OVERLAP[0]:   # (overlapped: only between its rounds)
+                        wanted = getattr(self.engine, "yield_wanted", None)
+                        if cb is not None and not _OVERLAP[0] and (wanted is None or wanted()):
+                            self.engine._nest_yields = getattr(self.engine, "_nest_yields", 0) + 1
                             cb()
                         self._relax_w(n, w_edge)
                         self._relax_hydro(n, hydro_edge)
@@ -1795,7 +1817,12 @@ class Nests:
                 PROF.lap("nests/health checks (a nest step)")
                 self._feedback(n, parent)
                 PROF.lap("nests/feedback into the parent (a nest step)")
-                n.sides = self._sides(n, parent)
+                # At 3:1, strip index 4 reaches parent face 4/3 (neighbours 1, 2), mass point 1.
+                # Even the face mass averages stay in the three cells _feedback leaves alone on
+                # each side. Only reuse in serial order, with no page edits during any inner step.
+                reuse = (self.ratio == 3 and WIDTH == 5 and isinstance(after, nestedges.Strips)
+                         and yields == getattr(self.engine, "_nest_yields", 0))
+                n.sides = after if reuse else self._sides(n, parent)
                 PROF.lap("nests/boundary strips from the parent: interpolation (a nest step)")
             except Exception as exc:
                 log.exception("nest step failed")
@@ -1873,7 +1900,6 @@ class Nests:
         WRF's nests take them from the parent; so do these, by relaxing across the frame (_relax_hydro)."""
         win = self._window(parent, n.parent_rect())
         jpos, ipos = self._positions(n.patch.rect, win, parent, False, False)
-        jj, ii, _ = self._frame_cells(n)
         out = {}
         for name in HYDRO:
             src, dst = getattr(parent.state, name, None), getattr(n.patch.state, name, None)
@@ -1944,7 +1970,8 @@ class Nests:
             if bn:                                       # the full value, less the parent's own base
                 s = (src + getattr(nst, bn))[..., b0:b0 + NJ * r, a0:a0 + NI * r]
                 blk = s.reshape(s.shape[:-2] + (NJ, r, NI, r)).mean(axis=(-3, -1))
-                dst[..., J0:J0 + NJ, I0:I0 + NI] = (blk - getattr(pst, bn)[..., J0:J0 + NJ, I0:I0 + NI]).astype(dst.dtype)
+                blk = blk - getattr(pst, bn)[..., J0:J0 + NJ, I0:I0 + NI]
+                dst[..., J0:J0 + NJ, I0:I0 + NI] = blk.astype(dst.dtype, copy=False)
                 continue
             if name == "u":                              # parent faces I0..I0+NI: the nest faces on them, mean along y
                 s = src[:, b0:b0 + NJ * r, a0:a0 + NI * r + 1:r]
@@ -1956,7 +1983,7 @@ class Nests:
                 s = src[..., b0:b0 + NJ * r, a0:a0 + NI * r]
                 lead = s.shape[:-2]
                 blk = s.reshape(lead + (NJ, r, NI, r)).mean(axis=(-3, -1))
-                dst[..., J0:J0 + NJ, I0:I0 + NI] = blk.astype(dst.dtype)
+                dst[..., J0:J0 + NJ, I0:I0 + NI] = blk.astype(dst.dtype, copy=False)
         update_diagnostics(pst)
 
     def _feedback_levels(self, n: Nest, parent: Patch, I0: int, J0: int, NI: int, NJ: int, a0: int, b0: int) -> None:
@@ -1976,12 +2003,12 @@ class Nests:
             if name == "u":
                 s = src[:, jb, a0:a0 + NI * r + 1:r]
                 blk = s.reshape(s.shape[0], NJ, r, NI + 1).mean(axis=2)
-                dst[:, J0:J0 + NJ, I0:I0 + NI + 1] = vm.down(blk).astype(dst.dtype)
+                dst[:, J0:J0 + NJ, I0:I0 + NI + 1] = vm.down(blk).astype(dst.dtype, copy=False)
                 continue
             if name == "v":
                 s = src[:, b0:b0 + NJ * r + 1:r, ib]
                 blk = s.reshape(s.shape[0], NJ + 1, NI, r).mean(axis=3)
-                dst[:, J0:J0 + NJ + 1, I0:I0 + NI] = vm.down(blk).astype(dst.dtype)
+                dst[:, J0:J0 + NJ + 1, I0:I0 + NI] = vm.down(blk).astype(dst.dtype, copy=False)
                 continue
             s = src[..., jb, ib]
             if full:
@@ -1991,7 +2018,7 @@ class Nests:
                 blk = vm.down(blk)
             if full:
                 blk = blk - _base_part(pst, name, J0, J0 + NJ, I0, I0 + NI)
-            dst[..., J0:J0 + NJ, I0:I0 + NI] = blk.astype(dst.dtype)
+            dst[..., J0:J0 + NJ, I0:I0 + NI] = blk.astype(dst.dtype, copy=False)
         update_diagnostics(pst)
 
     # ---------------------------------------------------------------- health, status

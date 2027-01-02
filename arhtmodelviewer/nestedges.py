@@ -21,6 +21,7 @@ log = logging.getLogger(__name__)
 SIDES = ("west", "east", "south", "north")
 ON_DEVICE = True            # (False: gpuwm's host route; set so when gpuwm is not laid out as this expects)
 _FILL = None
+_PACK = None
 # what gpuwm's host-side copy of the tables holds: only its shapes are read once they are on the GPU, and a NaN shows
 # at once if that ever changes
 _UNREAD = np.frombuffer(np.float64(math.nan).tobytes(), dtype=np.float64).reshape(())
@@ -37,6 +38,30 @@ class Strips:
     def to_host(self) -> dict:
         """{side: {field: float64 host array}}, as gpuwm's extract_lateral_side gives them."""
         return split(self.flat.astype(np.float64).get(), self.layout)
+
+
+def pack(pieces, layout) -> Strips:
+    """Copy each field's four strided views straight into the flat buffer in SIDES order."""
+    global _PACK
+    import cupy as cp
+    if _PACK is None:
+        _PACK = cp.ElementwiseKernel(
+            "raw float32 west, raw float32 east, raw float32 south, raw float32 north", "float32 out",
+            """
+            const ptrdiff_t we = west.size(), sn = south.size();
+            if (i < we) out = west[i];
+            else if (i < 2 * we) out = east[i - we];
+            else if (i < 2 * we + sn) out = south[i - 2 * we];
+            else out = north[i - 2 * we - sn];
+            """, "atmos_nest_pack")
+    flat = cp.empty(sum(q.size for q in pieces), dtype=cp.float32)
+    off = 0
+    for k in range(0, len(pieces), 4):
+        west, east, south, north = pieces[k:k + 4]
+        end = off + 2 * (west.size + south.size)
+        _PACK(west, east, south, north, flat[off:end])
+        off = end
+    return Strips(flat, layout)
 
 
 def split(flat, layout) -> dict:

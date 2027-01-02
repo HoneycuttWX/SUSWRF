@@ -1032,6 +1032,8 @@ def apply_wind_hold(patch, dt: float) -> None:
         w2, H = up(am["u"][0]), up(am["u"][1])
         tgt = {n: (lambda k, n=n: up(maps[n][:k])) for n in ("u", "v")}
     else:
+        if getattr(env.airmass, "texture_only", False):
+            return                      # wnudge is identically zero: avoid a device reduction and sync
         w2, H, du, dv = maps[8], maps[6], maps[4], maps[5]
         from .boundaries import prof
         zz = cp.asarray(zh, dtype=cp.float32)[:, None, None]

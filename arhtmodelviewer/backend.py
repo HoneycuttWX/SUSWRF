@@ -25,6 +25,19 @@ ENV = "ARHTMODELVIEWER_BACKEND"
 CHOICES = ("auto", "cuda", "cpu")
 NAME: str | None = None          # the active backend once activate() ran
 
+FAST_ENV = "ARHTMODELVIEWER_FAST_STEP"      # 0: ArWen's ordinary kernels, as before its fused ones were used
+# ArWen's fused and reused kernels for the same WRF equations: results move by float32 rounding only.  Each by its own
+# name, never by GPUWM_FAST_DEFAULTS, which also swaps in ArWen's corrections to WRF's physics (Thompson's limiter and
+# melting, the land's heat flux, Noah's snow).  Left out: GPUWM_THOMPSON_F32 skips microtweaks.py with mp 28, and
+# GPUWM_DYCORE_FAST_SLOW moved a column by 100 times the rounding of the others.
+FAST_STEP = {
+    "ARWEN_PLUS": "1", "ARWEN_PLUS_TEMPO": "0", "ARWEN_PLUS_MYNN": "0", "ARWEN_PLUS_LAND": "0",
+    "GPUWM_DYCORE_FAST_ACOUSTIC": "1", "GPUWM_DYCORE_FAST_ADVECTION": "1", "GPUWM_DYCORE_FAST_DEFORMATION": "1",
+    "GPUWM_RRTMG_FAST": "1", "GPUWM_REGIONAL_DYCORE_FAST": "1", "GPUWM_REGIONAL_YSU_REUSE": "1",
+    "GPUWM_REGIONAL_MYNN_SCRATCH": "1", "GPUWM_REGIONAL_PHY_PREP_REUSE": "1", "GPUWM_REGIONAL_FAST_LIBM": "1",
+    "GPUWM_REGIONAL_LES_FAST_LIBM": "1",
+}
+
 
 def _nvidia_driver() -> bool:
     if os.name == "nt":
@@ -80,7 +93,15 @@ def activate(requested: str | None = None) -> str:
     os.environ[ENV] = name                 # child processes (the server's engine) follow
     if name == "cuda" and _rocm():
         hip_compat()
+    elif fast_step():
+        for key, value in FAST_STEP.items():
+            os.environ.setdefault(key, value)
     return name
+
+
+def fast_step() -> bool:
+    """Whether the model steps with ArWen's fused kernels: on an NVIDIA GPU, unless FAST_ENV is 0."""
+    return NAME == "cuda" and not _rocm() and os.environ.get(FAST_ENV, "").strip() != "0"
 
 
 # NVRTC's fast-math flag, which ArWen's AMD backend passes on as it is; it translates the other options itself

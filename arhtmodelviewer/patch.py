@@ -438,8 +438,10 @@ class Patch:
             self.am_maps = am.patch_targets(self.rect, t)
             self.am_time = t
             return
-        X, Y = self.env.ground_xy(self.rect, t=t)
-        self.am_maps = cp.asarray(am.stack(am.maps(X, Y, t)))
+        # The texture's kx * Xs and ky * Ys need just one row and one column per mode.
+        sparse = am.texture_only
+        X, Y = self.env.ground_xy(self.rect, t=t, sparse=sparse)
+        self.am_maps = cp.asarray(am.texture_stack(X, Y, t) if sparse else am.stack(am.maps(X, Y, t)))
         self.am_time = t
 
     @classmethod

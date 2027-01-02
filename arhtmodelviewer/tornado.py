@@ -911,24 +911,27 @@ def vortex(patch, x: float, y: float, radius: float, gaussian_sigma: float | Non
     sig = float(gaussian_sigma) if gaussian_sigma is not None else max(2.2, min(6.5, 90.0 / max(dx, 1.0)))
     zeta = cnd.gaussian_filter(zeta_raw, sigma=sig, mode="nearest")
     ny, nx = zeta.shape
-    jj, ii = cp.mgrid[0:ny, 0:nx]
-    X = x0 + (ii + 0.5) * dx
-    Y = y0 + (jj + 0.5) * dx
-    edge = 8
-    inner = (ii >= edge) & (ii < nx - edge) & (jj >= edge) & (jj < ny - edge)
+    # Cache only local offsets and the rim mask. The patch's world origin can move every step.
+    grid = getattr(patch, "_vortex_grid", None)
+    if grid is None or grid[0] != (ny, nx, dx):
+        jj, ii = cp.mgrid[0:ny, 0:nx]
+        edge = 8
+        inner = (ii >= edge) & (ii < nx - edge) & (jj >= edge) & (jj < ny - edge)
+        patch._vortex_grid = grid = ((ny, nx, dx), (ii + 0.5) * dx, (jj + 0.5) * dx, inner)
+    _, local_x, local_y, inner = grid
+    X, Y = x0 + local_x, y0 + local_y
     look = inner & ((X - x) ** 2 + (Y - y) ** 2 <= radius ** 2)
     if not bool(look.any()):
         return None
     k = int(cp.argmax(cp.where(look, zeta, -cp.inf)))
     j, i = divmod(k, nx)
-    peak_x, peak_y, zmax = float(X[j, i]), float(Y[j, i]), float(zeta[j, i])
+    peak_x, peak_y, zmax = cp.asnumpy(cp.stack([X[j, i], Y[j, i], zeta[j, i]])).tolist()
     # Average center (Gaussian-smoothed vorticity centroid) of the vortmax cluster
     core_r = max(4.0 * dx, min(360.0, 0.4 * radius))
     cluster = look & ((X - peak_x) ** 2 + (Y - peak_y) ** 2 <= core_r ** 2) & (zeta >= 0.55 * zmax) & (zeta > 0)
     w_sum = float(cp.where(cluster, zeta, 0.0).sum())
     if w_sum > 1e-6:
-        zx = float(cp.where(cluster, zeta * X, 0.0).sum() / w_sum)
-        zy = float(cp.where(cluster, zeta * Y, 0.0).sum() / w_sum)
+        zx, zy = cp.asnumpy(cp.stack([cp.where(cluster, zeta * a, 0.0).sum() / w_sum for a in (X, Y)])).tolist()
     else:
         zx, zy = peak_x, peak_y
     near = inner & ((X - zx) ** 2 + (Y - zy) ** 2 <= NEAR ** 2)
@@ -937,11 +940,12 @@ def vortex(patch, x: float, y: float, radius: float, gaussian_sigma: float | Non
     pp_s = cnd.gaussian_filter(pp, sigma=max(1.5, sig * 0.7), mode="nearest")
     k2 = int(cp.argmin(cp.where(near, pp_s, cp.inf)))
     j2, i2 = divmod(k2, nx)
-    px, py = 0.75 * zx + 0.25 * float(X[j2, i2]), 0.75 * zy + 0.25 * float(Y[j2, i2])
     mx, my = env.motion
     speed = cp.sqrt((uc[0] + mx) ** 2 + (vc[0] + my) ** 2)
-    vmax = float(cp.where(near, speed, 0.0).max())
-    return zx, zy, zmax, px, py, float(pp[j2, i2]) / 100.0, vmax
+    vmax = cp.where(near, speed, 0.0).max()
+    sx, sy, dp, vmax = cp.asnumpy(cp.stack([X[j2, i2], Y[j2, i2], pp[j2, i2], vmax])).tolist()
+    px, py = 0.75 * zx + 0.25 * sx, 0.75 * zy + 0.25 * sy
+    return zx, zy, zmax, px, py, dp / 100.0, vmax
 
 
 def _window(p, x: float, y: float, reach: float, pad: int):
@@ -1076,14 +1080,22 @@ def winds(patches, X, Y, Z, motion):
         sel = left & (gi >= 1.0) & (gi <= nx - 1.0) & (gj >= 1.0) & (gj <= ny - 1.0)
         if not sel.any():
             continue
-        # one upload and one download a grid: mass-level k, w-level k, j, i (u on x faces, v on y faces)
-        c = cp.asarray(np.stack([_levels_frac(Z[sel], env.z_h), _levels_frac(Z[sel], env.z_w), gj[sel], gi[sel]]),
-                       dtype=cp.float32)
-        km, kw, j, i = c[0], c[1], c[2], c[3]
-        u = cnd.map_coordinates(st.u, cp.stack([km, j - 0.5, i]), order=1, mode="nearest")
-        v = cnd.map_coordinates(st.v, cp.stack([km, j, i - 0.5]), order=1, mode="nearest")
-        w = cnd.map_coordinates(st.w, cp.stack([kw, j - 0.5, i - 0.5]), order=1, mode="nearest")
-        got = cp.asnumpy(cp.stack([u, v, w]))
+        # Assemble the three small coordinate tables before upload. Round to float32 BEFORE
+        # subtracting the half cell, just as when the stagger was applied on the device.
+        z = Z[sel]
+        km, kw = _levels_frac(z, env.z_h), _levels_frac(z, env.z_w)
+        j, i = gj[sel].astype(np.float32), gi[sel].astype(np.float32)
+        jc, ic = j - np.float32(0.5), i - np.float32(0.5)
+        c = cp.asarray(np.array([[km, jc, i], [km, j, ic], [kw, jc, ic]], dtype=np.float32))
+        winds_here = (st.u, st.v, st.w)
+        if st.u.dtype == st.v.dtype == st.w.dtype:
+            samples = cp.empty((3, len(z)), dtype=st.u.dtype)
+            for k, wind in enumerate(winds_here):
+                cnd.map_coordinates(wind, c[k], output=samples[k], order=1, mode="nearest")
+        else:
+            samples = cp.stack([cnd.map_coordinates(wind, c[k], order=1, mode="nearest")
+                                for k, wind in enumerate(winds_here)])
+        got = cp.asnumpy(samples)
         out[0, sel] = got[0] + motion[0]
         out[1, sel] = got[1] + motion[1]
         out[2, sel] = got[2]
