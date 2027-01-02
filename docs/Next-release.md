@@ -1,6 +1,6 @@
 <!-- Goes to the top of CHANGELOG.md with the version number. Its first line must stay a version: update.py reads it. -->
 
-# Not released yet | Clear messages when the graphics are slow to start or fail
+# Not released yet | Clear graphics messages, and fixes for lightning and Mac resolution
 
 ### Chase mode's start
 
