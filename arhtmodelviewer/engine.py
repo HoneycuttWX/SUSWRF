@@ -1861,13 +1861,101 @@ class Engine:
         self.note("nudger", f"nudger #{n.id}: {d / 1000:.0f} km from the storm's updraft already, push ended")
 
     def _start_rect(self, s: forcing.StormStart) -> Rect:
-        """Grid cells a storm start touches over its life (in the moving grid's frame)."""
-        dx = self.env.grid.dx
+        """Grid cells a storm start touches over its life (in the moving grid's frame).  A path too long for one
+        patch or domain (80 min of tendency nudging over a grid fixed to the ground: 120 km): those it touches from
+        now over the next ``lookahead`` s, or as much of that as fits, which manage follows.  Starts side by side on
+        such paths each got a patch of their own, centred mid-path."""
         dur = s.duration if s.kind in forcing.TIMED_KINDS else 0.0
-        t0, t1 = s.t0, s.t0 + dur
-        o0, o1 = self.env.offset_at(t0), self.env.offset_at(t1)
-        gx0, gy0 = s.x - o0[0], s.y - o0[1]
-        gx1, gy1 = s.x + s.vx * dur - o1[0], s.y + s.vy * dur - o1[1]
+        room = self._path_room()
+        rect = self._path_rect(s, 0.0, dur)
+        if room is None or (rect.nx <= room[0] and rect.ny <= room[1]):
+            return rect
+        now = min(max(self.t - s.t0, 0.0), dur)
+        ahead = min(self.opt.lookahead, dur - now)
+        here, rect = self._path_rect(s, now, now), self._path_rect(s, now, now + ahead)
+        fits = [(n - h - 2) / (r - h) for n, h, r in zip(room, (here.nx, here.ny), (rect.nx, rect.ny)) if r > max(n, h)]
+        if not fits:
+            return rect
+        return self._path_rect(s, now, now + max(min(fits), 0.0) * ahead)     # (2 cells: its edges round outward)
+
+    def _path_room(self):
+        """The widest (nx, ny) cells one patch or fixed domain can hold with the trigger distance round them and a
+        block to spare, or None without a size limit."""
+        cap = getattr(self, "cap", 0)
+        sides = [(cap, cap)] if cap else []
+        if getattr(self, "window_mode", False):
+            sides.append((self.win_nx, self.win_ny))
+        if getattr(self, "fixed", 0):
+            m = self._shape_margins() or (0, 0, 0, 0)
+            sides.append((self.fixed - m[0] - m[2], self.fixed_ny - m[1] - m[3]))
+        if not sides:
+            return None
+        spare = 2 * self.trigger + self.opt.block
+        return min(n for n, _ in sides) - spare, min(n for _, n in sides) - spare
+
+    def _pushes_now(self, p: Patch | None = None) -> list:
+        """Where each start whose path is too long for one patch is now (or will begin, or ended up to 10 min ago),
+        with the trigger distance round it.  With ``p``: those it keeps.  Of patches that overlap, only the one a
+        start is deepest inside keeps it: they all went after the same start, and left another behind."""
+        room, out = self._path_room(), []
+        for s in self.starts if room is not None else ():
+            dur = s.t1 - s.t0
+            whole = self._path_rect(s, 0.0, dur)
+            if self.t <= s.t1 + 600.0 and not s.waiting and (whole.nx > room[0] or whole.ny > room[1]):
+                now = min(max(self.t - s.t0, 0.0), dur)
+                here = self._path_rect(s, now, now)
+                if p is None or self._keeper(here, p) is p:
+                    out.append(here.expanded(self.trigger))
+        return out
+
+    def _keeper(self, here: Rect, p: Patch) -> Patch | None:
+        """The patch the middle of ``here`` is deepest inside; outside them all, ``p`` if it is within reach of it."""
+        i, j = here.i0 + here.nx // 2, here.j0 + here.ny // 2
+        depth = lambda q: min(i - q.rect.i0, q.rect.i1 - 1 - i, j - q.rect.j0, q.rect.j1 - 1 - j)
+        best = max(self.patches, key=depth, default=None)
+        if best is not None and depth(best) >= 0:
+            return best
+        return p if p.rect.intersects(here.expanded(self.trigger)) else None
+
+    def _pushes_hold(self, p: Patch) -> Rect | None:
+        """The starts _pushes_now gives in a patch with no deep updraft yet: the first, and each that still fits with
+        those before.  None: none."""
+        hold, room = None, self._path_room()
+        for r in self._pushes_now(p):
+            u = r if hold is None else hold.union(r)
+            if hold is None or (u.nx <= room[0] + 2 * self.trigger and u.ny <= room[1] + 2 * self.trigger):
+                hold = u
+        return hold
+
+    def _settling(self, p: Patch) -> bool:
+        """Whether a patch has only just moved (fixed_settle) and stays, no start on a long path near its edge."""
+        return self.t - p.moved_at < self.opt.fixed_settle and all(
+            p.rect.contains(r) for r in self._pushes_now(p))
+
+    def _cover_left_behind(self) -> None:
+        """A start still pushing that its patch at the size limit moved away from (to follow others that go another
+        way) gets a patch again, once: outside every patch its push does nothing.  Each time, and with room round it,
+        made patch after patch at small limits, where they all follow the strongest storm."""
+        if not self.cap:
+            return
+        dx, (ox, oy) = self.env.grid.dx, self.env.offset_at(self.t)
+        for s in self.starts:
+            if s.kind in forcing.TIMED_KINDS and s.t0 <= self.t < min(s.t1, s.left_at) and not s.waiting:
+                x, y = s.position(self.t)
+                here = Rect(int(math.floor((x - ox) / dx)), int(math.floor((y - oy) / dx)), 1, 1)
+                if not any(p.rect.contains(here) for p in self.patches):
+                    s.left_at = self.t
+                    # (not _ensure_covered: a start that waits for memory begins anew where it was placed)
+                    rect = self._start_rect(s)
+                    self._place(self._snap(rect.expanded(self.margin), self.min_side),
+                                reason=f"storm start #{s.id}, left behind", core=rect.expanded(self.trigger))
+
+    def _path_rect(self, s: forcing.StormStart, a: float, b: float) -> Rect:
+        """Grid cells a storm start touches from ``a`` to ``b`` s after it begins."""
+        dx = self.env.grid.dx
+        o0, o1 = self.env.offset_at(s.t0 + a), self.env.offset_at(s.t0 + b)
+        gx0, gy0 = s.x + s.vx * a - o0[0], s.y + s.vy * a - o0[1]
+        gx1, gy1 = s.x + s.vx * b - o1[0], s.y + s.vy * b - o1[1]
         rad = 3.0 * s.rmw if s.kind == "vortex" else s.radius      # a seed vortex: the domain centres on its core
         x0, x1 = min(gx0, gx1) - rad, max(gx0, gx1) + rad
         y0, y1 = min(gy0, gy1) - rad, max(gy0, gy1) + rad
@@ -2035,11 +2123,12 @@ class Engine:
 
     def _window_hold(self, boxes) -> Rect | None:
         """What the window keeps inside when its storms spread wider than it: its nests, then its strongest storm with
-        the trigger distance round it, each if it still fits with those before.  None: no nest and no deep updraft."""
+        the trigger distance round it, then the starts _pushes_now gives, each if it still fits with those before.
+        None: none of these."""
         b, hold = self.opt.block, None
         cores = [got for got in (self._updraft_core(p) for p, _ in boxes) if got is not None]
         storm = [max(cores, key=lambda g: g[0])[1].expanded(self.trigger)] if cores else []
-        for r in self._nest_rooms() + storm:
+        for r in self._nest_rooms() + storm + self._pushes_now():
             u = r if hold is None else hold.union(r)
             if hold is None or (u.nx <= self.win_nx - b and u.ny <= self.win_ny - b):
                 hold = u
@@ -2173,13 +2262,13 @@ class Engine:
     def _hold(self, p: Patch, box: Rect) -> Rect | None:
         """What a patch at its size limit keeps inside: its storms and the trigger distance
         around them, or, once they spread wider than the limit leaves room for, its strongest
-        storm (as the fixed-size domain does).  None: too spread out, no deep updraft to follow."""
+        storm (as the fixed-size domain does).  None: too spread out, no deep updraft or start to follow."""
         hold = box.expanded(self.trigger)
         room = self.cap - self.opt.block            # a block to spare, as in _follow_fixed
         if hold.nx <= room and hold.ny <= room:
             return hold
         core = self._main_updraft(p)
-        return None if core is None else core.expanded(self.trigger)
+        return self._pushes_hold(p) if core is None else core.expanded(self.trigger)
 
     def _strongest_hold(self, patches: list) -> Rect | None:
         """The strongest deep updraft of these patches with the trigger distance around it."""
@@ -2957,7 +3046,7 @@ class Engine:
                         continue
                     want, recentre = win, True
                 else:
-                    if not p.rect.contains(need) and self.t - p.moved_at < self.opt.fixed_settle:
+                    if not p.rect.contains(need) and self._settling(p):
                         continue
                     want = self._capped(want, need)
                 why = "following the storms at its size limit"
@@ -3014,6 +3103,7 @@ class Engine:
                 if self._commit(rect, [a] + touching, "storms meeting") is not None:
                     merged = True
                 break
+        self._cover_left_behind()
         self._retry_waiting()
 
     def _follow_fixed(self, p: Patch, box: Rect) -> None:
@@ -3037,9 +3127,10 @@ class Engine:
         # hop between two places every minute
         if hold.nx > self.fixed - b or hold.ny > self.fixed_ny - b:
             core = self._main_updraft(p)
-            if core is None:
+            keep = self._pushes_hold(p) if core is None else core.expanded(self.trigger)
+            if keep is None:
                 return                            # no deep updraft left to follow: stay
-            hold, why = self._shaped(core.expanded(self.trigger)), "following its strongest storm"
+            hold, why = self._shaped(keep), "following its strongest storm"
         ride = self._ride(p)
         if ride is not None:
             if ride != p.rect:
@@ -3052,7 +3143,7 @@ class Engine:
             if rect is not None:
                 self._commit(rect, [p], why)
             return
-        if p.rect.contains(hold) or self.t - p.moved_at < self.opt.fixed_settle:
+        if p.rect.contains(hold) or self._settling(p):
             return
         dx = self.env.grid.dx
         vx, vy = p.storm_velocity
@@ -3080,13 +3171,16 @@ class Engine:
         its own rectangle), or None when it should follow its storms instead -- no motion was asked for (the grid
         "Fixed to the ground" with the built-in core: domain_motion (0, 0) left the domain standing while its storm
         drove out of the edge, 2026-11-03), or riding it would leave the main storm within the trigger distance
-        of an edge (a storm moving off the set motion)."""
+        of an edge (a storm moving off the set motion) or a start on a long path (_pushes_now)."""
         dm = self.domain_motion
         if dm is None or (abs(dm[0]) < 0.05 and abs(dm[1]) < 0.05):
             return None
         win = self._drift_window(p) or p.rect
         core = self._main_updraft(p)
-        if core is not None and not win.contains(self._shaped(core.expanded(self.trigger))):
+        keep = self._pushes_now(p)
+        if core is not None:
+            keep.append(core.expanded(self.trigger))
+        if not all(win.contains(self._shaped(r)) for r in keep):
             return None
         if any(p.rect.intersects(r) and not win.contains(r) for r in self._nest_rooms()):
             return None                              # (nor leave its nests at an edge)
@@ -3308,6 +3402,8 @@ class Engine:
         if self._ref is not None:
             self._make_reference()
         for s in list(self.starts):
+            if s.left_at > t:
+                s.left_at = math.inf                # (the patch it got then is gone)
             if s.id in applied:
                 s.applied = applied[s.id]
                 continue

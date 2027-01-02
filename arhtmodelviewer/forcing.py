@@ -534,6 +534,7 @@ class StormStart:
     give_up: float = 0.0           # model time a waiting start placed by hand is dropped (engine.HAND_WAIT)
     retry_at: float = 0.0          # model time of the next try (0: never had to wait)
     hand: bool = False             # placed by the user: it keeps its whole push while it waits for memory
+    left_at: float = math.inf      # model time its patch left it behind and it got another (Engine._cover_left_behind)
     rmw: float = 0.0               # vortex: radius of maximum wind (m); radius = its outer radius, strength = vmax
     # a nudge's shape (thermal clusters, sim._thermal_cluster): stretched aspect : 1 along angle (rad), a lumpy
     # outline (lobes 0..0.5), leaning tilt_x / tilt_y m per m up, 3-D noise (0..1) roughening it, with its seed
