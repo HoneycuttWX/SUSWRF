@@ -3551,7 +3551,35 @@ const Render = (() => {
             [V, MERGE_FS], [ROAD_VS, ROAD_FS], [MESH_VS, MESH_FS], [CAR_VS, CAR_FS], [CARM_VS, CAR_FS], [DECAL_VS, DECAL_FS], [TREE_VS, MESH_FS], [PRECIP_VS, PRECIP_FS],
             [V, BLOOM_DOWN_FS], [V, BLOOM_UP_FS], [V, BLOOM_OUT_FS], [LAMP_VS, LAMP_FS], [BOLT_VS, BOLT_FS], [DEBRIS_VS, MESH_FS], [DUST_VS, DUST_FS], [V, STAR_FS], [PWR_VS, PWR_FS]];
   }
+  const DRIVER_STOPPED = 'the graphics driver stopped while the shaders were compiling. Close other programs that use the graphics card, or pause the run, then reload the page (F5).';
   async function prepare(canvas, o, say) {
+    // The driver can go away and come back between polls. Only during the start can we rebuild everything.
+    let losses = 0, restored, timer;
+    const lost = e => { e.preventDefault(); losses++; };
+    const stopped = () => losses || gl?.isContextLost();
+    const back = new Promise(r => { restored = r; });
+    canvas.addEventListener('webglcontextlost', lost);
+    canvas.addEventListener('webglcontextrestored', restored);
+    try {
+      for (let retry = false; ; retry = true) {
+        try {
+          const ok = await prepareOnce(canvas, retry ? { temporal: 'off' } : o, say, stopped);
+          if (!stopped()) return retry && ok ? 'recovered' : ok;
+        } catch (e) { if (!stopped()) throw e; }
+        if (retry) throw new Error(DRIVER_STOPPED);
+        const timeout = new Promise(r => { timer = setTimeout(r, 10000); });
+        if (!await Promise.race([back, timeout]) || losses > 1 || gl.isContextLost()) throw new Error(DRIVER_STOPPED);
+        losses = 0;
+        boot.on = false; boot.pool.clear(); boot.main = boot.log = null; boot.t0 = 0;
+        slabFs.clear(); decalTexs.clear(); tc = freshTemporal();
+      }
+    } finally {
+      clearTimeout(timer);
+      canvas.removeEventListener('webglcontextlost', lost);
+      canvas.removeEventListener('webglcontextrestored', restored);
+    }
+  }
+  async function prepareOnce(canvas, o, say, stopped) {
     if (!openGl(canvas)) return false;
     boot.on = true;
     const ext = gl.getExtension('KHR_parallel_shader_compile'), t0 = boot.t0 = Date.now(), log = boot.log = {};
@@ -3562,7 +3590,9 @@ const Render = (() => {
     // a draw really done: gl.finish() only flushes in Chromium, so a fence is asked after (without holding the page up)
     const drawn = async () => {
       const f = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); gl.flush();
-      if (f) { do await wait(30); while (!gl.isContextLost() && gl.getSyncParameter(f, gl.SYNC_STATUS) !== gl.SIGNALED); gl.deleteSync(f); }
+      if (!f) return;
+      do await wait(30); while (!stopped() && gl.getSyncParameter(f, gl.SYNC_STATUS) !== gl.SIGNALED);
+      if (!stopped()) gl.deleteSync(f);
     };
     const temporal = !!(o && o.temporal && o.temporal !== 'off' && tc.ok);
     let warm = false;                              // (their first draws done)
@@ -3583,15 +3613,17 @@ const Render = (() => {
     };
     let occDone = false;
     for (;;) {
-      if (gl.isContextLost()) break;
+      if (stopped()) return false;
       if (tell(false) && occDone) break;
       if (!ext) {                                  // (no way to ask without waiting: one waited for at a time)
         const h = need().find(x => !x.ok);
         await shown();
+        if (stopped()) return false;
         if (h) { gl.getProgramParameter(h.p, gl.LINK_STATUS); h.ok = true; }
       }
       if (temporal && tc.ok && !tc.ready && tcCompile(!ext)) {
         mark('temporalLinked'); tell(true); await shown();
+        if (stopped()) return false;
         tcWarm('init'); await drawn(); warm = true; mark('temporalWarm');
         continue;
       }
@@ -3603,7 +3635,7 @@ const Render = (() => {
       await wait(30);
     }
     mark('ready');
-    if (!main && !gl.isContextLost()) boot.main = start(L().VS, cloudSource());
+    if (!main && !stopped()) boot.main = start(L().VS, cloudSource());
     return true;
   }
   // the first draw of programs that write o[M], into M small targets (a failure here is init()'s to report)
@@ -3632,8 +3664,18 @@ const Render = (() => {
 
   function init(canvas) {
     const initOpts = arguments[1];                 // (3.4.8) {temporal: the saved setting}: prepare the temporal clouds now
-    if (!openGl(canvas)) return false;
-    hintedPrograms(initOpts);
+    try {
+      if (!openGl(canvas)) return false;
+      if (gl.isContextLost()) throw new Error(DRIVER_STOPPED);
+      hintedPrograms(initOpts);
+      initResources();
+      if (initOpts && initOpts.temporal && initOpts.temporal !== 'off' && tc.ok) tcPrepareNow('init');
+      nearReady();
+      if (!gl.isContextLost()) return true;
+    } catch (e) { if (!gl?.isContextLost()) throw e; }  // keep a live shader's own log
+    throw new Error(DRIVER_STOPPED);
+  }
+  function initResources() {
     nearStart();                                   // (3.4.11) debris close by
     // (3.4.11: temporal clouds ready: the main program, theirs only for a photo or a fallback, comes from the background)
     cloudProg = boot.on && tc.ready ? null : program(L().VS, cloudSource());
@@ -3719,11 +3761,6 @@ const Render = (() => {
     roads.buf = gl.createBuffer(); roads.vao = gl.createVertexArray();
     Land.init(gl, () => {});
     Land.setTrees(false);                          // no trees in chase mode (yet)
-    // (3.4.8 fix round 4) the temporal clouds saved on: compiled and warmed up here, under the loading screen (no hint:
-    // nothing more than 3.4.7's init)
-    if (initOpts && initOpts.temporal && initOpts.temporal !== 'off' && tc.ok) tcPrepareNow('init');
-    nearReady();
-    return true;
   }
 
   // ---------------------------------------------------------------- the volume
@@ -6267,9 +6304,11 @@ ${pass === 'near' ? `    float th = float[7](0.02, 0.05, 0.02, 0.012, 0.17, 0.4,
   // missing, a compile error or an error during a frame: the 3.4.7 pass (cloudProg), as with view.temporal 'off'.
   // tc: ok (usable), why (not), ctx / state (CloudTemporal's), lo / surf (the programs), n (frames), prev (last temporal
   // frame's camera, volume and mix bookkeeping, for the resets and the motion), q (the split timer queries), stats.
-  const tc = { ok: false, why: 'not initialised', ctx: null, state: null, lo: null, surf: null, n: 0, last: -2, req: null,
+  const freshTemporal = () => ({ ok: false, why: 'not initialised', ctx: null, state: null, lo: null, surf: null, n: 0, last: -2, req: null,
                prev: null, q: null, cloudMs: 0, resolveMs: 0, resets: 0, reasons: [], stats: null,
-               nestAge: [0, 0, 0, 0], nestOld: [null, null, null, null], flashK: 0, pwN: 0 };
+               nestAge: [0, 0, 0, 0], nestOld: [null, null, null, null], flashK: 0, pwN: 0 });
+  let tc = freshTemporal();
+  function tcLost() { tc.req = 'context'; tc.prev = null; }
   const TC_GAP_MS = 500;            // ms between temporal frames (and 4x the usual): a hidden tab, a stall
   const TC_FOV = 0.10;              // a fov step this large in a frame (a cut, not the eased zoom: prevVP reprojects that)
   // (fix round 3) init only checks what is cheap: the programs (two cloud-sized ones here, cloudtemporal.js's resolve and
@@ -6283,7 +6322,7 @@ ${pass === 'near' ? `    float th = float[7](0.02, 0.05, 0.02, 0.012, 0.17, 0.4,
       const units = gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS);
       if (!(units >= 16)) { tc.why = `${units} texture units`; return; }
       tc.ok = true; tc.ready = false; tc.job = null; tc.why = 'not compiled';
-      cv.addEventListener('webglcontextlost', () => { tc.req = 'context'; tc.prev = null; });
+      cv.addEventListener('webglcontextlost', tcLost);
     } catch (e) {
       tc.ok = false; tc.lo = tc.surf = null; tc.why = String(e && e.message || e).slice(0, 200);
       console.warn('chase temporal clouds off:', tc.why);
@@ -6331,7 +6370,7 @@ ${pass === 'near' ? `    float th = float[7](0.02, 0.05, 0.02, 0.012, 0.17, 0.4,
       if (!force && ext && !(gl.getProgramParameter(j.lo.p, ext.COMPLETION_STATUS_KHR) && gl.getProgramParameter(j.surf.p, ext.COMPLETION_STATUS_KHR))) return false;
       let ctx = j.ctx ? j.ctx.poll() : CT.create(gl);
       // (force: waited for, up to 60 s of the wall clock)
-      if (force && !ctx) { for (const t0 = Date.now(); !(ctx = j.ctx.poll()) && Date.now() - t0 < 60000;); ctx = ctx || CT.create(gl); }
+      if (force && !ctx) { for (const t0 = Date.now(); !gl.isContextLost() && !(ctx = j.ctx.poll()) && Date.now() - t0 < 60000;); ctx = ctx || CT.create(gl); }
       if (!ctx) return false;                        // (cloudtemporal.js's still compiling)
       if (ctx.supported === false) throw new Error(ctx.reason || 'unsupported');
       tc.lo = programFinish(j.lo); tc.surf = programFinish(j.surf);

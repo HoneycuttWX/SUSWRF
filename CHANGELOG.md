@@ -1,3 +1,9 @@
+# Unreleased
+
+### Chase mode's start
+
+- **If the graphics driver stops while chase mode starts,** chase mode tries once more with Temporal clouds Off. You can turn them back on in Settings.
+
 # 3.5.4.14 | New microphysics, anticyclonic tornadoes, and several vortex cores
 
 ### Microphysics

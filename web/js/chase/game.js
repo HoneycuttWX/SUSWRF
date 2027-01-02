@@ -3530,14 +3530,22 @@ const Chase = (() => {
     else st.vis.cloudScale = String(st.vis.cloudScale);
     st.vis.temporalDiag = st.vis.temporalDiag === true || st.vis.temporalDiag === 'on' || st.vis.temporalDiag === 'true';
     st.vis.temporalDebug = 'off';
-    // (3.4.11) the shaders made side by side with their count on the start panel, then the rest of the page. What
-    // prepare() cannot do, Render.init does as before and says why it failed
+    // (3.4.11) the shaders made side by side with their count on the start panel, then the rest of the page
     // (the page's own buttons work meanwhile, and if the 3-D view cannot start at all: only Drive waits for the shaders)
     $('go').disabled = true;
     bindPage();
     if (typeof Render.prepare !== 'function') { begin(); return; }
-    const went = shaderProgress();
-    Render.prepare($('view'), { temporal: st.vis.temporal }, went).catch(e => console.warn('chase start:', e)).then(() => { went(null); begin(); });
+    const went = shaderProgress(), temporal = st.vis.temporal;
+    Render.prepare($('view'), { temporal }, went).then(result => {
+      went(null);
+      if (result === 'recovered' && st.decalImg) Render.setDecal(st.decalImg);   // (its picture went with the old context)
+      if (result === 'recovered' && temporal !== 'off') {
+        // (and not by themselves on a slow card: the same stall in the middle of a drive)
+        st.vis.temporal = st.vis.temporalAuto = 'off'; showVis(); saveVis();
+        $('startMsg').textContent = 'The graphics driver stopped while preparing Temporal clouds, so they are now Off. You can turn them on again in Settings.';
+      }
+      begin(result === 'recovered' ? 'off' : st.vis.temporal);
+    }, e => { went(null); $('startMsg').textContent = 'WebGL: ' + e.message; });
   }
   // "Compiling shaders: 27 of 31 ready (12 s)": programs really done, of those the start waits for. still: one is being
   // made in the graphics driver's own thread, when the page cannot be redrawn
@@ -3557,8 +3565,8 @@ const Chase = (() => {
       n = a; m = b; still = c; show();
     };
   }
-  function begin() {
-    try { if (!Render.init($('view'), { temporal: st.vis.temporal })) { $('startMsg').textContent = 'This browser has no WebGL2.'; return; } }
+  function begin(temporal = st.vis.temporal) {
+    try { if (!Render.init($('view'), { temporal })) { $('startMsg').textContent = 'This browser has no WebGL2.'; return; } }
     catch (e) { $('startMsg').textContent = 'WebGL: ' + e.message; return; }
     // 3.4.8: the tab back in front (rAF stopped while hidden), and the GPU driver resetting WebGL: no temporal cloud
     // history across either. render.js cannot rebuild its textures and programs after a restore (nor could 3.4.7), so
@@ -3588,6 +3596,7 @@ const Chase = (() => {
     perfInit();
     $('go').disabled = false;
   }
+  function saveVis() { presetSync(); try { localStorage.setItem('chase.vis', JSON.stringify(st.vis)); } catch (e) { /* private */ } }
   // The page's buttons, menu, settings and keys: nothing here needs the 3-D view to be ready
   function bindPage() {
     bindDecalAndSpeed();
@@ -3801,7 +3810,7 @@ const Chase = (() => {
         if (k === 'temporal') el.options[0].textContent = st.vis.temporal === 'off' && temporalMode() !== 'off' ? 'Off (Balanced now: slow GPU)' : 'Off (native clouds)';
       }
     };
-    const save = () => { presetSync(); try { localStorage.setItem('chase.vis', JSON.stringify(st.vis)); } catch (e) { /* private */ } };
+    const save = saveVis;
     for (const el of els) el.oninput = el.onchange = () => {
       const k = el.dataset.k, num = typeof VIS0[k] === 'number', was = st.vis[k];
       st.vis[k] = el.type === 'checkbox' ? el.checked : num ? Number(el.value) : el.value;
