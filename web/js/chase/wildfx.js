@@ -689,7 +689,7 @@ const WildFx = (() => {
     }
     gl.disable(gl.BLEND);
   }
-  return { ground, over, letGo, _src: { V, GROUND, FOG, OCC, LIT, SHADE, MARCH, UP, BV, BF }, _smoke: K, _billboards: billboards, failed: () => failed || noFlames };
+  return { ground, over, letGo, make, veil: { SRC: VEIL, set: veilU }, _src: { V, GROUND, FOG, OCC, LIT, SHADE, MARCH, UP, BV, BF }, _smoke: K, _billboards: billboards, failed: () => failed || noFlames };
 })();
 if (typeof window !== 'undefined') window.WildFx = WildFx;
 if (typeof module !== 'undefined') module.exports = WildFx;

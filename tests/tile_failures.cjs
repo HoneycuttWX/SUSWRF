@@ -80,7 +80,7 @@ const kinds = posts => posts.map(p => p.type + (p.ok === false ? ' failed' : '')
       const performance = { now: () => P.now }, console = { warn() {} }, worker = { postMessage: m => P.sent.push(m) }, tiles = new Map();
       const FAR_RADIUS = 1, FULL_RADIUS = 1, MAX_IN_FLIGHT = 99, MAX_PHOTOS = 2, TILE_SIZE = 1990, IMG = {}, tileUrl = 'u', blankWeights = null;
       let reqId = 0, inFlight = 0, photoBusy = 0, lastTile, detailDirty;
-      const tileAt = () => [0, 0], tileOrigin = () => [0, 0], disposeTile = () => {}, landmarksForTile = () => null;
+      const tileAt = () => [0, 0], tileOrigin = () => [0, 0], fineU = () => ({}), disposeTile = () => {}, landmarksForTile = () => null;
       const applyTerrain = (t, d) => { t.loading = false; t.lod = d.lod; }, applyBuildings = () => {}, applyImagery = t => { t.photoAt = t.photoTries = 0; P.photos++; };
       ${code}
       return { step(ms) { P.now += ms; P.sent.length = 0; updateTiles(0, 0); return P.sent.slice(); },

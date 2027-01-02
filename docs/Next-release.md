@@ -21,6 +21,11 @@
 
 - **Turning no longer means sliding:** **A** and **D** used to turn the wheels far past what the tyres hold, so every turn at speed was a skid. They now steer as far as the tyres grip, on any road and with every car. Cars corner as hard as before at the same speed, but a skid no longer slows them down, so brake before a tight turn. The handbrake still slides the car, parking keeps the full steering, and gamepads steer as before.
 
+### The detailed map
+
+- **Power lines no longer break into dashes:** far wires are much thinner than a pixel and showed only in some of them. They are now smooth, unbroken lines that get fainter with distance, with the sky or the storm showing through. Fence wire too.
+- **Road and soil textures no longer swim:** far from where the page first loaded the map, such as after a host restarts hundreds of miles away, the grain of roads, dirt and grass moved about under the painted lines. It now stays put.
+
 ### Lightning at night
 
 - **No more line through the clouds at the horizon:** with temporal clouds on, a flash showed the horizon as a thin straight line through the whole storm, most of all as its glow faded. The cloud's edges kept a thin lit rim for a moment too. Both are gone, and the glow now ends when the flash does.

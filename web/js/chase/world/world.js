@@ -341,12 +341,30 @@ function dataTexture(data, size, srgb, mips) {
 }
 const blankWeights = dataTexture(new Uint8Array(4), 1, false, false);
 
-const GROUND_VERT_HEAD = /* glsl */`
+// Where a pixel is on its textures.  Its place on the map (vWorldP) is a number of kilometres with some seven digits: 30 km
+// from where the map was first loaded it moves by centimetres with every small move of the camera, and the 2 mm grain of
+// road and soil swam under the markings, which go by the road's own edge.  So it is kept in three parts: the tile's corner
+// and the camera in the tile, the same for every pixel (off by a hair, but all alike), and the pixel from the camera.
+// (The camera's place in the tile is worked out here, each draw: a shader compiler is free to reorder the sum, and Metal's did)
+const fineU = (ox, oz) => ({ uFineT: { value: new THREE.Vector3(ox, 0, oz) }, uFineC: { value: new THREE.Vector3() } });
+const FINE_VERT = 'uniform vec3 uFineC; varying vec3 vFineR;\n';
+const FINE_SET = 'vFineR = position - uFineC;\n';
+const FINE_FRAG = /* glsl */`
+  uniform vec3 uFineT, uFineC; varying vec3 vFineR;
+  struct Fine { vec2 t, c, r; };
+  vec2 fineUv(Fine p, float s) { return fract(p.t / s) + fract(p.c / s) + p.r / s; }      // the place / s, less whole turns
+  Fine fineTurn(mat2 m, Fine p) { return Fine(m * p.t, m * p.c, m * p.r); }
+  Fine fineXZ() { return Fine(uFineT.xz, uFineC.xz, vFineR.xz); }
+  Fine fineZX() { return Fine(uFineT.zx, uFineC.zx, vFineR.zx); }
+  Fine fineZY() { return Fine(uFineT.zy, uFineC.zy, vFineR.zy); }
+  Fine fineXY() { return Fine(uFineT.xy, uFineC.xy, vFineR.xy); }
+`;
+const GROUND_VERT_HEAD = FINE_VERT + /* glsl */`
   uniform float uTileSize;
   varying vec3 vWorldP;
   varying vec2 vTileUv;
 `;
-const GROUND_FRAG_HEAD = /* glsl */`
+const GROUND_FRAG_HEAD = FINE_FRAG + /* glsl */`
   uniform sampler2D uPhoto, uWA, uWB, uWC;
   uniform mediump sampler2DArray uDetail, uDetailN;
   uniform vec3 uMean[10];
@@ -364,26 +382,26 @@ const GROUND_FRAG_HEAD = /* glsl */`
   // (gDx, gDy: how far a pixel reaches on the ground, taken before the loops over the classes.  Inside a loop that
   // continues or breaks, Direct3D has no derivatives: every read took the sharpest level and the ground sparkled)
   vec3 gDx, gDy;
-  vec3 planar(int i, vec2 p, vec2 dx, vec2 dy) {
+  vec3 planar(int i, Fine p, vec2 dx, vec2 dy) {
     float s = uScale[i], s2 = s * 3.3;
-    vec3 a = textureGrad(uDetail, vec3(p / s, float(i)), dx / s, dy / s).rgb;
-    vec3 b = textureGrad(uDetail, vec3(ROT * p / s2 + 0.37, float(i)), ROT * dx / s2, ROT * dy / s2).rgb;
+    vec3 a = textureGrad(uDetail, vec3(fineUv(p, s), float(i)), dx / s, dy / s).rgb;
+    vec3 b = textureGrad(uDetail, vec3(fineUv(fineTurn(ROT, p), s2) + 0.37, float(i)), ROT * dx / s2, ROT * dy / s2).rgb;
     return mix(a, b, 0.35);
   }
   // triplanar on slopes so hillsides get the same sharp detail instead of stretched smears
   vec3 detailTex(int i) {
-    if (gTri.y > 0.97) return planar(i, vWorldP.xz, gDx.xz, gDy.xz);
+    if (gTri.y > 0.97) return planar(i, fineXZ(), gDx.xz, gDy.xz);
     vec3 c = vec3(0.0);
-    if (gTri.y > 0.01) c += gTri.y * planar(i, vWorldP.xz, gDx.xz, gDy.xz);
-    if (gTri.x > 0.01) c += gTri.x * planar(i, vWorldP.zy, gDx.zy, gDy.zy);
-    if (gTri.z > 0.01) c += gTri.z * planar(i, vWorldP.xy, gDx.xy, gDy.xy);
+    if (gTri.y > 0.01) c += gTri.y * planar(i, fineXZ(), gDx.xz, gDy.xz);
+    if (gTri.x > 0.01) c += gTri.x * planar(i, fineZY(), gDx.zy, gDy.zy);
+    if (gTri.z > 0.01) c += gTri.z * planar(i, fineXY(), gDx.xy, gDy.xy);
     return c;
   }
   // tangent-space normal (x = east, y = south) from the top-down projection
-  vec3 detailNor(int i, vec2 p, vec2 dx, vec2 dy) {
+  vec3 detailNor(int i, Fine p, vec2 dx, vec2 dy) {
     float s = uScale[i], s2 = s * 3.3;
-    vec3 a = textureGrad(uDetailN, vec3(p / s, float(i)), dx / s, dy / s).xyz * 2.0 - 1.0;
-    vec3 b = textureGrad(uDetailN, vec3(ROT * p / s2 + 0.37, float(i)), ROT * dx / s2, ROT * dy / s2).xyz * 2.0 - 1.0;
+    vec3 a = textureGrad(uDetailN, vec3(fineUv(p, s), float(i)), dx / s, dy / s).xyz * 2.0 - 1.0;
+    vec3 b = textureGrad(uDetailN, vec3(fineUv(fineTurn(ROT, p), s2) + 0.37, float(i)), ROT * dx / s2, ROT * dy / s2).xyz * 2.0 - 1.0;
     b.xy = transpose(ROT) * b.xy;
     return normalize(vec3(a.xy + b.xy * 0.5, a.z));
   }
@@ -393,8 +411,9 @@ const GROUND_FRAG_HEAD = /* glsl */`
   vec3 cropRatio(float ndviByte) {
     float ndvi = ndviByte * 2.0 - 1.0;
     float amt = clamp((ndvi - 0.15) / 0.5, 0.0, 1.0);
-    vec2 p = gAlongX ? vWorldP.xz : vWorldP.zx, dx = gAlongX ? gDx.xz : gDx.zx, dy = gAlongX ? gDy.xz : gDy.zx;
-    float rc = p.y / 0.76, ph = fract(rc);
+    Fine p = fineZX(); if (gAlongX) p = fineXZ();
+    vec2 dx = gAlongX ? gDx.xz : gDx.zx, dy = gAlongX ? gDy.xz : gDy.zx;
+    float ph = fract(fineUv(p, 0.76).y);
     float fw = (abs(dx.y) + abs(dy.y)) / 0.76;
     float fadeR = clamp(fw * 2.5 - 0.25, 0.0, 1.0);                 // ridges smaller than a pixel fade out (no moire)
     float ridge = mix(0.5 + 0.5 * cos((ph - 0.5) * 6.2831853), 0.5, fadeR);
@@ -403,15 +422,15 @@ const GROUND_FRAG_HEAD = /* glsl */`
     float aa = fw + 0.02;
     float mask = (1.0 - smoothstep(hw - aa, hw + aa, abs(ph - 0.5))) * on;
     vec3 soil = planar(2, p, dx, dy) * (0.78 + 0.4 * ridge);
-    vec3 plant = planar(1, p * 1.3, dx * 1.3, dy * 1.3);
+    vec3 plant = planar(1, Fine(p.t * 1.3, p.c * 1.3, p.r * 1.3), dx * 1.3, dy * 1.3);
     vec3 c = mix(soil, plant, mask);
     vec3 cm = mix(uMean[2] * 0.98, uMean[1], min(1.0, 2.0 * hw) * on);
     return c / max(cm, vec3(0.01));
   }
 `;
 const GROUND_FRAG_MAIN = /* glsl */`
-  gDx = dFdx(vWorldP); gDy = dFdy(vWorldP);
-  float camDist = distance(vWorldP, cameraPosition);
+  gDx = dFdx(vFineR); gDy = dFdy(vFineR);
+  float camDist = length(vFineR);
   // near the camera the tint comes from a blurred photo, so its ~2 m pixels never show; the CC0 texture
   // provides all the fine detail there. Further away the sharp photo takes over.
   float nearK = 1.0 - smoothstep(40.0, 260.0, camDist);
@@ -427,7 +446,7 @@ const GROUND_FRAG_MAIN = /* glsl */`
     vec2 cell = floor(vWorldP.xz / 400.0);
     gAlongX = mod(cell.x + cell.y * 3.0, 2.0) > 0.5;      // fields mostly follow the N-S / E-W survey grid
     // warp the class map a little with texture noise so boundaries look organic, not like grid cells
-    vec2 wn = texture(uDetail, vec3(vWorldP.xz / 11.0, 2.0)).rg / max(uMean[2].rg, vec2(0.01)) - 1.0;
+    vec2 wn = texture(uDetail, vec3(fineUv(fineXZ(), 11.0), 2.0)).rg / max(uMean[2].rg, vec2(0.01)) - 1.0;
     vec2 wuv = vTileUv + wn * (3.5 / uTileSize);
     vec4 wa = texture2D(uWA, wuv), wb = texture2D(uWB, wuv), wc = texture2D(uWC, wuv);
     gFurrow = 0.0;
@@ -461,7 +480,7 @@ const GROUND_FRAG_MAIN = /* glsl */`
       if (i != 7) {
         acc += w * r[i];
         if (i == 1 && gTri.y > 0.8) nacc += w * normalize(gAlongX ? vec3(0.0, -0.45 * gFurrow, 1.0) : vec3(-0.45 * gFurrow, 0.0, 1.0));
-        else if (uDetailNOn > 0.5) nacc += w * detailNor(i == 8 ? 7 : i > 8 ? i - 1 : i, vWorldP.xz, gDx.xz, gDy.xz);
+        else if (uDetailNOn > 0.5) nacc += w * detailNor(i == 8 ? 7 : i > 8 ? i - 1 : i, fineXZ(), gDx.xz, gDy.xz);
       } else {
         acc += w * vec3(1.0);
         nacc += w * vec3(0.0, 0.0, 1.0);
@@ -493,15 +512,15 @@ const GROUND_NORMAL = /* glsl */`
 `;
 
 /** Per-tile ground material: aerial photo far away, classified CC0 textures up close. */
-function groundMaterial(photoTex, waTex, wbTex, wcTex) {
+function groundMaterial(photoTex, waTex, wbTex, wcTex, fine) {
   const m = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0 });
-  const own = { uPhoto: { value: photoTex }, uWA: { value: waTex || blankWeights }, uWB: { value: wbTex || blankWeights }, uWC: { value: wcTex || blankWeights }, uHasClasses: { value: waTex ? 1 : 0 } };
-  m.customProgramCacheKey = () => 'ground-v9-wet';
+  const own = { ...fine, uPhoto: { value: photoTex }, uWA: { value: waTex || blankWeights }, uWB: { value: wbTex || blankWeights }, uWC: { value: wcTex || blankWeights }, uHasClasses: { value: waTex ? 1 : 0 } };
+  m.customProgramCacheKey = () => 'ground-v10-wet';
   m.onBeforeCompile = sh => {
     Object.assign(sh.uniforms, shared, own);
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\n' + GROUND_VERT_HEAD)
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\n vWorldP = (modelMatrix * vec4(position, 1.0)).xyz;\n vTileUv = position.xz / uTileSize;');
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\n' + FINE_SET + ' vWorldP = (modelMatrix * vec4(position, 1.0)).xyz;\n vTileUv = position.xz / uTileSize;');
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', '#include <common>\n' + GROUND_FRAG_HEAD)
       .replace('#include <map_fragment>', GROUND_FRAG_MAIN)
@@ -540,7 +559,7 @@ loadTextureArray(ROAD_SETS, 'nor_gl').then(({ tex }) => {
   roadShared.uRoadNOn.value = 1;
 }).catch(e => console.warn('road normals failed', e));
 
-const ROAD_VERT = /* glsl */`
+const ROAD_VERT = FINE_VERT + /* glsl */`
   uniform float uTileSize;
   attribute vec4 rd;   // across (m from left edge), along (m), width (m), marking fade
   attribute vec4 rs;   // surface, lanes, shoulder (m), style bits
@@ -549,7 +568,7 @@ const ROAD_VERT = /* glsl */`
   varying vec3 vWorldP;
   varying vec2 vTileUv;
 `;
-const ROAD_FRAG_HEAD = /* glsl */`
+const ROAD_FRAG_HEAD = FINE_FRAG + /* glsl */`
   uniform sampler2D uPhoto;
   uniform float uHasPhoto;
   uniform mediump sampler2DArray uRoadTex, uRoadN;
@@ -573,15 +592,15 @@ const ROAD_FRAG_MAIN = /* glsl */`
   vec3 rN = vec3(0.0, 0.0, 1.0);
   float rNs = 0.0;
   if (uRoadOn > 0.5) {
-    vec2 p = vWorldP.xz;
+    Fine p = fineXZ();
     float sc = uRoadScale[s];
-    vec3 a = texture(uRoadTex, vec3(p / sc, float(s))).rgb;
-    vec3 b = texture(uRoadTex, vec3(mat2(0.8, -0.6, 0.6, 0.8) * p / (sc * 3.1) + 0.21, float(s))).rgb;
+    vec3 a = texture(uRoadTex, vec3(fineUv(p, sc), float(s))).rgb;
+    vec3 b = texture(uRoadTex, vec3(fineUv(fineTurn(mat2(0.8, -0.6, 0.6, 0.8), p), sc * 3.1) + 0.21, float(s))).rgb;
     base = mix(a, b, 0.35);
     if (uRoadNOn > 0.5) {
-      vec3 na = texture(uRoadN, vec3(p / sc, float(s))).xyz * 2.0 - 1.0;
+      vec3 na = texture(uRoadN, vec3(fineUv(p, sc), float(s))).xyz * 2.0 - 1.0;
       rN = normalize(vec3(na.xy * 1.3, na.z));
-      rNs = 1.0 - smoothstep(60.0, 250.0, distance(vWorldP, cameraPosition));
+      rNs = 1.0 - smoothstep(60.0, 250.0, length(vFineR));
     }
   } else {
     base = s == 0 ? vec3(0.035) : s == 1 ? vec3(0.28, 0.24, 0.18) : vec3(0.2, 0.14, 0.08);
@@ -625,7 +644,7 @@ const ROAD_FRAG_MAIN = /* glsl */`
         white = max(white, lineAA(across - (c + float(i) * lw), 0.06, aw) * dashed(along));
       }
     }
-    float wear = 0.8 + 0.2 * smoothstep(0.2, 0.6, texture(uRoadTex, vec3(vWorldP.xz / 0.7, 0.0)).g * 4.0);
+    float wear = 0.8 + 0.2 * smoothstep(0.2, 0.6, texture(uRoadTex, vec3(fineUv(fineXZ(), 0.7), 0.0)).g * 4.0);
     base = mix(base, vec3(0.72), white * fade * wear);
     base = mix(base, vec3(0.72, 0.45, 0.04), yellow * fade * wear);
   }
@@ -659,7 +678,7 @@ const ROAD_FRAG_MAIN = /* glsl */`
   diffuseColor.rgb *= base;
 `;
 
-const VERGE_FRAG_HEAD = /* glsl */`
+const VERGE_FRAG_HEAD = FINE_FRAG + /* glsl */`
   uniform sampler2D uPhoto;
   uniform float uHasPhoto;
   uniform mediump sampler2DArray uDetail;
@@ -675,9 +694,9 @@ const VERGE_FRAG_MAIN = /* glsl */`
   vec3 col = uHasPhoto > 0.5 ? texture2D(uPhoto, vTileUv).rgb * 0.72 : vec3(0.2, 0.17, 0.13);
   float grit = 0.5;
   if (uDetailOn > 0.5) {
-    vec3 g = texture(uDetail, vec3(vWorldP.xz / uScale[5], 5.0)).rgb;
+    vec3 g = texture(uDetail, vec3(fineUv(fineXZ(), uScale[5]), 5.0)).rgb;
     col *= clamp(g / max(uMean[5], vec3(0.01)), 0.3, 2.2) * 0.9;
-    grit = texture(uDetail, vec3(vWorldP.xz / 0.9, 5.0)).g / max(uMean[5].g, 0.01) * 0.5;
+    grit = texture(uDetail, vec3(fineUv(fineXZ(), 0.9), 5.0)).g / max(uMean[5].g, 0.01) * 0.5;
   }
   // gravel edge that thins out into the ground, with a ragged outline
   float a = pow(1.0 - clamp(vVt, 0.0, 1.0), 1.3) * clamp(0.55 + 0.6 * grit, 0.0, 1.3);
@@ -689,10 +708,11 @@ const VERGE_FRAG_MAIN = /* glsl */`
 /** Per-tile road + verge materials; own.uPhoto / own.uHasPhoto follow the tile's aerial photo. */
 function roadMaterials(own) {
   const common = sh => sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+    ${FINE_SET}
     vWorldP = (modelMatrix * vec4(position, 1.0)).xyz;
     vTileUv = position.xz / uTileSize;`);
   const road = new THREE.MeshStandardMaterial({ roughness: 0.88, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
-  road.customProgramCacheKey = () => 'road-v3-wet';
+  road.customProgramCacheKey = () => 'road-v4-wet';
   road.onBeforeCompile = sh => {
     Object.assign(sh.uniforms, roadShared, own, { uTileSize: shared.uTileSize, uWet: shared.uWet, uWetTime: shared.uWetTime });
     sh.vertexShader = common(sh).replace('#include <common>', '#include <common>\n' + ROAD_VERT)
@@ -705,10 +725,10 @@ function roadMaterials(own) {
   };
   const verge = new THREE.MeshStandardMaterial({ roughness: 1, transparent: true, depthWrite: false, side: THREE.DoubleSide,
     polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
-  verge.customProgramCacheKey = () => 'verge-v3-wet';
+  verge.customProgramCacheKey = () => 'verge-v4-wet';
   verge.onBeforeCompile = sh => {
     Object.assign(sh.uniforms, shared, own);
-    sh.vertexShader = common(sh).replace('#include <common>', '#include <common>\n uniform float uTileSize; attribute float vt; varying float vVt; varying vec3 vWorldP; varying vec2 vTileUv;')
+    sh.vertexShader = common(sh).replace('#include <common>', '#include <common>\n' + FINE_VERT + ' uniform float uTileSize; attribute float vt; varying float vVt; varying vec3 vWorldP; varying vec2 vTileUv;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\n vVt = vt;');
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\n' + VERGE_FRAG_HEAD)
       .replace('#include <map_fragment>', VERGE_FRAG_MAIN);
@@ -817,7 +837,7 @@ function applyImagery(t, d) {
   const wa = d.wa ? dataTexture(d.wa, 512, false, false) : null;
   const wb = d.wb ? dataTexture(d.wb, 512, false, false) : null;
   const wc = d.wc ? dataTexture(d.wc, 512, false, false) : null;
-  t.groundMat = groundMaterial(photo, wa, wb, wc);
+  t.groundMat = groundMaterial(photo, wa, wb, wc, t.fine);
   t.img = d.mat ? { photo: d.photo, photoSize: d.photoSize, mat: d.mat, code: d.code, source: d.source, clsKind: d.clsKind } : null;
   if (d.trees) { t.trees = d.trees; t.treeY = null; treesDirty = true; }
   if (t.terrainMesh) t.terrainMesh.material = t.groundMat;
@@ -964,9 +984,9 @@ function updateTiles(x, z) {
     const key = `${cx + dx},${cy + dy}`;
     let t = tiles.get(key);
     if (!t) {
-      const [ox, oz] = tileOrigin(cx + dx, cy + dy);
+      const [ox, oz] = tileOrigin(cx + dx, cy + dy), fine = fineU(ox, oz);
       t = { tx: cx + dx, ty: cy + dy, ox, oz, lod: 0, loading: false, retryAt: 0, H: null, segs: null, buckets: null,
-            roadU: { uPhoto: { value: blankWeights }, uHasPhoto: { value: 0 } } };
+            fine, roadU: { ...fine, uPhoto: { value: blankWeights }, uHasPhoto: { value: 0 } } };
       tiles.set(key, t);
     }
     t.ring = Math.max(Math.abs(dx), Math.abs(dy));
@@ -4843,6 +4863,14 @@ for (const mat of [treeMat, farMat, plantMat]) {
   mat.customProgramCacheKey = () => key + '-wind2-dmg-burn';
   mat.needsUpdate = true;
 }
+// the wires for wires.js, which draws them over the finished picture: each family's instances, half a wire's thickness (m)
+// and its colour (linear; fence wire as dark as its lit metal came out), and the camera of the last draw; solid(false): not drawn here any more
+const WIRES = { wire: [0.016, C.wire], hvwire: [0.035, C.wire], fwire: [0.006, [0.05, 0.05, 0.055]], ftape: [0.0175, [0.95, 0.95, 0.9]] };
+function wires() {
+  return { list: Object.entries(WIRES).map(([name, [rad, col]]) => { const f = FAM[name], a = f.mesh.instanceMatrix; return { name, m: a.array, n: f.n, version: a.version, rad, col }; }),
+           view: camera.matrixWorldInverse.elements, proj: camera.projectionMatrix.elements, eye: camera.position.toArray(), near: camera.near,
+           solid(on) { for (const name in WIRES) FAM[name].mesh.visible = on; } };
+}
 // ---- the damage (chase mode's damage.js, through ChaseWorld.damage): each building's fragments above what is left
 // standing at its degree of damage (EF scale, from the model's peak gusts) cut away, its roof stripped to the deck
 // before that -- a texture over the ground round the car: r the degree / 10, g the ground's height there
@@ -5091,6 +5119,7 @@ const ChaseWorld = {
     camera.up.set(o.up[0], o.up[1], o.up[2]);
     camera.lookAt(o.look[0], o.look[1], o.look[2]);
     camera.updateMatrixWorld();
+    for (const t of tiles.values()) t.fine.uFineC.value.set(o.eye[0] - t.ox, o.eye[1], o.eye[2] - t.oz);
     const L = o.light;
     if (L) {
       SUN_DIR.set(L.dir[0], L.dir[1], L.dir[2]).normalize();
@@ -5109,7 +5138,7 @@ const ChaseWorld = {
     renderer.setRenderTarget(null);
     renderer.resetState();
     const P = renderer.properties;
-    return { color: P.get(r.texture).__webglTexture, depth: P.get(r.depthTexture).__webglTexture, near: camera.near, far: camera.far };
+    return { color: P.get(r.texture).__webglTexture, depth: P.get(r.depthTexture).__webglTexture, near: camera.near, far: camera.far, wires: wires() };
   },
   // what is under a point: { h (m), road (its class name or null), surface (SURF_NAMES), bridge, land (LAND name or
   // null), water (depth m) }, or null before its tile has come in

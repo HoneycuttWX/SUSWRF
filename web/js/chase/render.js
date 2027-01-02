@@ -6936,6 +6936,7 @@ ${pass === 'near' ? `    float th = float[7](0.02, 0.05, 0.02, 0.012, 0.17, 0.4,
     gl.viewport(0, 0, W, H);
     if (!dbgV) {
     drawStars(VPc, eye, nt);                       // (first: it reads the cloud pass's alpha and puts it back to 1)
+    if (wimg && wimg.wires && window.Wires) Wires.draw({ ...wildCtx(view, G, VPr, eye, W, H), air: Air.light(view.sun[2]) }, wimg.wires, wimg.scale || 1);
     drawDust(view, G, VPr, eye, W, H);
     if (wildNow && window.WildFx) WildFx.over(wildCtx(view, G, VPr, eye, W, H));
     drawPrecip(view, G, VPr, eye, W, H);
