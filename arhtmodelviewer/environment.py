@@ -56,21 +56,21 @@ class GridSpec:
 # The 650, 450 and 350 m grids sit between their neighbours: levels, lowest and deepest
 # layer interpolated, the time step 6 s per km like every grid.
 GRID_PRESETS = {
-    "3km": GridSpec(3000.0, 45, 80.0, 700.0, 18.0, 6, 0.12),
-    "2km": GridSpec(2000.0, 50, 60.0, 600.0, 12.0, 6, 0.12),
-    "1.5km": GridSpec(1500.0, 50, 60.0, 550.0, 9.0, 6, 0.0),
-    "1km": GridSpec(1000.0, 50, 50.0, 500.0, 6.0, 6, 0.0),
-    "750m": GridSpec(750.0, 56, 40.0, 450.0, 4.5, 8, 0.0),
-    "650m": GridSpec(650.0, 60, 36.0, 430.0, 3.9, 8, 0.0),
-    "500m": GridSpec(500.0, 64, 30.0, 400.0, 3.0, 8, 0.0),
-    "450m": GridSpec(450.0, 68, 28.0, 380.0, 2.7, 8, 0.0),
-    "350m": GridSpec(350.0, 74, 24.0, 340.0, 2.1, 8, 0.0),
-    "250m": GridSpec(250.0, 80, 20.0, 300.0, 1.5, 8, 0.0),
+    "3km": GridSpec(3000.0, 55, 80.0, 700.0, 18.0, 6, 0.12),
+    "2km": GridSpec(2000.0, 60, 60.0, 600.0, 12.0, 6, 0.12),
+    "1.5km": GridSpec(1500.0, 60, 60.0, 550.0, 9.0, 6, 0.0),
+    "1km": GridSpec(1000.0, 60, 50.0, 500.0, 6.0, 6, 0.0),
+    "750m": GridSpec(750.0, 66, 40.0, 450.0, 4.5, 8, 0.0),
+    "650m": GridSpec(650.0, 70, 36.0, 430.0, 3.9, 8, 0.0),
+    "500m": GridSpec(500.0, 74, 30.0, 400.0, 3.0, 8, 0.0),
+    "450m": GridSpec(450.0, 78, 28.0, 380.0, 2.7, 8, 0.0),
+    "350m": GridSpec(350.0, 84, 24.0, 340.0, 2.1, 8, 0.0),
+    "250m": GridSpec(250.0, 90, 20.0, 300.0, 1.5, 8, 0.0),
     # LES spacing (pair with no PBL scheme: the built-in core, or a suite with physics.les): the 250 m
     # grid's progression carried on, 6 s per km
-    "200m": GridSpec(200.0, 86, 18.0, 280.0, 1.2, 8, 0.0),
-    "150m": GridSpec(150.0, 92, 15.0, 260.0, 0.9, 8, 0.0),
-    "100m": GridSpec(100.0, 100, 12.0, 240.0, 0.6, 8, 0.0),
+    "200m": GridSpec(200.0, 96, 18.0, 280.0, 1.2, 8, 0.0),
+    "150m": GridSpec(150.0, 102, 15.0, 260.0, 0.9, 8, 0.0),
+    "100m": GridSpec(100.0, 110, 12.0, 240.0, 0.6, 8, 0.0),
 }
 
 
