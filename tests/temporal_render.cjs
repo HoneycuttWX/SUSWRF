@@ -53,7 +53,7 @@ test('warm-up: only with the init hint (never Off), into the real targets, expor
   const m = init.match(/if \(([^\n]*)\) tcPrepareNow\('init'\)/);
   if (!m || !/initOpts\.temporal !== 'off'/.test(m[1])) throw new Error("init must call tcPrepareNow('init') only when the hint asks for a temporal mode");
   if ((init.match(/tcPrepareNow|tcWarm|tcCompile/g) || []).length !== 1) throw new Error('init prepares the temporal clouds outside the hint');
-  for (const k of ['ctx.loFbo', 'COLOR_ATTACHMENT1', 'ctx.resolve(', 'tcBindDummies(tc.lo', 'tcBindDummies(tc.surf', 'bindFramebuffer(gl.FRAMEBUFFER, null)', 'gl.finish()'])
+  for (const k of ['ctx.loFbo', 'ctx.resolve(', 'tcBindDummies(tc.lo', 'tcBindDummies(tc.surf', 'bindFramebuffer(gl.FRAMEBUFFER, null)', 'gl.finish()'])
     if (!warm.includes(k)) throw new Error('tcWarm lacks ' + k);
   if (!/tcWarm\('session'\)/.test(wants)) throw new Error('tcWants does not warm up after a mid-session compile');
   if (!/\btemporalPreparing\b/.test(SRC.slice(SRC.lastIndexOf('  return { init')))) throw new Error('Render.temporalPreparing not exported');
@@ -91,6 +91,27 @@ test('the split programs get every light the cloud pass has (a guard on a unifor
   for (const f of ['cloudSource', 'cloudLoSource', 'surfaceSource'])
     if (uses(r8.fns[f](), 'pwM') && !guards[0].some(n => uses(r8.fns[f](), n))) throw new Error(f + ' reads pwM, but its upload waits for ' + guards[0]);
   if (!/\|\| pwM > 0/.test(r8.fns.cloudLoSource())) throw new Error('the power flashes are not reactive');
+});
+
+test('a lightning flash is taken as it is now by all the cloud: else the horizon showed as a line through the storm', () => {
+  // the resolve: whole from 0.9, and not for one side of the horizon alone
+  const res = T.stripComments(fs.readFileSync(path.join(T.CHASE, 'cloudtemporal.js'), 'utf8'));
+  if (!/if \(ok\) a = max\(a, smoothstep\(0\.6, 0\.9, uReactGlobal\)\);/.test(res)) throw new Error('the resolve does not take the light whole on both sides');
+  // the signal, as render.js works it out: a slow fade at night, its last frame, and after it
+  const m = T.stripComments(SRC).match(/const lit = [^\n]+\n\s*const flash = [^\n]+/);
+  if (!m) throw new Error('flash signal not found');
+  const sig = (flashK, was, expo) => new Function('seen', 'flashK', 'tc', 'pw', m[0] + '; return flash;')(4 * Math.max(1, expo), flashK, { flashK: was, pwN: 0 }, { n: 0 });
+  for (const expo of [1, 2, 8]) {
+    for (let k = 0.12; k > 0.0001; k -= 0.008) if (4 * expo * k > 0.02 && sig(k, k + 0.008, expo) < 0.9) throw new Error(`fading at ${k.toFixed(3)}, exposure ${expo}: ${sig(k, k + 0.008, expo)}`);
+    if (sig(0, 0.008, expo) < 0.9) throw new Error('the frame it goes out in, exposure ' + expo);
+    if (sig(0, 0, expo) !== 0) throw new Error('without a flash the history must be kept');
+  }
+});
+
+test('the low-res march writes one output: with more, Direct3D builds it in the GPU thread at its first draw', () => {
+  if (r8err) throw r8err;
+  const outs = r8.fns.cloudLoSource().match(/\bout\s+(?:highp\s+)?u?vec4\s+\w+/g) || [];
+  if (outs.length !== 1 || !/uvec4 fragLo/.test(outs[0])) throw new Error(outs.join(', '));
 });
 
 test('a low-res ray that ends on something ends where the surface pass meets it', () => {

@@ -2374,8 +2374,8 @@ const Render = (() => {
     float tFr = tFront >= 0.0 ? tFront : gFarFront >= 0.0 ? gFarFront : tStop;
     frag = vec4(col, T);
     fragD = vec4(tRep, tFr, tW > 1e-4 ? clamp(tR / tW, 0.0, 1.0) : 0.0, tStop);
-    fragNone = vec4(0.0);
-    fragD.b += 2.0 * float(aim);   // (reactive: the near march's own weights)` + src.slice(end);
+    fragD.b += 2.0 * float(aim);   // (reactive: the near march's own weights)
+    fragLo = uvec4(packHalf2x16(frag.xy), packHalf2x16(frag.zw), packHalf2x16(fragD.xy), packHalf2x16(fragD.zw));` + src.slice(end);
     // the ground's and the drawn things' shading: none (the surface pass's); where they are still stops the march
     const g0 = src.indexOf('    if (tg < 1e8) {\n      vec3 horizonSky');
     const gEnd = '      bg = mix(grd, air, 1.0 - exp(-dist / hazeKm));\n    }\n';
@@ -2385,9 +2385,10 @@ const Render = (() => {
     // (the maps are read by the ground's shading alone: not at all now, so their samplers take no unit)
     for (const a of ['texture(mapTex, uv)', 'texture(mapTex2, u2)']) if (src.split(a).length === 2) src = src.replace(a, 'vec4(0.0)');
     const hooks = [
-      // (3.4.11) an empty output at 0 and the two real ones after it: Direct3D's link builds a program for its output 0 alone
-      // and the first draw builds it again for the targets it finds, so the whole march was built twice (15 s each)
-      ['in vec2 ndc; out vec4 frag;', 'in vec2 ndc; layout(location = 0) out vec4 fragNone; layout(location = 1) out vec4 frag; layout(location = 2) out vec4 fragD;\n' +
+      // One output with both results in it, two half floats to a word (cloudtemporal.js reads them back): Direct3D's link
+      // builds a program for its output 0 alone, beside the others, and the first draw builds it again for the targets it
+      // finds, in the one GPU thread.  With two targets the whole march (15 s) was built there, and the page stood still
+      ['in vec2 ndc; out vec4 frag;', 'in vec2 ndc; layout(location = 0) out highp uvec4 fragLo; vec4 frag, fragD;\n' +
        '  uniform vec2 tJit, tAim; uniform float tSeed; uniform vec4 tRay;\n' +
        '  float gFarW = 0.0, gFarWt = 0.0, gFarFront = -1.0, gFarThr = 0.9, gTn = 0.0;'],
       ['    vec3 bg = sky(rd);\n', '    vec3 bg = vec3(0.0);\n'],
@@ -3551,7 +3552,36 @@ const Render = (() => {
             [V, MERGE_FS], [ROAD_VS, ROAD_FS], [MESH_VS, MESH_FS], [CAR_VS, CAR_FS], [CARM_VS, CAR_FS], [DECAL_VS, DECAL_FS], [TREE_VS, MESH_FS], [PRECIP_VS, PRECIP_FS],
             [V, BLOOM_DOWN_FS], [V, BLOOM_UP_FS], [V, BLOOM_OUT_FS], [LAMP_VS, LAMP_FS], [BOLT_VS, BOLT_FS], [DEBRIS_VS, MESH_FS], [DUST_VS, DUST_FS], [V, STAR_FS], [PWR_VS, PWR_FS]];
   }
+  const DRIVER_STOPPED = 'the graphics driver stopped while the shaders were compiling. Close other programs that use the graphics card, or pause the run, then reload the page (F5).';
+  const driverStopped = () => Object.assign(new Error(DRIVER_STOPPED), { code: 'driver' });      // (code: game.js gfxFail)
   async function prepare(canvas, o, say) {
+    // The driver can go away and come back between polls. Only during the start can we rebuild everything.
+    let losses = 0, restored, timer;
+    const lost = e => { e.preventDefault(); losses++; };
+    const stopped = () => losses || gl?.isContextLost();
+    const back = new Promise(r => { restored = r; });
+    canvas.addEventListener('webglcontextlost', lost);
+    canvas.addEventListener('webglcontextrestored', restored);
+    try {
+      for (let retry = false; ; retry = true) {
+        try {
+          const ok = await prepareOnce(canvas, retry ? { temporal: 'off' } : o, say, stopped);
+          if (!stopped()) return retry && ok ? 'recovered' : ok;
+        } catch (e) { if (!stopped()) throw e; }
+        if (retry) throw driverStopped();
+        const timeout = new Promise(r => { timer = setTimeout(r, 10000); });
+        if (!await Promise.race([back, timeout]) || losses > 1 || gl.isContextLost()) throw driverStopped();
+        losses = 0;
+        boot.on = false; boot.pool.clear(); boot.main = boot.log = null; boot.t0 = 0;
+        slabFs.clear(); decalTexs.clear(); tc = freshTemporal();
+      }
+    } finally {
+      clearTimeout(timer);
+      canvas.removeEventListener('webglcontextlost', lost);
+      canvas.removeEventListener('webglcontextrestored', restored);
+    }
+  }
+  async function prepareOnce(canvas, o, say, stopped) {
     if (!openGl(canvas)) return false;
     boot.on = true;
     const ext = gl.getExtension('KHR_parallel_shader_compile'), t0 = boot.t0 = Date.now(), log = boot.log = {};
@@ -3562,7 +3592,9 @@ const Render = (() => {
     // a draw really done: gl.finish() only flushes in Chromium, so a fence is asked after (without holding the page up)
     const drawn = async () => {
       const f = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); gl.flush();
-      if (f) { do await wait(30); while (!gl.isContextLost() && gl.getSyncParameter(f, gl.SYNC_STATUS) !== gl.SIGNALED); gl.deleteSync(f); }
+      if (!f) return;
+      do await wait(30); while (!stopped() && gl.getSyncParameter(f, gl.SYNC_STATUS) !== gl.SIGNALED);
+      if (!stopped()) gl.deleteSync(f);
     };
     const temporal = !!(o && o.temporal && o.temporal !== 'off' && tc.ok);
     let warm = false;                              // (their first draws done)
@@ -3583,15 +3615,18 @@ const Render = (() => {
     };
     let occDone = false;
     for (;;) {
-      if (gl.isContextLost()) break;
+      if (stopped()) return false;
       if (tell(false) && occDone) break;
       if (!ext) {                                  // (no way to ask without waiting: one waited for at a time)
         const h = need().find(x => !x.ok);
+        if (h) tell(true);
         await shown();
+        if (stopped()) return false;
         if (h) { gl.getProgramParameter(h.p, gl.LINK_STATUS); h.ok = true; }
       }
       if (temporal && tc.ok && !tc.ready && tcCompile(!ext)) {
         mark('temporalLinked'); tell(true); await shown();
+        if (stopped()) return false;
         tcWarm('init'); await drawn(); warm = true; mark('temporalWarm');
         continue;
       }
@@ -3603,7 +3638,7 @@ const Render = (() => {
       await wait(30);
     }
     mark('ready');
-    if (!main && !gl.isContextLost()) boot.main = start(L().VS, cloudSource());
+    if (!main && !stopped()) boot.main = start(L().VS, cloudSource());
     return true;
   }
   // the first draw of programs that write o[M], into M small targets (a failure here is init()'s to report)
@@ -3632,8 +3667,18 @@ const Render = (() => {
 
   function init(canvas) {
     const initOpts = arguments[1];                 // (3.4.8) {temporal: the saved setting}: prepare the temporal clouds now
-    if (!openGl(canvas)) return false;
-    hintedPrograms(initOpts);
+    try {
+      if (!openGl(canvas)) return false;
+      if (gl.isContextLost()) throw driverStopped();
+      hintedPrograms(initOpts);
+      initResources();
+      if (initOpts && initOpts.temporal && initOpts.temporal !== 'off' && tc.ok) tcPrepareNow('init');
+      nearReady();
+      if (!gl.isContextLost()) return true;
+    } catch (e) { if (!gl?.isContextLost()) throw e; }  // keep a live shader's own log
+    throw driverStopped();
+  }
+  function initResources() {
     nearStart();                                   // (3.4.11) debris close by
     // (3.4.11: temporal clouds ready: the main program, theirs only for a photo or a fallback, comes from the background)
     cloudProg = boot.on && tc.ready ? null : program(L().VS, cloudSource());
@@ -3719,11 +3764,6 @@ const Render = (() => {
     roads.buf = gl.createBuffer(); roads.vao = gl.createVertexArray();
     Land.init(gl, () => {});
     Land.setTrees(false);                          // no trees in chase mode (yet)
-    // (3.4.8 fix round 4) the temporal clouds saved on: compiled and warmed up here, under the loading screen (no hint:
-    // nothing more than 3.4.7's init)
-    if (initOpts && initOpts.temporal && initOpts.temporal !== 'off' && tc.ok) tcPrepareNow('init');
-    nearReady();
-    return true;
   }
 
   // ---------------------------------------------------------------- the volume
@@ -6267,9 +6307,11 @@ ${pass === 'near' ? `    float th = float[7](0.02, 0.05, 0.02, 0.012, 0.17, 0.4,
   // missing, a compile error or an error during a frame: the 3.4.7 pass (cloudProg), as with view.temporal 'off'.
   // tc: ok (usable), why (not), ctx / state (CloudTemporal's), lo / surf (the programs), n (frames), prev (last temporal
   // frame's camera, volume and mix bookkeeping, for the resets and the motion), q (the split timer queries), stats.
-  const tc = { ok: false, why: 'not initialised', ctx: null, state: null, lo: null, surf: null, n: 0, last: -2, req: null,
+  const freshTemporal = () => ({ ok: false, why: 'not initialised', ctx: null, state: null, lo: null, surf: null, n: 0, last: -2, req: null,
                prev: null, q: null, cloudMs: 0, resolveMs: 0, resets: 0, reasons: [], stats: null,
-               nestAge: [0, 0, 0, 0], nestOld: [null, null, null, null], flashK: 0, pwN: 0 };
+               nestAge: [0, 0, 0, 0], nestOld: [null, null, null, null], flashK: 0, pwN: 0 });
+  let tc = freshTemporal();
+  function tcLost() { tc.req = 'context'; tc.prev = null; }
   const TC_GAP_MS = 500;            // ms between temporal frames (and 4x the usual): a hidden tab, a stall
   const TC_FOV = 0.10;              // a fov step this large in a frame (a cut, not the eased zoom: prevVP reprojects that)
   // (fix round 3) init only checks what is cheap: the programs (two cloud-sized ones here, cloudtemporal.js's resolve and
@@ -6283,7 +6325,7 @@ ${pass === 'near' ? `    float th = float[7](0.02, 0.05, 0.02, 0.012, 0.17, 0.4,
       const units = gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS);
       if (!(units >= 16)) { tc.why = `${units} texture units`; return; }
       tc.ok = true; tc.ready = false; tc.job = null; tc.why = 'not compiled';
-      cv.addEventListener('webglcontextlost', () => { tc.req = 'context'; tc.prev = null; });
+      cv.addEventListener('webglcontextlost', tcLost);
     } catch (e) {
       tc.ok = false; tc.lo = tc.surf = null; tc.why = String(e && e.message || e).slice(0, 200);
       console.warn('chase temporal clouds off:', tc.why);
@@ -6331,7 +6373,7 @@ ${pass === 'near' ? `    float th = float[7](0.02, 0.05, 0.02, 0.012, 0.17, 0.4,
       if (!force && ext && !(gl.getProgramParameter(j.lo.p, ext.COMPLETION_STATUS_KHR) && gl.getProgramParameter(j.surf.p, ext.COMPLETION_STATUS_KHR))) return false;
       let ctx = j.ctx ? j.ctx.poll() : CT.create(gl);
       // (force: waited for, up to 60 s of the wall clock)
-      if (force && !ctx) { for (const t0 = Date.now(); !(ctx = j.ctx.poll()) && Date.now() - t0 < 60000;); ctx = ctx || CT.create(gl); }
+      if (force && !ctx) { for (const t0 = Date.now(); !gl.isContextLost() && !(ctx = j.ctx.poll()) && Date.now() - t0 < 60000;); ctx = ctx || CT.create(gl); }
       if (!ctx) return false;                        // (cloudtemporal.js's still compiling)
       if (ctx.supported === false) throw new Error(ctx.reason || 'unsupported');
       tc.lo = programFinish(j.lo); tc.surf = programFinish(j.surf);
@@ -6351,7 +6393,7 @@ ${pass === 'near' ? `    float th = float[7](0.02, 0.05, 0.02, 0.012, 0.17, 0.4,
   // an error during a frame: off for good (this page), the 3.4.7 pass from now on
   // (fix round 4) ANGLE (D3D11) makes a program's real executables at its first draw, keyed on the target's layout, so
   // COMPLETION_STATUS does not cover them (a 16.5 s first temporal frame measured): each program drawn once, before
-  // the path is used, into the target formats the frames use -- the low-res march into the RGBA16F x2 MRT, the
+  // the path is used, into the target formats the frames use -- the low-res march into its RGBA32UI target, the
   // resolve into its history targets, the surface pass into an RGBA8 target (the bloom's) and the canvas -- at 8 x 8
   // (the canvas: one scissored pixel, cleared again), every sampler on its own unit with a 1-texel texture of its type.
   // The cloud shaders' loops all have constant bounds, so their zero uniforms cost nothing.  tc.warm: {ms, where}
@@ -6402,15 +6444,14 @@ ${pass === 'near' ? `    float th = float[7](0.02, 0.05, 0.02, 0.012, 0.17, 0.4,
       if (ctx.supported === false || !ctx.loFbo) throw new Error('temporal targets: ' + (ctx.reason || 'not made'));
       d = tcDummies();
       gl.disable(gl.BLEND); gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.disable(gl.SCISSOR_TEST);
-      // the low-res march: its MRT (RGBA16F x 2)
+      // the low-res march: its target (RGBA32UI)
       gl.bindFramebuffer(gl.FRAMEBUFFER, ctx.loFbo);
-      gl.drawBuffers([gl.NONE, gl.COLOR_ATTACHMENT1, gl.COLOR_ATTACHMENT2]);
       gl.viewport(0, 0, S, S);
       tcBindDummies(tc.lo, d);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       // the resolve: its own targets, as frameTargets made them (a reset: no history read)
       const I = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
-      const out = ctx.resolve({ cur0: tcLoTex(ctx, 0), cur1: tcLoTex(ctx, 1), gbDist: d.t2, VP: I, prevVP: I, invVP: I,
+      const out = ctx.resolve({ cur: ctx.loTex, gbDist: d.t2, VP: I, prevVP: I, invVP: I,
         eye: [0, 0, 1], prevEye: [0, 0, 1], W: S, H: S, lw: S, lh: S, jitter: [0, 0], plan: { reset: true }, kPerM: 1e-3,
         debug: 'off', diag: false, reactive: null, motion: null }) || {};
       if (!out.col) throw new Error('the warm-up resolve gave no picture');
@@ -6504,11 +6545,6 @@ ${pass === 'near' ? `    float th = float[7](0.02, 0.05, 0.02, 0.012, 0.17, 0.4,
     }
     return !!(mode && view.temporalDiag && ext && !tc.q && tc.n % 4 === 0 && !gl.getQuery(ext.TIME_ELAPSED_EXT, gl.CURRENT_QUERY));
   }
-  // the low-res targets' two textures (cloudtemporal.js: loTex [col, depths]; other spellings taken too)
-  function tcLoTex(ctx, i) {
-    if (Array.isArray(ctx.loTex)) return ctx.loTex[i];
-    return i ? ctx.loTex1 || ctx.loAux || ctx.cur1 : ctx.loTex0 || ctx.loCol || ctx.cur0;
-  }
   // what changed since the last temporal frame: full resets (reasons), reactive (regional / partial) signals and the
   // cloud's own motion state (cloudmotion.js, I5.md s.5)
   const tcVel = [0, 1, 2, 3].map(() => [0, 0, 0, 0]);
@@ -6566,7 +6602,11 @@ ${pass === 'near' ? `    float th = float[7](0.02, 0.05, 0.02, 0.012, 0.17, 0.4,
     const flashK = flashLight(view);
     // (by what it does to the picture: at night the eye is up to 8 x more open, and the last faint stroke is a bright one)
     const seen = 4 * Math.max(1, view.night && view.night.expo || 1);
-    const flash = Math.min(1, seen * Math.abs(flashK - tc.flashK) + (pw.n !== tc.pwN ? Math.min(1, 0.125 * seen) : 0) + (flashK > 0.02 ? 0.25 : 0));
+    // (0.9 as long as any of it shows, to the frame it is gone in: from there the resolve takes the light as it is now.
+    // Under it, in a slow fade, the cloud stayed behind the light, and the horizon's rows, often without a sample of
+    // their own, the longest: bright lines straight through the storm)
+    const lit = seen * Math.max(flashK, tc.flashK) > 0.02;
+    const flash = Math.min(1, Math.max(lit ? 0.9 : 0, seen * Math.abs(flashK - tc.flashK) + (pw.n !== tc.pwN ? Math.min(1, 0.125 * seen) : 0) + (flashK > 0.02 ? 0.25 : 0)));
     tc.flashK = flashK; tc.pwN = pw.n;
     const ins = head.insets || [], pIns = p ? p.insets : [];
     if (p && seqNew) {
@@ -6653,7 +6693,6 @@ ${pass === 'near' ? `    float th = float[7](0.02, 0.05, 0.02, 0.012, 0.17, 0.4,
       Pj[8] += tJit[0]; Pj[9] += tJit[1];
       const VPj = L().mul(Pj, V);
       gl.bindFramebuffer(gl.FRAMEBUFFER, ctx.loFbo);
-      gl.drawBuffers([gl.NONE, gl.COLOR_ATTACHMENT1, gl.COLOR_ATTACHMENT2]);
       gl.viewport(0, 0, lw, lh);
       const dbgR = dbgOf(view), lo = dbgR && dbgProg(dbgR, 'lo') || tc.lo;
       cloudUniforms(lo, view, G, VPj, eye, wimg, nt);
@@ -6667,7 +6706,7 @@ ${pass === 'near' ? `    float th = float[7](0.02, 0.05, 0.02, 0.012, 0.17, 0.4,
       // the resolve (cloudtemporal.js), with the cloud's own motion (cloudmotion.js) and last frame's camera
       const ms = info.motion, CM = typeof CloudMotion !== 'undefined' ? CloudMotion : null;
       const out = ctx.resolve({
-        cur0: tcLoTex(ctx, 0), cur1: tcLoTex(ctx, 1), gbDist: gb.dist, VP: VPc, prevVP: tc.prev ? tc.prev.VP : VPc,
+        cur: ctx.loTex, gbDist: gb.dist, VP: VPc, prevVP: tc.prev ? tc.prev.VP : VPc,
         invVP: L().invert(VPc), eye, prevEye: tc.prev ? tc.prev.eye : eye, W, H, lw, lh, jitter: j, plan, kPerM: G.k / 1000,
         debug: info.debug, diag: info.diag, reactive: info.reactive,
         motion: CM ? { state: ms } : null,             // (cloudtemporal.js calls CloudMotion.bind(gl, prog, 6, state))
@@ -6734,7 +6773,7 @@ ${pass === 'near' ? `    float th = float[7](0.02, 0.05, 0.02, 0.012, 0.17, 0.4,
   // view: { eye, target, up (world m / unit), fov, sun [x, y, z], scale, density, rain, wet, quality, blend }
   // Sample GPU time asynchronously. Fall back to frame intervals where timer
   // queries are unavailable. Never increase resolution above the user's setting.
-  const perf = {scale:1, ms:0, raw:0, gap:0, last:0, change:0, count:0, over:0, pending:null, up:-1e9, down:-1e9, wait:3500, slow:false, jitter:9, at30:false};
+  const perf = {scale:1, ms:0, raw:0, gap:0, last:0, change:0, count:0, over:0, pending:null, up:-1e9, down:-1e9, wait:3500, slow:false, jitter:9, at30:false, blind:0};
   // the time a frame may take: the frame limit's, or a screen's that gives the page no more than 30 a second
   // (no timer: the time between frames is never under the screen's own, so a frame limit over 60 asks for 60)
   const targetMs = view => Math.max(perf.at30 ? 33.4 : perf.ext ? 0 : 16.67, view.frameBudget || 16.67);
@@ -6748,8 +6787,10 @@ ${pass === 'near' ? `    float th = float[7](0.02, 0.05, 0.02, 0.012, 0.17, 0.4,
   }
   function budget(view) {
     if (perf.ext === undefined) perf.ext = gl.getExtension('EXT_disjoint_timer_query_webgl2');
-    if (view.resting) { perf.last = perf.over = perf.low = 0; return perf.scale; }     // (few frames on purpose: they say nothing of the GPU)
-    const ext=perf.ext, now = performance.now(), target = targetMs(view);
+    const now = performance.now();
+    // (few frames on purpose: they say nothing of the GPU, nor do the first after them, when its clocks are still low)
+    if (view.resting) { perf.last = perf.over = perf.low = perf.ms = perf.count = 0; perf.change = Math.max(perf.change, now + 2000); return perf.scale; }
+    const ext=perf.ext, target = targetMs(view);
     let ms=0;
     perf.dis = ext ? !!gl.getParameter(ext.GPU_DISJOINT_EXT) : false;   // (read once a frame: reading clears it)
     if (ext && perf.pending && gl.getQueryParameter(perf.pending,gl.QUERY_RESULT_AVAILABLE)) {
@@ -6761,12 +6802,15 @@ ${pass === 'near' ? `    float th = float[7](0.02, 0.05, 0.02, 0.012, 0.17, 0.4,
     if (!ext && gap<250) ms=perf.ms ? Math.min(gap,2*perf.ms) : gap;       // (one long gap is a hitch of the browser's, not the GPU's work)
     perf.last=now;
     // A frame cannot keep the GPU longer than the time between frames; a Mac's timer said 122 ms at 25 frames a second.
-    if (ext && ms>0) { perf.raw=ms; ms=Math.min(ms,Math.max(perf.gap,gap)); }
+    // Then it says only that the frames are on time, as without a timer (blind): 16.7 ms at 60 a second is no reason to stay at
+    // a low resolution, or one hitch kept it there for good, and a fast Mac went to 720p (game.js macLines)
+    if (ext && ms>0) { const most=Math.max(perf.gap,gap); perf.raw=ms; perf.blind=.9*perf.blind+(most>0 && ms>most ? .1 : 0); ms=Math.min(ms,most); }
+    const sure = !!ext && perf.blind<.5;
     if (!ext) screenAt30(gap);
     if (ms>0 && ms<500) {
       perf.ms = perf.ms ? .85*perf.ms+.15*ms : ms;
       if (++perf.count >= 8 && now >= perf.change) {
-        let direction=perf.ms>target*1.24 ? -1 : perf.ms<target*(ext ? .82 : 1.06) ? 1 : 0;
+        let direction=perf.ms>target*1.24 ? -1 : perf.ms<target*(sure ? .82 : 1.06) ? 1 : 0;
         const far = perf.ms>target*2.2;              // (a long way over: two steps at once, and with the clouds)
         if (direction<0 && perf.hold && !far) direction=0;   // (3.4.8) Automatic temporal clouds: their own scale goes down first
         if (direction>0 && now < perf.down+perf.wait*(ext ? 1 : 3)) direction=0;      // (no timer: a try in the dark)
@@ -6789,7 +6833,7 @@ ${pass === 'near' ? `    float th = float[7](0.02, 0.05, 0.02, 0.012, 0.17, 0.4,
     // distances, the dust) is done half as often, or a slow GPU does all of it in every frame.  Until it is back near full
     if (view.dynRes!==false && perf.over && now-perf.over>1500) perf.slow=true; else if (view.dynRes===false || perf.scale>.8) perf.slow=false;
     // and since when it has been drawn at the lowest dynamic resolution, in time there or not (game.js macLines)
-    const low = gap<1000 && (view.dynRes===false ? over : perf.scale<=.625 && (!!ext || perf.wait>3500));     // (no timer: only once a step up has failed)
+    const low = gap<1000 && (view.dynRes===false ? over : perf.scale<=.625 && (sure || perf.wait>3500));     // (no timer: only once a step up has failed)
     perf.low = low ? perf.low || now : 0;
     return perf.scale;
   }

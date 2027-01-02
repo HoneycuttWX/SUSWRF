@@ -135,8 +135,9 @@ The program is built from the 3.4.7 cloud shader by string hooks. If any hook is
 - March start: a stratified per-pixel phase plus a golden-ratio sequence per frame, wrapped to [0, 1). This moves the start of the near and far cloud march each frame. The coarse terrain search keeps the fixed 3.4.7 hash, so its stop agrees with the full-res surface pass.
 - Ray stop: the same ground plane, coarse terrain search and geometry stop as 3.4.7. The geometry distance is read from full-res `gb.dist` with `texelFetch` at the full-res pixel that the jittered ray passes through. Negative prelit map distances count as in 3.4.7.
 - Removed: the sky, the ground and geometry shading, the cloud contrast, ACES, gamma and the night alpha. The map samplers are not referenced.
-- Output 0 (RGBA16F): `vec4(col, T)`. Linear HDR in-scatter, premultiplied, with the far cloud included (`col += T × fc; T *= Tf`). This is the value that fed `c = col + T × bg` in 3.4.7, before the contrast step.
-- Output 1 (RGBA16F): `vec4(tRep, tFront, reactive, tStop)` in box units along the normalised ray.
+- One output (RGBA32UI), two half floats to a word, because Direct3D compiles a program with one output at the link, in the background. `cloudtemporal.js` unpacks it.
+- Words 0 and 1: `vec4(col, T)`. Linear HDR in-scatter, premultiplied, with the far cloud included (`col += T × fc; T *= Tf`). This is the value that fed `c = col + T × bg` in 3.4.7, before the contrast step.
+- Words 2 and 3: `vec4(tRep, tFront, reactive, tStop)` in box units along the normalised ray.
   - tRep: the contribution-weighted depth, Σ(T·α·t) / Σ(T·α) over the near and far march. If the sum is below 1e-4, tStop.
   - tFront: the first t where T drops below 0.9. Else the far march's equivalent, else tStop.
   - reactive: the near march's weighted mean of max(fine-nest term, 2 × dust share, flash share). The fine-nest term is 0.3 × (1 − smoothstep(0.10, 0.18, cell km)), so it is at most 0.3.
@@ -144,7 +145,7 @@ The program is built from the 3.4.7 cloud shader by string hooks. If any hook is
 
 ### Resolve
 
-One full-screen pass at full internal size. It reads the two low-res outputs, `gb.dist`, and the previous history colour and aux. It writes the new history colour `vec4(col, T)` and aux `vec4(tRep, age, reactive, foreground distance)`. The two history sets are swapped each frame.
+One full-screen pass at full internal size. It reads the low-res output, `gb.dist`, and the previous history colour and aux. It writes the new history colour `vec4(col, T)` and aux `vec4(tRep, age, reactive, foreground distance)`. The two history sets are swapped each frame.
 
 **TAAU gather.** For each full-res pixel the 3 × 3 low-res samples around it are read.
 
@@ -264,7 +265,7 @@ Reactive events lower the history weight without discarding it. The frame value 
 
 | Event | Value |
 |---|---|
-| Lightning or power flash | min(1, 4 × flash light change + 0.5 when the power-flash count changes + 0.25 while a flash is lit) |
+| Lightning or power flash | min(1, 4 × flash light change + 0.5 when the power-flash count changes + 0.25 while a flash is lit), and at least 0.9 while any of its light shows, up to the frame it goes out. From 0.9 every pixel takes the light as it is now |
 | Light volume rebuilt | 0.35 |
 | Volume crossfade without wind warp | 0.5 × (1 − blend fraction) |
 | Volume arrival | 0.1 |
@@ -297,7 +298,7 @@ Other cases:
 
 `vramBytes` in cloudtemporal.js counts:
 
-- low-res outputs: 2 × RGBA16F at lw × lh, 16 bytes per low-res pixel;
+- low-res output: RGBA32UI at lw × lh, 16 bytes per low-res pixel;
 - history: 2 ping-pong sets × (RGBA16F colour + RGBA16F aux) at W × H, 32 bytes per internal pixel;
 - debug target: RGBA8 at W × H, only while a debug view is on;
 - about 2 KB for the stats target, the pixel buffer and two dummy textures.
