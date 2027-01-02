@@ -13,6 +13,10 @@
 
 - **No more 720p after one hitch:** on Automatic resolution, a short slowdown could leave a fast Mac at its lowest detail and then switch it to 720p for good. It now comes back to full detail. A Mac that really is too slow still goes to 720p.
 
+### The horizon over hills
+
+- **No more bright dashes under a dark storm:** with temporal clouds on and real terrain, the last row of ground at the horizon could be drawn without the cloud, rain or tornado in front of it, as a thin dashed line of bright sky. It now has the same cloud as with temporal clouds off.
+
 ### Lightning at night
 
 - **No more line through the clouds at the horizon:** with temporal clouds on, a flash showed the horizon as a thin straight line through the whole storm, most of all as its glow faded. The cloud's edges kept a thin lit rim for a moment too. Both are gone, and the glow now ends when the flash does.

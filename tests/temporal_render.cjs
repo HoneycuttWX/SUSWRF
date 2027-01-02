@@ -108,6 +108,17 @@ test('a lightning flash is taken as it is now by all the cloud: else the horizon
   }
 });
 
+test('the far ground goes by a sample on its own row: over hills a level guess drew bright dashes along the horizon', () => {
+  const res = T.stripComments(fs.readFileSync(path.join(T.CHASE, 'cloudtemporal.js'), 'utf8'));
+  const pick = res.match(/float wr = ([^;]+);\s*wTer \+= wv; if \(wr > bestTer\)/), level = res.match(/if \((bestTer >= 0\.0[^)]*)\) \{\s*vec2 nr/);
+  if (!pick || !level) throw new Error('the choice of the ground sample was not found');
+  const wr = new Function('wg', 'px', 'fp', 'int', 'return ' + pick[1]), guess = new Function('bestTer', 'return ' + level[1]);
+  const own = wr(0.05, { y: 367 }, { y: 367 }, Math.trunc), near = wr(1, { y: 366 }, { y: 367 }, Math.trunc);
+  if (!(own > near)) throw new Error('a nearer sample on another row was taken first');
+  if (guess(own)) throw new Error('the level guess replaces a distance measured on the row itself');
+  if (!guess(near) || guess(-1)) throw new Error('the level guess is for samples on other rows alone');
+});
+
 test('the low-res march writes one output: with more, Direct3D builds it in the GPU thread at its first draw', () => {
   if (r8err) throw r8err;
   const outs = r8.fns.cloudLoSource().match(/\bout\s+(?:highp\s+)?u?vec4\s+\w+/g) || [];

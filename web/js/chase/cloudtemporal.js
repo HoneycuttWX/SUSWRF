@@ -364,13 +364,18 @@ const CloudTemporal = (() => {
       // class vote: the vertically closest samples decide (a horizon is mostly horizontal)
       float wv = exp(-(d.x * d.x * 0.89 + d.y * d.y * 3.125));   // sigma 0.75 across, 0.4 up/down (low-res texels)
       if (cl == 0) wSky += wv;
-      if (cl == 2) { wTer += wv; if (wg > bestTer) { bestTer = wg; tsRef = ts; spRef = sc; } }
+      if (cl == 2) {                                   // the nearest, one on this pixel's own row before all others
+        float wr = wg + (int(px.y) == fp.y ? 2.0 : 0.0);
+        wTer += wv; if (wr > bestTer) { bestTer = wr; tsRef = ts; spRef = sc; }
+      }
       S0[k] = s0; S1[k] = s1; WG[k] = wg; CL[k] = cl;
     }
     // The ground's distance on this pixel's own ray, not on the nearest sample's: near the horizon a fraction of a
     // pixel is kilometres. Taken from the sample, it jumped with the jitter between the ground before the storm and
     // the ground beyond it, and one row of the horizon flashed. The ground is taken as level between the two rays.
-    if (bestTer >= 0.0) {
+    // (Not from a sample on the same row: that one met the ground itself. Over hills the level guess came out kilometres
+    // off or endless there, and every third pixel of the row showed the wrong cloud: bright dashes under a dark storm)
+    if (bestTer >= 0.0 && bestTer < 2.0) {
       vec2 nr = spRef / uLo * 2.0 - 1.0;
       vec4 ra = uInvVP * vec4(nr, -1.0, 1.0), rb = uInvVP * vec4(nr, 1.0, 1.0);
       float down = normalize(rb.xyz / rb.w - ra.xyz / ra.w).z * tsRef;
