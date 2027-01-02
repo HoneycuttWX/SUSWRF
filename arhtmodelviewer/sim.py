@@ -1144,10 +1144,7 @@ class Simulation:
                 self.notes.append(f"Thompson's lookup tables are not installed ({self._get_tables()}): "
                                   "this run uses Milbrandt-Yau Double-moment 7-class instead")
                 return self.MP_FALLBACK
-        from . import backend
-        from .environment import MICROPHYSICS, MP_NOT_ON_METAL, mp_not_on_this_mac
-        if mp in MP_NOT_ON_METAL and backend.on_metal():
-            self.notes.append(f"{MICROPHYSICS[mp]} microphysics cannot run on a Mac's GPU: its main part runs on the processor")
+        from .environment import MICROPHYSICS, mp_not_on_this_mac
         if sys.platform == "darwin" and mp in mp_not_on_this_mac() and not self._test_suites():
             self.notes.append(f"{MICROPHYSICS[mp]} microphysics is not available on a Mac: "
                               "this run uses Milbrandt-Yau Double-moment 7-class instead")

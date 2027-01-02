@@ -123,5 +123,4 @@ wdm5: wdm5_column
 wind_farm: wind_locate
 wind_mav: mav_wake
 wrf_stock_aer3: rrtmg_aer3_typed_sw_optics
-wsm7: wsm7_column wsm7_remap_probe
 ysu_default: ysu_column ysu_column_bep ysu_column_topo

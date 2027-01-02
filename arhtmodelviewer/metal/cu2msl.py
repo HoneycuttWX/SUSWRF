@@ -392,6 +392,11 @@ class Module:
                 else: tail.append(f"class {m.group(1)}" + (f" = typename cc_elem<P{at}_>::t" if proto else ""))
             t = "template <" + ", ".join([*rest, *T, *tail]) + ">"
         elif T: t = "template <" + ", ".join(T) + ">"
+        if name == "wsm7_nislfv":
+            # A single-species call can pass a device null for rq2 and a thread array for rq.
+            # Metal cannot select between those pointers. Select the store instead.
+            body = re.sub(r"float\s*\*\s*out = \(ist == 0\) \? rq : rq2;\s*for \(int k = 0; k < km; \+\+k\) out\[k\] = qn\[k\];",
+                          "for (int k = 0; k < km; ++k) { if (ist == 0) rq[k] = qn[k]; else rq2[k] = qn[k]; }", body)
         if "*" in ret: ret = "auto"
         # Apple's optimiser (safe math) can turn an inlined helper's conditional store through a reference into an unconditional one
         if any_ and not proto: b0 = body.index("{") + 1; body = body[:b0] + " " + " ".join(f"cc_any<{t_}> {n}({n}_cc);" for n, t_ in any_.items()) + body[b0:]

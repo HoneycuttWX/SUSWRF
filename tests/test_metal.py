@@ -977,6 +977,23 @@ extern "C" __global__ void shared_halves(float* a, float* b, int n) {
         self.assertIn("refused", K.REFUSED)
         self.assertIsNone(f._pipe)
 
+    def test_wsm7_remap_on_metal(self):
+        """A thread-local rain column with a null second species must compile and move water."""
+        from unittest.mock import patch
+        from arhtmodelviewer.metal import verify
+        from gpuwm.core import kernels as arwen
+        with patch.dict(os.environ, GPUWM_BINARY32="all"):
+            mod = cp.RawModule(code=arwen.module_source("wsm7"), options=tuple(arwen.module_options("wsm7")))
+            probe = mod.get_function("wsm7_remap_probe")
+            n = 32
+            rain = cp.asarray(np.linspace(0.001, 0.003, n, dtype=f4))
+            precip = cp.zeros(1, f4)
+            args = (cp.full(n, 100, f4), cp.ones(n, f4), cp.full(n, 5, f4), rain, precip, f4(10), i4(n))
+            result = verify.both(probe, (1, 1, 1), (1, 1, 1), args, 0)
+            self.assertIsNone(verify.verdict(result))
+            self.assertIn("rq", result["fields"])
+            self.assertGreater(float(precip[0]), 0)
+
     def test_every_kernel_of_arwen_compiles(self):
         """All of ArWen's kernels, as read and with their switches' values in the text; tests/metal_refused.txt has the ones Metal never took (physics the
         viewer does not offer, for the most part).  A few minutes the first time, half a minute from then on."""

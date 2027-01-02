@@ -150,7 +150,8 @@ NumPy). A store whose change is under the field's own rounding cannot be seen to
 **The other microphysics** (Dec 30, a 25 min storm each, 48 km on 2 km, kernels compared as above). No kernel wrong: Kessler, Lin, WSM3, WSM5, Ferrier, WSM6, WDM6, WSM7, WSM6R, Milbrandt-Yau,
 Morrison, NSSL, Thompson aerosol-aware. Thompson (8): one field over the limit, `thompson_warm_frozen_source_network`
 `graupel_number_per_kg`, 2.2e-2 of its level, in cells where the last graupel melts. It is rounding: in all three cells that differ, a tiny nudge of the inputs moves the processor's own answer by as much. For
-WSM7 (pointers of two kinds in one expression) the processor runs the scheme's main kernel. NSSL runs on the GPU since `shim.metal` has a `tgammaf`, which Metal lacks: within 0.95 units of the last place of the exact value (every 32-bit
+WSM7, the translator now branches on the destination of the remap copy. This keeps the thread array and the device null pointer separate.
+Both WSM7 kernels compile on Metal. In a 25-minute WSM7 storm, all four sampled column launches passed the CPU comparison. NSSL runs on the GPU since `shim.metal` has a `tgammaf`, which Metal lacks: within 0.95 units of the last place of the exact value (every 32-bit
 input of ordinary size, on the processor; a sample on the GPU). A step on 64 km at 2 km went from 0.147 to 0.045 s, with all 92 kernels compared right. Schemes that cannot start on a Mac: `environment.MP_NOT_ON_MAC`.
 Since then, over the same hour: Thompson with 2-moment graupel/hail (38; its tables made here, `maketables --hail`; 110 kernels right) follows the processor's storm too.
 

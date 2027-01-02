@@ -112,11 +112,11 @@ test("a Mac's menus say how fast each choice is and what its processor runs", ()
   Object.assign($('physSuite'), { value: '', options: [opt('', 'Built-in core'), opt('kf', 'Morrison + KF')] });
   for (const o of $('physSuite').options) o.dataset.name = o.text;
   $('grid').value = '1km';
-  const S = { speeds: { mac: 'Apple M5 Pro', core: { 9: { x: 187.2, cpu: [] }, 24: { x: 20, cpu: ['the main part of WSM7'] } },
+  const S = { speeds: { mac: 'Apple M5 Pro', core: { 9: { x: 187.2, cpu: [] }, 24: { x: 20, cpu: [] } },
     suites: { kf: { x: 90, cpu: [] } }, suites_3km: { kf: { x: 150, cpu: ['the Kain-Fritsch cumulus'] } } } };
   const show = new Function('$', 'S', part('function speedOf') + part('function showSpeeds') + ';return showSpeeds;')($, S);
   show(); show();                                       // (twice: the marks are not added up)
-  assert.deepEqual($('physMp').options.map(o => o.text), ['Milbrandt · 187×', 'WSM7 · 20× · part on CPU']);
+  assert.deepEqual($('physMp').options.map(o => o.text), ['Milbrandt · 187×', 'WSM7 · 20×']);
   assert.deepEqual($('physSuite').options.map(o => o.text), ['Built-in core', 'Morrison + KF · 90×']);
   assert.match($('speedInfo').textContent, /^About 187× .* 1 km, on an M5 Pro .*All of it runs on the GPU\.$/);
   $('grid').value = '3km'; $('physSuite').value = 'kf'; show();

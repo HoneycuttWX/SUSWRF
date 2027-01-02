@@ -38,3 +38,8 @@
 ### Back from another tab
 
 - **Clouds no longer fall behind:** after a while in another tab, the clouds could play far behind the storm and take many updates to catch up. They now show the storm as it is as soon as its next update comes in, and so does a tornado's marker. A paused storm or replay that goes on no longer slows them either.
+
+### On a Mac
+
+- Saved setups that use WSM7 now run its main calculation on the GPU by default when the GPU passes its checks. WSM7 remains available only through saved setups. The default choice for new runs is unchanged.
+- The README explains the one-time ZIP download, automatic updates and GPU checks.

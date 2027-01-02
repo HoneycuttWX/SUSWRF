@@ -173,11 +173,11 @@ class Switch(unittest.TestCase):
                 for n in ("gamma-tab", "qi-qc", "qi-qr"):
                     (Path(d) / f"ishmael-{n}.bin").touch()
 
-    def test_microphysics_apples_gpu_refuses(self):
+    def test_saved_microphysics_on_metal(self):
         for mp in (2, 24, 50, 51, 52, 53):
             _, got, notes = self.ask("metal", True, "", mp=mp)
             self.assertEqual(got, mp)
-            self.assertEqual("cannot run on a Mac's GPU" in notes, mp == 24)
+            self.assertNotIn("cannot run", notes)
             self.assertNotIn("cannot run", self.ask("cpu", True, "", mp=mp)[2])
             self.assertEqual(self.ask("cuda", True, "", "win32", mp=mp)[1:], (mp, ""))
 
@@ -189,7 +189,7 @@ class Switch(unittest.TestCase):
         for k, label in old.items():                                        # (a setup made on another machine)
             self.assertEqual("not on a Mac" in label, k in mp_not_on_this_mac())
         for k, label in {**menu, **old}.items():
-            self.assertEqual("cannot run on a Mac's GPU" in label, k == 24)
+            self.assertNotIn("cannot run", label)
         elsewhere = microphysics_menu(False)[0]
         self.assertEqual([m["id"] for m in elsewhere], list(MICROPHYSICS_MENU))
         self.assertTrue(all(m["label"].startswith(MICROPHYSICS[m["id"]]) for m in elsewhere))
@@ -207,7 +207,7 @@ class Switch(unittest.TestCase):
         known = E.MAC_CPU_SMALL + tuple(start for start, _ in E.MAC_CPU_PARTS)
         self.assertEqual([k for g in ("core", "suites", "suites_3km") for v in raw[g].values() for k in v["cpu"] if not k.startswith(known)], [])
         said = E.mac_speeds()
-        self.assertEqual([k for k, v in said["core"].items() if v["cpu"]], [str(k) for k in E.MP_NOT_ON_METAL])
+        self.assertEqual([k for k, v in said["core"].items() if v["cpu"]], [])
         for k, v in said["suites"].items():
             self.assertEqual("the Noah soil model" in v["cpu"], "-noah-" in k, k)
         for k, v in said["suites_3km"].items():

@@ -40,29 +40,41 @@ The first start compiles shaders, so **Drive** stays grey for about 20 seconds o
 
 ### On a Mac
 
-It runs on Macs with Apple Silicon (M1 or newer), with the model on the Mac's GPU. You need 16 GB of memory, internet for setup, and two things that setup does not install for you:
+Atmos-WRF uses the GPU on **Apple Silicon Macs (M1 or newer)**. You need 16 GB of memory and internet access for setup. Intel Macs aren't supported.
 
-- **Python 3.13** from [python.org](https://www.python.org/downloads/macos/). 3.12 and 3.14 are accepted too.
-- **Apple's Command Line Tools.** Open Terminal and run `xcode-select --install`.
+#### First installation
 
-1. Download **Source code (zip)** as above and double-click it to extract it.
-2. Double-click **`Atmos-WRF-Mac.command`** in the extracted folder. The first start downloads what it needs and checks your Mac's GPU, which takes a minute or two. Then the viewer opens in your browser.
-3. Keep the Terminal window open while you use the app. Close it to stop.
+1. Install **Python 3.13** for Apple Silicon from [python.org](https://www.python.org/downloads/macos/). Python 3.12 and 3.14 also work.
+2. Open Terminal and run `xcode-select --install` to install **Apple's Command Line Tools**. Wait for installation to finish.
+3. Download **Source code (zip)** from the [latest release](https://github.com/HoneycuttWX/SUSWRF/releases/latest) and double-click the ZIP to extract the whole folder.
+4. Double-click **`Atmos-WRF-Mac.command`** in that folder. Setup downloads the remaining files into `runtime`, then checks the GPU against the CPU. The first check takes a minute or two. The viewer opens in your browser.
 
-If macOS won't open the file, that is because it came from the internet. If you trust this download, open **System Settings > Privacy & Security** and click **Open Anyway**.
+If macOS blocks the launcher and you trust the download, go to **System Settings > Privacy & Security** and click **Open Anyway**.
 
-You can also start it from Terminal in that folder with `bash Atmos-WRF-Mac.command`. Add `--chase` to open straight into chase mode, or `--help` for the other options.
+#### Starting and updating
 
-If the GPU doesn't pass the check, or stops during a run, the model moves to the processor by itself. That is slower, and a run that was going has to be started again. The next start tries the GPU again. If the check could not finish twice, it is tried again after three days, or at once with `--gpu`. `--cpu` always uses the processor.
+**You only need to download the ZIP once.** Double-click `Atmos-WRF-Mac.command` in the same folder each time. It checks GitHub for [updates](#update) and installs compatible releases automatically before opening the viewer. Your saved runs and setups stay in place. A fresh copy in another folder downloads its own setup files again.
 
-What works: the viewer, storms from soundings (with fronts, terrain, fire and hurricanes), ERA5 files and HRRR weather, and chase mode, with its internet link for friends. What doesn't yet:
+Keep Terminal open while you use the app. Close it to stop. If the browser doesn't open, use the address printed in Terminal.
 
-- TEMPO microphysics and its physics suite can't start on a Mac. The menus leave them out, and a setup from another computer that uses it runs Milbrandt-Yau instead.
-- WSM7 (only in old saved setups) can't run on a Mac's GPU. The processor runs its main part.
-- The processor also runs one part of some physics suites, which makes them slower: the Noah soil, CAM3 radiation, the TKE-EDMF turbulence, one cloud step of the older RRTMG radiation, and Kain-Fritsch, Grell-Freitas and Grell-Devenyi cumulus on grids of 3 km and coarser.
-- An HRRR run on the default grid can grow very large and slow. A fixed grid of about 200 km is a good start.
+#### Running the model
 
-Setup puts everything in the folder's `runtime`, so a new copy in another folder downloads it again.
+You can build storms from soundings, add fronts, terrain, fire or hurricanes, use ERA5 or HRRR weather, and share a chase with friends. For HRRR, try a fixed grid about 200 km across first. The default grid can grow large enough to slow the run considerably.
+
+- **Saved setups with WSM7 now run its main calculation on the Mac’s GPU.** WSM7 isn't in the menu for new runs.
+- **All physics suites except TEMPO work on Mac.** The menus omit TEMPO. Saved setups that request TEMPO microphysics use Milbrandt-Yau instead. Jensen-ISHMAEL also needs its data tables to appear in the menu.
+- **Some physics options use both the GPU and CPU.** Look for **part on CPU** in the menus. This can slow a run, especially with Noah soil, CAM3 radiation or TKE-EDMF turbulence.
+
+#### GPU checks and Terminal options
+
+The launcher checks the GPU again after changes to macOS or the model. If only some calculations fail the check, those run on the CPU. If the GPU can't be used, the whole model runs on the CPU, which is slower. If a GPU error interrupts a run, start the run again.
+
+From Terminal in the extracted folder, run `bash Atmos-WRF-Mac.command` with one of these options:
+
+- `--chase` opens chase mode directly.
+- `--gpu` retries the GPU check immediately instead of waiting for the next scheduled check.
+- `--cpu` uses the CPU for this session.
+- `--help` lists all options.
 
 ### Snow and wildfires (test)
 

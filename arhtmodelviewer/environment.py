@@ -177,8 +177,6 @@ MICROPHYSICS_MENU = (8, 9, 10, 18, 26, 28, 30, 38, 50, 51, 52, 53, 55, 56, 900)
 #: What a Mac cannot start: TEMPO's tables and library are not planned there.  P3's (50-53) are made by p3_mac.py.
 #: Jensen-ISHMAEL (55) runs where its tables are (wrf_tables_mac.py); those of 38 are made when a run first asks for them (sim._hail_tables).
 MP_NOT_ON_MAC = (900,)
-#: Whose main kernel Apple's GPU language refuses (pointers of two kinds in one expression): the processor runs it.
-MP_NOT_ON_METAL = (24,)
 
 
 def mp_not_on_this_mac() -> tuple:
@@ -194,8 +192,6 @@ def microphysics_menu(mac: bool) -> tuple[list, list]:
     def label(k):
         if k in without:
             return f"{MICROPHYSICS[k]} - not on a Mac: runs Milbrandt-Yau"
-        if mac and k in MP_NOT_ON_METAL:
-            return f"{MICROPHYSICS[k]} - cannot run on a Mac's GPU, only its processor"
         if mac and k == 18:                       # (not 15x slower on a Mac's GPU: the page has its speed, mac_speeds)
             return f"{MICROPHYSICS[k]} (may set off stray cells)"
         return MICROPHYSICS[k] + (f" ({MP_REMARKS[k]})" if k in MP_REMARKS else "")
@@ -206,7 +202,7 @@ def microphysics_menu(mac: bool) -> tuple[list, list]:
 #: What a Mac's processor runs of a scheme or suite (by the start of the kernel's name), in the page's words.
 MAC_CPU_PARTS = (("noah_column", "the Noah soil model"), ("cam_", "the CAM3 radiation"), ("satmedmf_", "the TKE-EDMF turbulence"),
                  ("rmcw_", "one cloud step of the RRTMG radiation"), ("kf_", "the Kain-Fritsch cumulus"), ("gf", "the Grell-Freitas cumulus"),
-                 ("gd_", "the Grell-Devenyi cumulus"), ("wsm7", "the main part of WSM7"))
+                 ("gd_", "the Grell-Devenyi cumulus"))
 #: Its small change: the viewer's own two, and steps that take no time.
 MAC_CPU_SMALL = ("arht_", "rls_radconst", "rla_probe", "rlw_probe", "rmcw_probe", "rp_probe")
 
