@@ -112,7 +112,8 @@ const CloudTemporal = (() => {
   }
 
   // Automatic cloud scale.  gpuMs: whole-frame GPU ms (null when no timer); budgetMs: frame budget; loadLevel 0..4.
-  // Down after 0.5 s over 1.08 x budget, up after 2.5 s under 0.72 x budget, at most one change per 2 s; the load cap
+  // Down after 0.5 s over 1.08 x budget (two steps over 2.2 x), up after 2.5 s under 0.72 x budget (twice as long after each
+  // step up that did not last 8 s, 5 minutes at the most), at most one change per 2 s; the load cap
   // (Simulation Priority / higher levels -> lower scale) applies at the next allowed change.
   function autoScale(state, gpuMs, budgetMs, loadLevel, now) {
     const a = state.auto || state;
@@ -125,20 +126,23 @@ const CloudTemporal = (() => {
       return { scale: a.scale, idx: a.idx, changed: true, reason: 'start' };
     }
     if (Number.isFinite(gpuMs) && gpuMs > 0 && now >= a.settleUntil) a.ema = a.ema === null ? gpuMs : a.ema + 0.15 * (gpuMs - a.ema);
+    if (a.wait > 2500 && a.up === a.lastChange && now - a.up > 30000) a.wait = 2500;       // (a step up that lasted: the load is gone)
     let want = a.idx, why = '';
     if (a.idx > cap) { want = cap; why = 'load'; }
     else if (a.ema !== null) {
       if (a.ema > 1.08 * budget) {
         a.goodSince = null; if (a.badSince === null) a.badSince = now;
-        if (now - a.badSince >= 500) { want = a.idx - 1; why = 'gpu'; }
+        if (now - a.badSince >= 500) { want = a.idx - (a.ema > 2.2 * budget ? 2 : 1); why = 'gpu'; }
       } else if (a.ema < 0.72 * budget) {
         a.badSince = null; if (a.goodSince === null) a.goodSince = now;
-        if (now - a.goodSince >= 2500) { want = a.idx + 1; why = 'headroom'; }
+        if (now - a.goodSince >= (a.wait || 2500)) { want = a.idx + 1; why = 'headroom'; }
       } else a.goodSince = a.badSince = null;
     }
     want = clamp(want, 0, cap);
     let changed = false;
     if (want !== a.idx && now - a.lastChange >= 2000) {
+      if (why === 'headroom') a.up = now;
+      else if (why === 'gpu' && now - a.up < 8000) a.wait = Math.min(300000, 2 * (a.wait || 2500));
       a.idx = want; a.scale = AUTO_LADDER[want]; a.lastChange = now; a.settleUntil = now + 400;
       a.ema = null; a.goodSince = a.badSince = null; a.changes++; a.reason = why; changed = true;
     }
@@ -310,6 +314,19 @@ const CloudTemporal = (() => {
     vec4 h = r / max(ws, 1e-4);
     return fin4(h) ? h : textureLod(uHistCol, uv, 0.0);
   }
+  // The history of the open pixel (sky, or far ground: ter) nearest to hp, or x < 0: where a piece of debris, a wire or a
+  // twig has just been there is none of its own, and the cloud goes on behind it
+  const ivec2 RING[8] = ivec2[8](ivec2(1, 0), ivec2(-1, 0), ivec2(0, 1), ivec2(0, -1), ivec2(1, 1), ivec2(-1, -1), ivec2(1, -1), ivec2(-1, 1));
+  ivec2 openNear(ivec2 hp, ivec2 top, bool ter) {
+    for (int i = 0; i < 32; i++) {                 // (rings of 1, 2, 4 and 6 pixels; one loop of a fixed count: Direct3D's compiler)
+      int r = i < 8 ? 1 : i < 16 ? 2 : i < 24 ? 4 : 6;
+      ivec2 q = hp + r * RING[i & 7];
+      if (any(lessThan(q, ivec2(0))) || any(greaterThan(q, top))) continue;
+      vec4 h = texelFetch(uHistAux, q, 0);
+      if (fin4(h) && h.a == 0.0 && h.y >= 1.0 && (h.x < 0.0) == ter) return q;
+    }
+    return ivec2(-1);
+  }
   vec3 show(vec4 s) { vec3 c = s.rgb + s.a * vec3(0.55, 0.60, 0.70); return pow(c / (1.0 + c), vec3(1.0 / 2.2)); }
   void main() {
     vec2 uv = ndc * 0.5 + 0.5;
@@ -426,6 +443,15 @@ const CloudTemporal = (() => {
       tRep = pd > 0.0 ? min(bestD.r, pd) : bestD.r; tFr = min(bestD.g, tRep); curR = clamp(bestD.b, 0.0, 1.0);
     }
     cur = sane(cur);
+    // Thin cloud is stepped over by many of the rays: a frame in which all of them here did has no distance for it. The one
+    // it had is kept while the history still shows it -- else it is looked for as if it were infinitely far, and the next
+    // ray that meets it finds a history of another depth and drops it
+    if (cloudW <= 1e-4 && skyPix && pd == 0.0 && uReset == 0) {
+      ivec2 hp = clamp(ivec2(uv * uFull), ivec2(0), fullMax);
+      vec4 h0 = texelFetch(uHistAux, hp, 0);
+      if (h0.a > 0.0) { ivec2 q = openNear(hp, fullMax, false); if (q.x >= 0) { hp = q; h0 = texelFetch(uHistAux, hp, 0); } }
+      if (fin4(h0) && h0.a == 0.0 && h0.x > 0.0 && h0.x < uFarT && texelFetch(uHistCol, hp, 0).a < 0.99) { tRep = h0.x; tFr = min(tFr, tRep); }
+    }
     if (!(tRep > 0.0 && tRep < 6.0e4)) tRep = 1e4;
     if (mw < 1e-4) { vec4 x = toClip(cur); m1 = x; m2 = x * x; mw = 1.0; }
 
@@ -461,8 +487,27 @@ const CloudTemporal = (() => {
     if (uReset == 1) rej = 1;
     else if (offs) rej = 2;
     else {
-      hist = sane(histCR(uvPrev));
-      hAux = texelFetch(uHistAux, clamp(ivec2(uvPrev * uFull), ivec2(0), fullMax), 0);
+      ivec2 hp = clamp(ivec2(uvPrev * uFull), ivec2(0), fullMax);
+      hAux = texelFetch(uHistAux, hp, 0);
+      // An open pixel takes the history of open ones only: at a piece of debris the cloud's was cut short, or is none,
+      // and where many fly about the sky shone through thin cloud in patches
+      bool mixed = false;
+      if (pd == 0.0) {
+        vec2 sp = uvPrev * uFull - 0.5, f = fract(sp);
+        ivec2 b = ivec2(floor(sp));
+        vec4 sum = vec4(0.0); float ws = 0.0;
+        for (int k = 0; k < 4; k++) {
+          ivec2 o = ivec2(k & 1, k >> 1), q = clamp(b + o, ivec2(0), fullMax);
+          if (texelFetch(uHistAux, q, 0).a > 0.0) { mixed = true; continue; }
+          float w = (o.x == 1 ? f.x : 1.0 - f.x) * (o.y == 1 ? f.y : 1.0 - f.y);
+          sum += sane(texelFetch(uHistCol, q, 0)) * w; ws += w;
+        }
+        if (hAux.a > 0.0) {
+          ivec2 q = openNear(hp, fullMax, terPix);
+          if (q.x >= 0) { hAux = texelFetch(uHistAux, q, 0); hist = sane(texelFetch(uHistCol, q, 0)); }
+        } else if (mixed) hist = ws > 1e-3 ? sum / ws : sane(texelFetch(uHistCol, hp, 0));
+      }
+      if (!mixed) hist = sane(histCR(uvPrev));
       if (!fin4(hAux)) rej = 3;
       float hf = hAux.a;
       if (rej == 0) {
@@ -498,7 +543,14 @@ const CloudTemporal = (() => {
     vec4 cc = toClip(cur);
     vec4 lo = min(mu - g * sig, cc), hi = max(mu + g * sig, cc);
     vec4 ctr = 0.5 * (lo + hi), ext = 0.5 * (hi - lo) + vec4(1e-3, 5e-4, 5e-4, 2e-3);
-    vec4 hc = toClip(hist), v = hc - ctr, u = abs(v / ext);
+    vec4 hc = toClip(hist);
+    // Thin cloud (wisps, a weak funnel) that this frame's nine rays stepped over is no proof it is gone: held to them it
+    // was wiped by every frame that missed it and came back at the blend's few per cent, so one that a ray in four meets
+    // showed at half its strength, one in ten at a fifth. It fades by the blend alone, and comes by it: held to the frames
+    // that meet it only, it would be too strong (not through a flash)
+    float opM = max(1.0 - hist.a, 1.0 - mu.w);
+    ext += (1.0 - smoothstep(0.25, 0.6, opM)) * (1.0 - smoothstep(0.4, 0.6, uReactGlobal)) * vec4(max(abs(hc.xyz), abs(mu.xyz)), opM);
+    vec4 v = hc - ctr, u = abs(v / ext);
     float m = max(max(u.x, u.y), max(u.z, u.w));
     // (a flash lights all of it at once: there the old light may not be kept, or the far ground stays a dark line)
     float take = max(own, smoothstep(0.4, 0.6, uReactGlobal));

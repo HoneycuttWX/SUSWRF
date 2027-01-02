@@ -13,12 +13,16 @@ TKE closure in place of the real-data PBL scheme.
 from __future__ import annotations
 
 import dataclasses
+import json
 import math
+import os
+import sys
 import time
 
 BATCH_SIDES = False       # (measured slower on a real dryline run, 2026-11-19: off) a boundary frame's four sides' air masses in one call each (environment.airmass_sides)
 STRIP_AIR = True          # a re-fit's new patch: the air masses worked out only on the newly covered strip (new_state keep)
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import numpy as np
 
@@ -129,35 +133,95 @@ class PhysicsOptions:
     soil_type: int = 6              # STATSGO category (6 = loam)
 
 
-# Every microphysics scheme ArWen (gpuwm 2.9.2) runs, by WRF number.
+# Every microphysics scheme ArWen (gpuwm 3.1.5) runs, by WRF number and by its name in the WRF Users' Guide (its physics page, "Microphysics Option
+# Details and References"); 106 and 900 are not in there.
 MICROPHYSICS = {
-    1: "Kessler (warm rain)",
+    1: "Kessler",
     2: "Purdue Lin",
-    3: "WSM3",
-    4: "WSM5",
-    5: "Ferrier-Aligo",
-    6: "WSM6",
-    8: "Thompson",
-    9: "Milbrandt-Yau 2-moment (best without tables)",
-    10: "Morrison 2-moment (recommended)",
-    16: "WDM6",
-    18: "NSSL 2-moment (very slow: ~15x; may set off stray cells)",
-    24: "WSM7 (hail)",
-    28: "Thompson aerosol-aware",
-    38: "Thompson scheme with 2-moment graupel/hail",
-    50: "P3 1-ice category, 1-moment cloud water",
+    3: "WRF single-moment 3-class (WSM3)",
+    4: "WRF single-moment 5-class (WSM5)",
+    5: "Ferrier Eta",
+    6: "WRF single-moment 6-class (WSM6)",
+    8: "Thompson et al.",
+    9: "Milbrandt-Yau double-moment 7-class",
+    10: "Morrison double-moment",
+    16: "WRF double-moment 6-class (WDM6)",
+    18: "NSSL double-moment scheme with hail and CCN prediction",
+    24: "WRF single-moment 7-class (WSM7)",
+    26: "WRF double-moment 7-class (WDM7)",
+    28: "Thompson Aerosol-aware",
+    30: "HUJI spectral bin microphysics",
+    38: "Thompson Hail/Graupel/Aerosol",
+    50: "P3 1-ice category, single-moment cloud water",
     51: "P3 1-ice category plus double-moment cloud water",
     52: "P3 2-ice categories plus double-moment cloud water",
     53: "P3 1-ice category, 3-moment ice, plus double-moment cloud water",
-    55: "Jensen-ISHMAEL (Ice-Spheroids Habit Model with Aspect-ratio Evolution) scheme",
+    55: "Jensen-ISHMAEL (Ice-Spheroids Habit Model with Aspect-ratio Evolution)",
+    56: "NTU multi-moment",
     106: "WSM6R (revised WSM6)",
-    900: "TEMPO (double precision: very slow on this GPU)",
+    900: "TEMPO (Thompson-Eidhammer Microphysics Parameterization for Operations)",
+}
+#: What the menu adds after a name.
+MP_REMARKS = {
+    9: "best without tables",
+    10: "recommended",
+    18: "very slow: ~15x; may set off stray cells",
+    30: "very slow: ~15x; bin scheme",
+    900: "double precision: very slow on this GPU",
 }
 # What the page offers: the current research-grade two-moment schemes, best first.  The single-moment and
 # older schemes (Kessler, Lin, WSM3/5/6/6R/7, WDM6, Ferrier-Aligo) are left out as obsolete for storm-scale
 # work.  NSSL is offered last, labelled slow: in this model it set off spurious cells across the domain and
 # ran 15x slower (docs/PROGRESS.md, 2026-10-24).  A saved setup with one of the others still runs it.
-MICROPHYSICS_MENU = (8, 9, 10, 18, 28, 38, 50, 51, 52, 53, 55, 900)
+MICROPHYSICS_MENU = (8, 9, 10, 18, 26, 28, 30, 38, 50, 51, 52, 53, 55, 56, 900)
+#: What a Mac cannot start: TEMPO's tables and library are not planned there.  P3's (50-53) are made by p3_mac.py.
+#: Jensen-ISHMAEL (55) runs where its tables are (wrf_tables_mac.py); those of 38 are made when a run first asks for them (sim._hail_tables).
+MP_NOT_ON_MAC = (900,)
+#: Whose main kernel Apple's GPU language refuses (pointers of two kinds in one expression): the processor runs it.
+MP_NOT_ON_METAL = (24,)
+
+
+def mp_not_on_this_mac() -> tuple:
+    root = Path(os.environ.get("GPUWM_ISHMAEL_TABLE_ROOT", ""))
+    return MP_NOT_ON_MAC + (() if root.is_dir() and len(list(root.glob("ishmael-*.bin"))) == 3 else (55,))
+
+
+def microphysics_menu(mac: bool) -> tuple[list, list]:
+    """What the page offers on this machine, and the schemes only a saved setup still has: [{id, label}].  A Mac's menu leaves out what cannot
+    start there; a setup made elsewhere that has one runs Milbrandt-Yau (sim._microphysics), and its label says so."""
+    without = mp_not_on_this_mac() if mac else ()
+
+    def label(k):
+        if k in without:
+            return f"{MICROPHYSICS[k]} - not on a Mac: runs Milbrandt-Yau"
+        if mac and k in MP_NOT_ON_METAL:
+            return f"{MICROPHYSICS[k]} - cannot run on a Mac's GPU, only its processor"
+        if mac and k == 18:                       # (not 15x slower on a Mac's GPU: the page has its speed, mac_speeds)
+            return f"{MICROPHYSICS[k]} (may set off stray cells)"
+        return MICROPHYSICS[k] + (f" ({MP_REMARKS[k]})" if k in MP_REMARKS else "")
+    menu = [k for k in MICROPHYSICS_MENU if k not in without]
+    return ([{"id": k, "label": label(k)} for k in menu],
+            [{"id": k, "label": label(k)} for k in MICROPHYSICS if k not in menu])
+
+#: What a Mac's processor runs of a scheme or suite (by the start of the kernel's name), in the page's words.
+MAC_CPU_PARTS = (("noah_column", "the Noah soil model"), ("cam_", "the CAM3 radiation"), ("satmedmf_", "the TKE-EDMF turbulence"),
+                 ("rmcw_", "one cloud step of the RRTMG radiation"), ("kf_", "the Kain-Fritsch cumulus"), ("gf", "the Grell-Freitas cumulus"),
+                 ("gd_", "the Grell-Devenyi cumulus"), ("wsm7", "the main part of WSM7"))
+#: Its small change: the viewer's own two, and steps that take no time.
+MAC_CPU_SMALL = ("arht_", "rls_radconst", "rla_probe", "rlw_probe", "rmcw_probe", "rp_probe")
+
+
+def mac_speeds() -> dict:
+    """{"mac": the Mac it was measured on, "core" / "suites" / "suites_3km": {id: {"x": times real time, "cpu": [what its processor runs]}}}, from
+    tests/mac_speeds.py's file."""
+    d = json.loads((Path(__file__).with_name("metal") / "speeds.json").read_text())
+    for group in ("core", "suites", "suites_3km"):
+        for v in d.get(group, {}).values():
+            kernels = [k for k in v["cpu"] if not k.startswith(MAC_CPU_SMALL)]
+            v["cpu"] = [words for start, words in MAC_CPU_PARTS if any(k.startswith(start) for k in kernels)]
+    return d
+
+
 # The default physics: the classic WRF CONUS suite (Thompson + YSU + MM5 surface layer + Noah + RRTMG).  In
 # side-by-side 100-min runs of a classic supercell (2026-10-24) it kept the most realistic cold pools (RFD
 # -3.6 to -4.3 K, FFD ~-3 K, as observed in tornadic supercells; the idealized core's RFD reached -8 K), a
@@ -170,6 +234,10 @@ _SUITE_MP = {28, 8, 900, 9, 10, 50, 18}
 # Suite switches the viewer keeps its own values for (its grid presets, idealized flat world).
 _SUITE_SKIP = {"moist", "top_lid", "terrain_opt", "diff_6th_factor", "diff_6th_opt", "diff_6th_slopeopt",
                "epssm", "mosaic_lu", "mosaic_soil", "usemonalb", "rdlai2d", "fractional_seaice"}
+
+
+#: a suite's settings that only its cumulus scheme reads
+_CUMULUS_ONLY = ("cudt_minutes", "maxiens", "maxens", "maxens2", "maxens3", "ensdim", "cu_diag", "cugd_avedx", "convtrans_avglen_m")
 
 
 def physics_suites(menu: bool = False) -> list[dict]:
@@ -187,7 +255,7 @@ def physics_suites(menu: bool = False) -> list[dict]:
                     "surface": bool(sw.get("sf_sfclay_physics") or sw.get("bl_pbl_physics")),
                     "radiation": bool(sw.get("ra_lw_physics") or sw.get("ra_sw_physics"))})
     if menu:
-        out = [s for s in out if s["mp_physics"] in _SUITE_MP]
+        out = [s for s in out if s["mp_physics"] in _SUITE_MP and not (sys.platform == "darwin" and s["mp_physics"] in MP_NOT_ON_MAC)]
         for s in out:
             if s["id"] == RECOMMENDED_SUITE:
                 s["label"] += " (best suite)"
@@ -302,6 +370,8 @@ class Environment:
             # gpuwm's HAILCAST hail-size diagnostic off: nothing here reads it and it never feeds back on the storm,
             # but it cost mature 1 km storms ~12 % of their speed (-1 = gpuwm's automatic: on up to 4 km)
             hailcast_opt=0,
+            # Polarimetric radar output from SBM scheme
+            sbm_diagnostics=1 if ph.mp_physics == 30 else 0,
             # Thompson's record of the cloud water that settles out (CLOUDNC): nothing here reads it, and gpuwm
             # documents it as output only
             thompson_cloud_surface_booking=not SKIP_UNREAD,
@@ -311,7 +381,8 @@ class Environment:
             sw = {k: v for k, v in self.suite.items() if k not in _SUITE_SKIP and hasattr(cfg, k)}
             if g.dx < 3000.0:
                 sw["cu_physics"] = 0                   # convection-permitting: no cumulus scheme
-                sw.pop("cudt_minutes", None)
+                for k in _CUMULUS_ONLY:                # (ArWen refuses these without the scheme that reads them)
+                    sw.pop(k, None)
             if sw.get("sf_sfclay_physics"):
                 sw.update(isfflx=1, tke_drag_coefficient=0.0, tke_heat_flux=0.0)
             if ph.les:
@@ -348,9 +419,18 @@ class Environment:
     def needs_driver(self, cfg) -> bool:
         """gpuwm's persistent physics driver is needed by a suite's PBL / surface /
         radiation, by WDM6 and NSSL (they keep state in it), and by Thompson
-        aerosol-aware and TEMPO (it initializes their aerosols)."""
+        aerosol-aware, its graupel / hail form and TEMPO (it initializes their aerosols)."""
         from gpuwm.core.physics_inventory import physics_enabled
-        return bool(physics_enabled(cfg) or int(cfg.mp_physics) in (16, 18, 28, 38, 900))
+        return bool(physics_enabled(cfg) or int(cfg.mp_physics) in (16, 18, 26, 28, 30, 38, 56, 900))
+
+    def _thermal_inertia(self, lat) -> float:
+        """What the five-layer slab soil keeps its heat by (THERIN / 100 of WRF's LANDUSE.TBL), for the run's land and season, by landuse_init's rule."""
+        from gpuwm.core.landuse import LANDUSE_COLUMNS, load_landuse_table
+        table = load_landuse_table()
+        day = self.start_time.timetuple().tm_yday if self.start_time else 117
+        winter = (day < 105 or day > 288) != (float(np.mean(lat)) < 0)
+        row = table.values[min(2 if winter else 1, table.luseas) - 1, int(self.physics.landuse) - 1]
+        return float(np.float32(row[LANDUSE_COLUMNS.index("thermal_inertia")]) / np.float32(100.0))
 
     def attach_physics(self, s, cfg, rect=None) -> None:
         """gpuwm's physics driver for a state: uniform land (the sounding's surface
@@ -365,20 +445,26 @@ class Environment:
             lat, lon = self.latlon(X, Y)
         else:
             lat, lon = np.full((ny, nx), ph.latitude), np.full((ny, nx), self.longitude)
+        import datetime as _dt
         t0 = self.surface_temperature()
         kw = dict(landmask=1.0, tsk=t0, soil_temperature=t0 - 2.0, soil_moisture=ph.soil_moisture,
                   ivgtyp=ph.landuse, isltyp=ph.soil_type, vegfra=ph.vegetation, tmn=t0 - 6.0)
+        if cfg.sf_surface_physics == 1:
+            kw["thermal_inertia"] = self._thermal_inertia(lat)
         if not cfg.ra_lw_physics:
             kw["glw"] = DECLARED_CONSTANT_GLW_WM2
         if cfg.ra_lw_physics or cfg.ra_sw_physics:
-            import datetime as _dt
             start = self.start_time or _dt.datetime(2011, 4, 27, 18, tzinfo=_dt.timezone.utc)
             kw.update(radiation_start_time=start, radiation_latitude=np.asarray(lat, dtype=np.float64),
                       radiation_longitude=np.asarray(lon, dtype=np.float64))
             if cfg.sf_surface_physics == 4:
                 kw.update(noahmp_start_time=start, noahmp_latitude=np.asarray(lat, dtype=np.float64),
                           noahmp_longitude=np.asarray(lon, dtype=np.float64))
+        from . import aerosols
+        aerosols.start(s, lat, lon, (self.start_time or _dt.datetime(2011, 4, 27, 18)).strftime("%Y-%m-%d"), float(cfg.dx))
         drv = initialize_physics(s, cfg, **kw)
+        aerosols.start_bins(s, (getattr(drv, "fields", None) or {}).get("xland"))
+        aerosols.keep_edges(s)
         if getattr(s, "physics", None) is None:
             s.physics = drv
         if SKIP_UNREAD:

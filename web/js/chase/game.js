@@ -55,6 +55,9 @@ function unpack(buf) {
   return { header: JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, hl))), data: new Uint8Array(buf, 4 + hl) };
 }
 
+// the performance recorder (perfrec.js): off unless asked for
+const Rec = window.PerfRec || { on: false };
+
 const Chase = (() => {
   // the storm is fetched about once a second (VOL_MIN) and blended into the picture over the time between fetches;
   // a fetch that takes long (a slow model step, the CPU backend, a slow link) spaces the next ones out (VOL_LOAD x
@@ -85,7 +88,7 @@ const Chase = (() => {
   const CAMS = ['chase', 'hood', 'driver'];
   // 3.4.8 temporal clouds (Display -> Quality: Temporal clouds). THE default for every player who has not picked one
   // ('off' = native clouds). The accepted values of the four temporal keys, for the load-time check.
-  const TEMPORAL_DEFAULT = 'off';
+  const TEMPORAL_DEFAULT = 'auto';
   const TEMPORAL_MODES = ['off', 'performance', 'balanced', 'quality', 'ultra', 'auto'];
   const CLOUD_SCALES = ['mode', '0.5', '0.6', '0.67', '0.75', '0.85', '1'];
   const TEMPORAL_DEBUG = ['off', 'depth', 'motion', 'valid', 'rejected', 'confidence', 'current', 'resolved'];
@@ -112,6 +115,16 @@ const Chase = (() => {
   const priority = ChasePriority.create();
   const policy = () => priority.read(Net.local, st.vis?.hostLite, Net.st.hosting, performance.now(),
     st.vis && temporalMode() !== 'off' && Render.temporalStats?.()?.active, Render.gpuMs?.());
+  // the last key, mouse, touch or gamepad input, and the last answer of the server (priority.js rest)
+  let inputAt = performance.now(), heardAt = performance.now();
+  for (const k of ['keydown', 'pointermove', 'pointerdown', 'wheel', 'touchstart', 'focus']) window.addEventListener(k, () => { inputAt = performance.now(); }, { capture: true, passive: true });
+  const padUsed = () => [...(navigator.getGamepads ? navigator.getGamepads() : [])].some(p => p && p.connected && (p.axes.some(a => Math.abs(a) > 0.15 && Math.abs(a) <= 1) || p.buttons.some(b => b.pressed)));
+  function resting(now) {
+    if (now - inputAt > 1000 && (st.keys.size || padUsed())) inputAt = now;
+    const rp = typeof ChaseReplay !== 'undefined' ? ChaseReplay.st.rp : null, c = st.car;
+    return ChasePriority.rest({ run: st.run, replay: rp, heard: heardAt, input: inputAt, watching: st.cinema || (st.spec && st.spec.mode === 'tornado'),
+                                busy: Rec.on || st.waitGround || (!st.spec && (!st.spawned || (c && Math.abs(c.speed) > 0.5))) || !!(st.lastOthers && st.lastOthers.length) }, now);
+  }
   const hostCap = (budget = policy()) => Math.min(+st.vis.hostFps || 60, budget?.fixed ? 60 : budget?.fps || 60);
   // 3.4.8: a camera cut (view switch, teleport, respawn, replay seek, new run, tab back ...): the temporal clouds must not
   // reproject their history across it. Render.frame gets view.camCut = {n, reason}; a changed n resets the history.
@@ -141,6 +154,24 @@ const Chase = (() => {
     if (!Render.mainReady() || Render.temporalStats()?.fallback) return;           // (still compiling, or this GPU cannot)
     st.tcHelp = true; camCut('settings: temporal'); showVis();
     say('The graphics card cannot keep up: temporal clouds switched on (Settings, Display). The view may pause once', 6000);
+  }
+  // Resolution on a Mac: 720p, 1080p or 1440p.  Automatic (the default): the window's own size, at most 1080 lines -- a Retina
+  // screen has several times the pixels a cloud needs -- and at most 720 once this Mac has been at the lowest dynamic
+  // resolution for RES_SLOW ms, or too slow at it for RES_OVER: it cannot hold 1080.  Kept until the page is left: going back would bring the load back.
+  // Not while this Mac also runs the storm: a frame's time then has the model's work on the same GPU in it and says nothing of
+  // what the Mac can draw.  The dynamic resolution follows that load, and comes back; once the run stops it is judged anew
+  const ON_MAC = /^Mac/.test(navigator.platform || ''), MAC_RES = ['auto', '1440', '1080', '720'], RES_SLOW = 8000, RES_OVER = 4000;
+  const runsStorm = () => { const r = st.run; return !!r && r.status === 'running' && !r.testdrive && !r.replay && Net.local; };
+  function macLines() {
+    if (!ON_MAC) return 0;
+    const shared = runsStorm();
+    if (st.gpuShared && !shared) Render.budgetAnew();
+    st.gpuShared = shared;
+    if (!shared && !st.res720 && st.vis.res === 'auto' && Render.lowFor && (Render.lowFor() >= RES_SLOW || Render.overFor() >= RES_OVER) && Render.mainReady()) {
+      st.res720 = true; Render.budgetAnew(.75); camCut('settings: res'); showVis();
+      say('This Mac cannot keep up at 1080p: now drawing at 720p (Settings, Display, Resolution)', 6000);
+    }
+    return st.res720 ? 720 : 1080;
   }
   // the temporal clouds' fields of the Render.frame view (missing in tests/chase_gpu.html: render.js then draws native clouds)
   function temporalView(budget) {
@@ -451,6 +482,7 @@ const Chase = (() => {
       if (Net.local && vis) hdr['X-Chase-Open'] = '1';
       if (policy()?.fixed && vis) hdr['X-Chase-Host-Page'] = '1';
       st.run = await getJSON('/api/state', Object.keys(hdr).length ? hdr : undefined);
+      heardAt = performance.now();
       priority.update(st.run, performance.now());
     } catch (e) { /* no answer this time: the run as last heard of (it was dropped, its warnings and tracks too, until the next) */ }
     // 3.4.8: a new run, a restarted one or a test drive taking over (or ending): the temporal clouds start afresh
@@ -531,11 +563,11 @@ const Chase = (() => {
       if (st.targets?.t >= r.t && Array.isArray(st.targets.tornadoes) &&
           !st.targets.tornadoes.some(t => t.id === tr.id)) continue;
       const p = tr.pts[tr.pts.length - 1];
-      out.push({ id: tr.id, x: p[1], y: p[2], ef: p[3], wind: p[4], pts: tr.pts });
+      out.push({ id: tr.id, x: p[1], y: p[2], ef: p[3], wind: p[4], anti: !!tr.anti, pts: tr.pts });
     }
     if (st.targets) for (const t of st.targets.tornadoes || []) {
       const o = out.find(o => o.id === t.id);
-      if (o) { o.x = t.x; o.y = t.y; if (t.wind) o.wind = t.wind; } else out.push({ id: t.id, x: t.x, y: t.y, wind: t.wind, ef: efOf(t.wind), pts: [] });
+      if (o) { o.x = t.x; o.y = t.y; if (t.wind) o.wind = t.wind; } else out.push({ id: t.id, x: t.x, y: t.y, wind: t.wind, anti: !!t.anti, ef: efOf(t.wind), pts: [] });
     }
     // The track and cloud blend use model seconds. Don't glide twice.
     const shown = out.length ? Render.motion().shown : null;
@@ -1067,7 +1099,7 @@ const Chase = (() => {
       // (the buildings rebuilt without the stations' own only when which stations stand changed: a mesh rebuilt for
       // the other map's ground covers the same ground)
       if (Stations.near(c.p[0], c.p[1], stationGround, wl ? 'world' : 'basic')) {
-        const sk = Stations.state && Stations.state.built ? [...Stations.state.built.keys()].sort().join(',') : null;
+        const sk = Stations.state && Stations.state.built ? [...Stations.state.built].map(([id, b]) => id + (b.L.road ? '' : '?')).sort().join(',') : null;
         if (sk === null || sk !== st.skipKey) { st.skipKey = sk; Scenery.setSkip(Stations.covers); }
       }
       const me = activeActor();
@@ -1412,7 +1444,7 @@ const Chase = (() => {
     const sp = Stations.push(x, y, z, rad);
     if (sp) return sp;
     if (Stations.covers(x, y)) return null;
-    if (detailed() && WorldLink.ready()) return WorldLink.pushOut(x, y, rad);
+    if (detailed() && WorldLink.ready()) return WorldLink.pushOut(x, y, rad, st.foot ? st.foot.p[2] + 0.6 : undefined);
     let s = null;
     for (const [ox, oy] of [[rad, 0], [-rad, 0], [0, rad], [0, -rad], [0, 0]]) {
       s = Scenery.solid(x + ox, y + oy, z);
@@ -1420,21 +1452,22 @@ const Chase = (() => {
     }
     return null;
   }
+  const ZOOM_WIDE = 0.7, ZOOM_FAR = 8;          // the lens: wider than 0.7 stretches the edges of the picture badly
   function stepZoom(dt) {
     const cam = st.cam;
     if (!Number.isFinite(cam.zoom)) cam.zoom = 1;
     if (!Number.isFinite(cam.zoomT)) cam.zoomT = 1;
     const k = st.keys;
-    if (k.has('Equal') || k.has('NumpadAdd')) cam.zoomT = Math.min(8, cam.zoomT * Math.pow(2.2, dt));
-    if (k.has('Minus') || k.has('NumpadSubtract')) cam.zoomT = Math.max(1, cam.zoomT / Math.pow(2.2, dt));
+    if (k.has('Equal') || k.has('NumpadAdd')) cam.zoomT = Math.min(ZOOM_FAR, cam.zoomT * Math.pow(2.2, dt));
+    if (k.has('Minus') || k.has('NumpadSubtract')) cam.zoomT = Math.max(ZOOM_WIDE, cam.zoomT / Math.pow(2.2, dt));
     cam.zoom += (cam.zoomT - cam.zoom) * Math.min(1, dt * 14);
-    return Math.max(1, cam.zoom);
+    return Math.max(ZOOM_WIDE, cam.zoom);
   }
   function setZoom(z, announce = true) {
     const z0 = st.cam.zoomT;
-    st.cam.zoomT = Math.max(1, Math.min(8, z));
+    st.cam.zoomT = Math.max(ZOOM_WIDE, Math.min(ZOOM_FAR, z));
     // (3.4.8: no camera cut here: the zoom eases in, and tick/render.js reset the cloud history on a large per-frame fov jump)
-    if (announce) say(st.cam.zoomT <= 1.02 ? 'Camera zoom 1× (reset)' : `Camera zoom ${st.cam.zoomT.toFixed(1)}×`, 1100);
+    if (announce) say(Math.abs(st.cam.zoomT - 1) <= 0.02 ? 'Camera zoom 1× (reset)' : `Camera zoom ${st.cam.zoomT.toFixed(1)}×`, 1100);
   }
   // (f: you on foot, or a spectator's chaser on foot: their Walker.Person, remoteCars)
   function footCamera(dt, f = st.foot) {
@@ -1479,7 +1512,7 @@ const Chase = (() => {
       if (camB && !st.padCam) cycleCam();
       if (rst && !st.padRst) resetCar();
       st.padCam = camB; st.padRst = rst;
-      const lx = g.axes[2] || 0, ly = g.axes[3] || 0, fp = fpView(), zScale = 1 / Math.max(1, st.cam.zoom || 1);
+      const lx = g.axes[2] || 0, ly = g.axes[3] || 0, fp = fpView(), zScale = 1 / Math.max(ZOOM_WIDE, st.cam.zoom || 1);
       if (Math.abs(lx) > 0.15 || Math.abs(ly) > 0.15) {
         st.cam.look -= lx * 2.2 * dt * zScale;
         st.cam.pitch = Math.max(-0.6, Math.min(0.9, st.cam.pitch + (fp ? 1 : -1) * -ly * 1.4 * dt * zScale));
@@ -1616,12 +1649,16 @@ const Chase = (() => {
     // the cap and a 60 Hz one at a 60 cap drops nothing
     // (3.4.3: the player's own frame limit too, Display page; the lower of the two)
     const budget = policy(), lite = budget?.level >= 2, own = +st.vis.fpsCap || 0;
-    const cap = budget ? Math.min(own || Infinity, hostCap(budget)) : own;
-    if (cap > 0) {
-      const I = 1000 / cap;
+    const rest = resting(now);
+    // (a stopped run: the host's frame cap goes on, or a 120 Hz screen had the page draw twice as much as with the storm)
+    const cap = budget ? Math.min(own || Infinity, hostCap(budget)) : rest.quiet && Net.local && st.vis.hostLite !== 'off' ? Math.min(own || Infinity, hostCap(null)) : own;
+    st.resting = rest.fps > 0;
+    if (cap > 0 || rest.fps) {
+      const I = 1000 / Math.min(cap || Infinity, rest.fps || Infinity);
       if (st.drawAt && now < st.drawAt + I - 2) { requestAnimationFrame(tick); return; }
       st.drawAt = (!st.drawAt || now - st.drawAt > 2 * I) ? now : st.drawAt + I;
     } else st.drawAt = now;
+    if (Rec.on) Rec.frame(now, st.camCut);
     if (st.last && now - st.last > 500) camCut('frame gap');     // (3.4.8: a stall, a hidden tab: no history across it)
     const dt = Math.min(0.1, (now - st.last) / 1000);
     st.last = now;
@@ -1688,7 +1725,7 @@ const Chase = (() => {
     // the detailed map: loaded the first time it is wanted, streamed in round the car (round you, on foot), what the
     // car runs into
     if (detailed() && st.run && st.run.proj) {
-      WorldLink.start(Render.gl(), st.run.proj, act.p[0], act.p[1]);
+      WorldLink.start(Render.gl(), st.run.proj, act.p[0], act.p[1], m => say(m, 8000));
       WorldLink.update(act, Render.terrain);
     }
     groundTrack(act, now);
@@ -1759,7 +1796,7 @@ const Chase = (() => {
     // Settings, Experimental graphics (the 3.3.2-test build): 'next' turns on the new effects (gfx below, and the map's)
     const gfx = st.vis.gfx !== 'off';
     const world = detailed() && WorldLink.ready() ? WorldLink.drawer({ ...view, wet: st.wet, gfx }, sun) : null;
-    const scene = { ...view, res: q.res, dynRes: q.dynRes !== 'off', loadLevel: budget?.level || 0, frameBudget: 1000 / (cap || 60), vortices: sources, gfx, sun, world, treeWind: tw, scale: q.scale, trees: q.trees !== 'off', density: 2 * q.density, rain: q.rain, detail: q.detail, relief: q.relief, haze: q.haze * (1 - 0.78 * wx.dust) * (1 - 0.3 * wx.humid), dustHaze: wx.dust, base: q.base, wet: st.wet, contrast: q.contrast, stormTint: Number.isFinite(+q.stormTint) ? +q.stormTint : 1, bounce: q.bounce, far: q.far !== 'off', nestStep: Number.isFinite(+q.nestStep) ? +q.nestStep : 2, tdust: Number.isFinite(+q.tdust) ? +q.tdust : 1, quality: q.tricubic, blend: q.blend, seed: (now / 16.7) % 64, precip: q.precip === 'off' ? null : precipView(view),
+    const scene = { ...view, res: q.res, autoLines: macLines(), leastScale: ON_MAC && (q.res === '720' || q.res === 'auto' && st.res720) ? .5 : .625, dynRes: q.dynRes !== 'off', loadLevel: budget?.level || 0, frameBudget: 1000 / (cap || 60), resting: st.resting, vortices: sources, gfx, sun, world, treeWind: tw, scale: q.scale, trees: q.trees !== 'off', density: 2 * q.density, rain: q.rain, detail: q.detail, relief: q.relief, haze: q.haze * (1 - 0.78 * wx.dust) * (1 - 0.3 * wx.humid), dustHaze: wx.dust, base: q.base, wet: st.wet, contrast: q.contrast, stormTint: Number.isFinite(+q.stormTint) ? +q.stormTint : 1, bounce: q.bounce, far: q.far !== 'off', nestStep: Number.isFinite(+q.nestStep) ? +q.nestStep : 2, tdust: Number.isFinite(+q.tdust) ? +q.tdust : 1, quality: q.tricubic, blend: q.blend, seed: (now / 16.7) % 64, precip: q.precip === 'off' ? null : precipView(view),
                               night, flash: flashAt(now, view.eye), heads: headlights(night), bolts: lightningOn() ? Lightning.bolts(now, view.eye, wx.rainI, ltgInt()) : [],
                               wild: Wild.view(view.eye, wx.u, wx.v, night), wildGz: surfAt(view.eye[0], view.eye[1]).h, wildGround,
                               dust: st.vis.gdust === 'off' ? null : dustView(view, night),   // (Settings, Ground dust)
@@ -1768,7 +1805,48 @@ const Chase = (() => {
     st.shown = { scene, cars };
     if (fr && fr.temporal && fr.temporal.active) st.tcWarm = true;
     hud(fr, view);
+    if (Rec.on) Rec.done();
     requestAnimationFrame(tick);
+  }
+
+  // ---------------------------------------------------------------- the performance recorder (perfrec.js)
+  // what it writes once a second: numbers, and words from the settings' own lists
+  function perfSample() {
+    const g = policy(), d = Render.drawn?.() || {}, t = Render.temporalStats?.() || {}, a = activeActor() || st.car, v = st.vis, cv = $('view'), sky = st.skyTiming || {};
+    const own = +v.fpsCap || 0, m = Render.motion?.() || {};
+    return {
+      set: { gpu: st.gpu || '', temporal: v.temporal, temporalAuto: v.temporalAuto, cloudScale: v.cloudScale, far: v.far, nestStep: v.nestStep, tricubic: v.tricubic, blend: v.blend,
+             trees: v.trees, map: v.map, base: v.base, gfx: v.gfx, res: v.res, scale: v.scale, dynRes: v.dynRes, fpsCap: v.fpsCap, hostLite: v.hostLite, hostFps: v.hostFps,
+             precip: v.precip, gdust: v.gdust, haze: v.haze },
+      w: cv.width, h: cv.height, dw: d.w, dh: d.h, dpr: window.devicePixelRatio, sc: d.scale,
+      tc: temporalMode(), tcOn: t.active ? 1 : 0, tw: t.lw, th: t.lh, cloudMs: t.cloudMs, resolveMs: t.resolveMs, resets: t.resets,
+      level: g ? g.level : null, tier: weatherTier(), cap: g ? Math.min(own || Infinity, hostCap(g)) : own,
+      gpu: Render.gpuMs?.(), gpuRaw: d.timerMs,       // (a Mac's timer reads too high)
+      nests: d.nests, drops: d.drops, debris: Damage.state.n, torKm: d.tornadoKm,
+      x: a && a.p ? Math.round(a.p[0]) : null, y: a && a.p ? Math.round(a.p[1]) : null, v: a && a.v ? Math.hypot(a.v[0], a.v[1]) : null,
+      cam: st.spec ? `watch ${st.spec.mode}` : st.foot ? 'foot' : st.cam.mode, menu: $('help').classList.contains('hidden') ? 0 : 1,
+      shown: m.shown, mx: st.run ? st.run.speed : null, volGap: st.volGap, volWait: sky.wait, volLock: sky.lock, volSample: sky.sample,
+      rtt: Net.st.rtt, others: Net.st.others.size, host: Net.st.hosting ? 1 : 0,
+    };
+  }
+  // the menu's switch, this PC only.  Kept for this tab (a reload goes on), never for the next visit
+  function perfInit() {
+    const sel = $('perfRec');
+    if (!Rec.init || !sel || !['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname)) return;
+    $('perfRecRow').classList.remove('hidden');
+    const keep = on => { try { if (on) sessionStorage.setItem('chase.record', '1'); else sessionStorage.removeItem('chase.record'); } catch (e) { /* private */ } };
+    Rec.init({
+      sample: perfSample, render: Render, world: WorldLink, gl: () => Render.gl(), view: $('view'), say,
+      changed: on => { sel.value = on ? 'on' : 'off'; if (!on) keep(false); },
+      start: () => ({ gpu: st.gpu || '', browser: (navigator.userAgent.match(/(Edg|OPR|Firefox|Chrome|Version)\/\d+/) || [''])[0], screen: [screen.width, screen.height],
+                      dpr: window.devicePixelRatio, cores: navigator.hardwareConcurrency, local: Net.local ? 1 : 0, shaders: Render.startLog?.() }),
+    });
+    const go = () => Rec.start().then(() => { keep(true); say(`Recording performance to ${Rec.info().dir}`, 4000); })
+      .catch(() => { sel.value = 'off'; say('The performance recording could not start: restart SUS-WRF once', 5000); });
+    sel.onchange = () => { if (sel.value === 'on') go(); else Rec.stop().then(() => say(`Recording kept in ${Rec.info().dir}`, 5000)); sel.blur(); };
+    let want = new URLSearchParams(location.search).get('record') === '1';
+    try { want = want || sessionStorage.getItem('chase.record') === '1'; } catch (e) { /* private */ }
+    if (want) go();
   }
 
   // ---------------------------------------------------------------- spectating (no car)
@@ -1992,7 +2070,7 @@ const Chase = (() => {
   // G: the big map -- a click on a chaser watches them, anywhere else flies the free camera there
   async function specGo() {
     if (pick.open) return;
-    const p = await openPicker('Click a chaser to watch them, or anywhere to fly there · wheel: zoom · drag: pan · Esc: cancel');
+    const p = await openPicker(`Click a chaser to watch them, or anywhere to fly there · wheel: zoom · drag: pan · ${keyLabel('KeyG')} or Esc: close`);
     const s = storm();
     if (p === 'auto' && s) { specFlyTo(...startNear(s, 8000)); return; }
     if (!Array.isArray(p)) return;
@@ -2163,7 +2241,7 @@ const Chase = (() => {
     g.setTransform(dpr * hs, 0, 0, dpr * hs, 0, 0); g.clearRect(0, 0, W, H);
     const project = (VP, G, p) => { const s = Render.project(VP, G, p); return s && [s[0] / hs, s[1] / hs]; };
     const c = activeActor(), own = st.car, now = performance.now();          // (distances and warnings: where you are)
-    if (st.cam.mode === 'driver' && !st.foot && !st.spec) dash(g, W, H);
+    if (st.cam.mode === 'driver' && !st.foot && !st.spec) dash(g, W, H, view.fov);
     radioCheck(c, now);                                // (heard in the cinematic view too)
     if (st.cinema) return;                             // V: the cinematic view, no HUD at all (the dashboard is the car's)
     // HUD opacity: every alpha the HUD sets from here on (its own fades too) times the setting
@@ -2307,7 +2385,7 @@ const Chase = (() => {
     if (Net.local && st.vis.perfLine !== 'off' && policy()) {
       const b = policy(), t = st.skyTiming, gpu = Render.gpuMs();
       lines.push(`Local L${b.level} | ${b.gap/1000}s sky | ${st.run?.nests?.length || 0} nests${st.run?.tornado ? ' + zoom' : ''}` +
-        (st.run?.chase_vram && st.run.chase_vram !== 'n/a' ? ` | VRAM ${st.run.chase_vram}` : '') +
+        (st.run?.chase_vram && st.run.chase_vram !== 'n/a' ? ` | ${ON_MAC ? 'GPU memory' : 'VRAM'} ${st.run.chase_vram}` : '') +
         (gpu ? ` | GPU ${gpu.toFixed(1)} ms` : '') + (t ? ` | wait ${t.wait} / lock ${t.lock} / sample ${t.sample} ms` : ''));
     }
     const osmBusy = (Roads.state.pending && Roads.state.osmBusy) || (Scenery.state.bPending && Scenery.state.bOsmBusy);
@@ -2340,7 +2418,7 @@ const Chase = (() => {
       }
     }
     const glc = Render.gl() && Render.gl().canvas;
-    if (st.vis.perfLine !== 'off') g.fillText(`${Math.round(st.fps)} fps · ${st.gpu ? st.gpu + ' · ' : ''}${glc ? `${glc.width}×${glc.height} · ` : ''}${st.spec ? `${specCamName()} (${keyLabel('KeyC')}) · [,] [.] chaser` : `${st.cam.mode} camera (${keyLabel('KeyC')})`} · H: help${policy() ? ` · host profile ${hostCap()} fps cap` : ''}`, W - 16, 22);
+    if (st.vis.perfLine !== 'off') g.fillText(`${Math.round(st.fps)} fps${st.resting ? ' (resting: no storm running)' : ''} · ${st.gpu ? st.gpu + ' · ' : ''}${glc ? `${glc.width}×${glc.height} · ` : ''}${st.spec ? `${specCamName()} (${keyLabel('KeyC')}) · [,] [.] chaser` : `${st.cam.mode} camera (${keyLabel('KeyC')})`} · H: help${policy() ? ` · host profile ${hostCap()} fps cap` : ''}`, W - 16, 22);
     // 3.4.8: Settings -> HUD -> Cloud diagnostics (developer): the temporal clouds' figures, under the line above
     if (st.vis.temporalDiag) temporalDiagLines(fr).forEach((l, i) => g.fillText(l, W - 16, 38 + i * 15));
     g.shadowColor = 'transparent'; g.shadowBlur = 0;
@@ -2853,7 +2931,7 @@ const Chase = (() => {
     return [s.x + dx * dist, s.y + dy * dist];
   }
   function openPicker(msg) {
-    const c = st.car ? activeActor() : null, s = storm(), driving = c && (st.spawned || !!st.spec);
+    const c = st.car ? activeActor() : null, s = storm(), driving = !!c;
     const at = driving ? [c.p[0], c.p[1]] : s ? [s.x, s.y] : [0, 0];
     Object.assign(pick, { open: true, cx: at[0], cy: at[1], km: driving ? 40 : 90, drag: null, hover: null });
     $('pickMsg').textContent = msg;
@@ -2872,6 +2950,38 @@ const Chase = (() => {
     return { W, H, S, x0: (W - S) / 2, y0: (H - S) / 2, sc: S / (pick.km * 1000) };
   }
   const pickToWorld = (mx, my) => { const G = pickGeom(); return [pick.cx + (mx - G.W / 2) / G.sc, pick.cy - (my - G.H / 2) / G.sc]; };
+  // where you are on the big map: {p, yaw, name}; a spectator: the chaser watched, or the free / tornado camera; null: no car yet
+  function pickSelf() {
+    if (!st.car) return null;
+    if (!st.spec) { const me = activeActor(); return { p: me.p, yaw: headingOf(me), name: 'You' }; }
+    const v = st.spec.view;
+    if (specView()) return { p: specActor().p, yaw: null, name: 'Watching' };
+    return v ? { p: v.eye, yaw: Math.atan2(v.target[1] - v.eye[1], v.target[0] - v.eye[0]), name: 'You' } : null;
+  }
+  // ... drawn over everything else, a slow pulse round it, its name under it (the storms' and starts' are beside theirs);
+  // with the map dragged away from it: an arrow at the edge that points there, and how far from the map's middle it is
+  function pickYou(g, P, G, label) {
+    const me = pickSelf();
+    if (!me) return;
+    const q = P(me.p[0], me.p[1]), x = Math.max(34, Math.min(G.W - 34, q[0])), y = Math.max(104, Math.min(G.H - 50, q[1]));
+    const away = q[0] < 0 || q[0] > G.W || q[1] < 0 || q[1] > G.H;
+    const [sx, sy] = away ? [x, y] : q;
+    const under = t => { g.font = '600 12px Segoe UI'; const w = g.measureText(t).width + 10; label(t, Math.max(4, Math.min(G.W - w - 4, sx - w / 2)), sy + 34, '#bfe9ff'); };
+    g.save(); g.translate(sx, sy); g.lineJoin = 'round';
+    if (!away) {
+      const k = (performance.now() / 1800) % 1;
+      g.strokeStyle = `rgba(79,195,255,${(0.9 * (1 - k)).toFixed(3)})`; g.lineWidth = 3; g.beginPath(); g.arc(0, 0, 16 + 18 * k, 0, 7); g.stroke();
+      g.fillStyle = 'rgba(6,16,28,.55)'; g.strokeStyle = '#fff'; g.lineWidth = 2; g.beginPath(); g.arc(0, 0, 16, 0, 7); g.fill(); g.stroke();
+    }
+    g.fillStyle = '#4fc3ff'; g.beginPath();
+    if (away || Number.isFinite(me.yaw)) {
+      g.rotate(away ? Math.atan2(q[1] - sy, q[0] - sx) : -me.yaw);
+      g.moveTo(12, 0); g.lineTo(-8, 8); g.lineTo(-4, 0); g.lineTo(-8, -8); g.closePath();
+    } else g.arc(0, 0, 6, 0, 7);
+    g.strokeStyle = '#06101c'; g.lineWidth = 5; g.stroke(); g.strokeStyle = '#fff'; g.lineWidth = 2; g.stroke(); g.fill();
+    g.restore();
+    under(away ? `${me.name} · ${fmtDist(Math.hypot(me.p[0] - pick.cx, me.p[1] - pick.cy))}` : me.name);
+  }
   function drawPicker() {
     if (!pick.open) return;
     pick.raf = requestAnimationFrame(drawPicker);
@@ -2918,14 +3028,7 @@ const Chase = (() => {
       label(nm, q[0] + 8, q[1] + 4, '#b8f5cc');
     }
     remoteMap(g, P);
-    if (st.car && st.spawned && !st.spec) {
-      const me = activeActor(), q = P(me.p[0], me.p[1]);
-      g.save(); g.translate(q[0], q[1]); g.rotate(-headingOf(me));
-      g.fillStyle = '#4fc3ff'; g.strokeStyle = '#fff'; g.lineWidth = 1.5;
-      g.beginPath(); g.moveTo(10, 0); g.lineTo(-7, 7); g.lineTo(-3, 0); g.lineTo(-7, -7); g.closePath(); g.fill(); g.stroke();
-      g.restore();
-      label('you', q[0] + 12, q[1] + 4, '#bfe9ff');
-    }
+    pickYou(g, P, G, label);
     // under the pointer: where that is from the storm
     if (pick.hover && !pick.drag) {
       const [mx, my] = pick.hover, [wx, wy] = pickToWorld(mx, my);
@@ -2990,20 +3093,27 @@ const Chase = (() => {
     if (st.spec) { specGo(); return; }
     if (!st.car || pick.open) return;
     if (st.foot) { say('Get back in the car (F) to teleport', 2000); return; }
-    const p = await openPicker('Click where you want to go · wheel: zoom · drag: pan · Esc: cancel');
+    const p = await openPicker(`Click where you want to go · wheel: zoom · drag: pan · ${keyLabel('KeyG')} or Esc: close`);
     const s = storm();
     if (p === 'auto' && s) teleport(...startNear(s, 12000));
     else if (Array.isArray(p)) teleport(p[0], p[1]);
   }
 
-  function dash(g, W, H) {
-    // the dashboard and the A pillars, seen from the driver's seat
+  function dash(g, W, H, fov = 1.2) {
+    // the dashboard and the A pillars, seen from the driver's seat: drawn for the 1× lens, and grown or shrunk about the
+    // picture's middle with it.  What a wider lens shows past the picture's 1× edges is drawn too (beyond a pillar: the side window)
+    const k = Math.tan(0.6) / Math.tan(fov / 2);
+    g.save(); g.translate(W / 2, H / 2); g.scale(k, k); g.translate(-W / 2, -H / 2);
     g.fillStyle = 'rgba(10,10,12,.96)';
-    g.beginPath(); g.moveTo(0, H); g.lineTo(0, H * 0.8); g.quadraticCurveTo(W * 0.5, H * 0.72, W, H * 0.8); g.lineTo(W, H); g.fill();
-    g.beginPath(); g.moveTo(0, 0); g.lineTo(W * 0.07, 0); g.lineTo(0, H * 0.75); g.fill();
-    g.beginPath(); g.moveTo(W, 0); g.lineTo(W * 0.9, 0); g.lineTo(W, H * 0.72); g.fill();
+    g.beginPath(); g.moveTo(-W, H * 2); g.lineTo(-W, H * 0.96); g.lineTo(0, H * 0.8); g.quadraticCurveTo(W * 0.5, H * 0.72, W, H * 0.8); g.lineTo(W * 2, H * 0.96); g.lineTo(W * 2, H * 2); g.fill();
+    const pillar = (xTop, xLow, yLow, wide) => {         // (its inner edge: from xTop at the top to xLow at yLow)
+      const x = y => xTop + (xLow - xTop) * y / yLow, a = -H, b = H * 0.84;
+      g.beginPath(); g.moveTo(x(a), a); g.lineTo(x(b), b); g.lineTo(x(b) + wide, b); g.lineTo(x(a) + wide, a); g.fill();
+    };
+    pillar(W * 0.07, 0, H * 0.75, -W * 0.1); pillar(W * 0.9, W, H * 0.72, W * 0.13);
     g.fillStyle = 'rgba(30,30,34,.98)'; g.beginPath(); g.arc(W * 0.33, H * 1.02, H * 0.2, Math.PI, 2 * Math.PI); g.fill();
     g.strokeStyle = '#111'; g.lineWidth = H * 0.025; g.beginPath(); g.arc(W * 0.33, H * 1.02, H * 0.2, Math.PI * 1.05, Math.PI * 1.95); g.stroke();
+    g.restore();
   }
 
   // ---------------------------------------------------------------- the other chasers
@@ -3102,7 +3212,7 @@ const Chase = (() => {
     const spec = !!st.spec, tgt = spec && st.spec.mode === 'follow' ? st.spec.target : null;
     const rows = players.map(o => `<li><i class="dot" style="color:rgb(${o.color.map(v => Math.min(255, v + 80)).join(',')})"></i> ${esc(o.name)}${Number.isFinite(o.sc) ? ` <span class="hint">${o.sc.toLocaleString()} pts</span>` : ''}${st.riding === o.id ? ' <span class="hint">(riding)</span>' : ''}${spec ? `${tgt === o.id ? ' <span class="hint">(watching)</span>' : ''} <button data-watch="${o.id}">${tgt === o.id ? 'Watching' : 'Watch'}</button>` : ` <button data-ride="${o.id}">${st.riding === o.id ? 'Leave car' : 'Ride along'}</button> <button data-go="${o.id}">Drive to</button>`}</li>`).join('');
     const where = ns.urls.length ? ns.urls.map(u => `<b>${esc(u)}</b>`).join(' or ')
-      : '<b>http://&lt;this PC address&gt;:8830/chase</b> (the viewer needs --lan, which Atmos-WRF.cmd gives it)';
+      : '<b>http://&lt;this PC address&gt;:8830/chase</b> (the viewer needs --lan, which Atmos-WRF.cmd gives it; on a Mac: bash Atmos-WRF-Mac.command --lan)';
     let html = Net.local
       ? `<label class="chk"><input id="hostOn" type="checkbox" ${ns.hosting ? 'checked' : ''}> Let friends join (LAN or Tailscale)</label>` +
         (ns.hosting ? `<div class="code">${ns.code}</div><p>On your network (or a VPN such as Tailscale) friends open ${where} and type this code.</p>` +
@@ -3234,7 +3344,7 @@ const Chase = (() => {
     // afresh (the cut below)
     const { scene: view, cars } = st.shown;
     // (3.4.11) the native still's program not made yet (the first seconds after a first start): the picture on the screen
-    if (!Render.mainReady || Render.mainReady()) Render.frame({ ...view, world: null, dynRes: false, loadLevel: 0, scale: 1, quality: 1, blend: 0, seed: 0,
+    if (!Render.mainReady || Render.mainReady()) Render.frame({ ...view, autoLines: ON_MAC ? 1080 : 0, world: null, dynRes: false, loadLevel: 0, scale: 1, quality: 1, blend: 0, seed: 0,
                                                                debrisDt: 0, temporal: 'off' }, cars);
     camCut('photo');
     const v = $('view'), out = document.createElement('canvas');
@@ -3261,6 +3371,7 @@ const Chase = (() => {
   // ---------------------------------------------------------------- the page
   function loadDecalDataUrl(url, save) {
     if (!url) {
+      st.decalImg = null;
       Render.setDecal(null);
       Net.sendDecal(null);
       if (save) try { localStorage.removeItem('chase.decal'); } catch (e) {}
@@ -3268,6 +3379,7 @@ const Chase = (() => {
     }
     const img = new Image();
     img.onload = () => {
+      st.decalImg = img;
       Render.setDecal(img);
       try {
         const cv = document.createElement('canvas');
@@ -3411,6 +3523,7 @@ const Chase = (() => {
     // screen when they are on; an older render.js ignores the second argument)
     st.vis = { ...VIS0 };
     try { Object.assign(st.vis, JSON.parse(localStorage.getItem('chase.vis') || '{}')); } catch (e) { /* private */ }
+    if (ON_MAC && !MAC_RES.includes(String(st.vis.res))) st.vis.res = VIS0.res;
     // 3.4.8: the temporal clouds' saved values checked (an unknown one: the default); the debug view never outlives a reload
     if (!TEMPORAL_MODES.includes(String(st.vis.temporal))) st.vis.temporal = VIS0.temporal;
     if (!CLOUD_SCALES.includes(String(st.vis.cloudScale))) st.vis.cloudScale = VIS0.cloudScale;
@@ -3419,10 +3532,12 @@ const Chase = (() => {
     st.vis.temporalDebug = 'off';
     // (3.4.11) the shaders made side by side with their count on the start panel, then the rest of the page. What
     // prepare() cannot do, Render.init does as before and says why it failed
+    // (the page's own buttons work meanwhile, and if the 3-D view cannot start at all: only Drive waits for the shaders)
+    $('go').disabled = true;
+    bindPage();
     if (typeof Render.prepare !== 'function') { begin(); return; }
     const went = shaderProgress();
-    $('go').disabled = true;
-    Render.prepare($('view'), { temporal: st.vis.temporal }, went).catch(e => console.warn('chase start:', e)).then(() => { went(null); $('go').disabled = false; begin(); });
+    Render.prepare($('view'), { temporal: st.vis.temporal }, went).catch(e => console.warn('chase start:', e)).then(() => { went(null); begin(); });
   }
   // "Compiling shaders: 27 of 31 ready (12 s)": programs really done, of those the start waits for. still: one is being
   // made in the graphics driver's own thread, when the page cannot be redrawn
@@ -3460,8 +3575,7 @@ const Chase = (() => {
       if (typeof Render.resetTemporal === 'function') { try { Render.resetTemporal('context restored'); } catch (e) { /* (a dead resource) */ } }
       say('WebGL is back after a driver reset: reload the page (F5) to draw the 3-D view again', 30000);
     });
-    bindDecalAndSpeed();
-    bindChat();
+    if (st.decalImg) Render.setDecal(st.decalImg);             // (read before there was anything to draw with)
     if (Net.local) poll().then(() => {
       if (st.run && st.run.settings && $('chaseSpeedCap')) {
         $('chaseSpeedCap').value = String(+(st.run.settings.speed_limit || 0));
@@ -3471,13 +3585,20 @@ const Chase = (() => {
         $('chaseRealtime').value = rv; st.rtSel = rv;
       }
     }).catch(() => {});
+    perfInit();
+    $('go').disabled = false;
+  }
+  // The page's buttons, menu, settings and keys: nothing here needs the 3-D view to be ready
+  function bindPage() {
+    bindDecalAndSpeed();
+    bindChat();
     $('go').onclick = start;
     window.addEventListener('keydown', e => {
       // driving keys always reach the car, unless a text box is being typed in: a menu control that still has
       // the keyboard (a dropdown, a slider, a button) lets go of it instead of eating W A S D and the arrows
       const t = e.target, tag = t && t.tagName;
       if (!st.started || (tag === 'INPUT' && ['text', 'number', 'search', 'password'].includes(t.type)) || tag === 'TEXTAREA') return;
-      if (pick.open) { if (e.code === 'Escape') closePicker(null); return; }       // the big map has the keys
+      if (pick.open) { if (e.code === 'Escape' || (e.code === 'KeyG' && !e.repeat && st.car)) closePicker(null); return; }   // the big map has the keys; G closes it as it opened it (no car yet: the start's map)
       if ((e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'KeyY') && !e.repeat && $('chatInput')) {
         e.preventDefault();
         $('chatInput').focus();
@@ -3526,8 +3647,8 @@ const Chase = (() => {
       if (st.spec && (e.code === 'Comma' || e.code === 'Period' || e.key === ',' || e.key === '.')) specNext(e.code === 'Period' || e.key === '.' ? 1 : -1);
       if (e.code === 'KeyZ') {
         if (e.shiftKey) {
-          const steps = [1, 2, 4, 8];
-          const next = steps.find(s => s > st.cam.zoomT + 0.15) || 1;
+          const steps = [ZOOM_WIDE, 1, 2, 4, ZOOM_FAR];
+          const next = steps.find(s => s > st.cam.zoomT + 0.15) || ZOOM_WIDE;
           setZoom(next);
         } else {
           setZoom(st.cam.zoomT > 1.15 ? 1 : 3.5);
@@ -3575,7 +3696,7 @@ const Chase = (() => {
     const mouseLock = () => { try { const p = hudEl.requestPointerLock(); if (p && p.catch) p.catch(() => {}); } catch (e) { /* refused */ } };
     const lockLook = e => {
       const sf = st.spec && st.spec.mode !== 'follow' && specView() === null;
-      const fp = sf ? st.spec.mode === 'free' : fpView(), zScale = lookK() / Math.max(1, st.cam.zoom || 1);
+      const fp = sf ? st.spec.mode === 'free' : fpView(), zScale = lookK() / Math.max(ZOOM_WIDE, st.cam.zoom || 1);
       st.cam.look -= (e.movementX || 0) * 0.004 * zScale;
       st.cam.pitch = Math.max(sf ? -1.45 : -0.6, Math.min(sf ? 1.45 : 0.9, st.cam.pitch + (fp ? -1 : 1) * (e.movementY || 0) * 0.003 * zScale));
       st.cam.lookT = performance.now();
@@ -3628,7 +3749,7 @@ const Chase = (() => {
       if (!drag) return;
       // (a spectator's free camera looks as a first-person view, its tornado cam swings as the chase view; both further)
       const sf = st.spec && st.spec.mode !== 'follow' && specView() === null;
-      const fp = sf ? st.spec.mode === 'free' : fpView(), zScale = lookK() / Math.max(1, st.cam.zoom || 1);
+      const fp = sf ? st.spec.mode === 'free' : fpView(), zScale = lookK() / Math.max(ZOOM_WIDE, st.cam.zoom || 1);
       // (by each move, not from where the drag began: a view switched in the middle of one starts straight ahead)
       st.cam.look -= (e.clientX - drag.x) * 0.006 * zScale;
       st.cam.pitch = Math.max(sf ? -1.45 : -0.6, Math.min(sf ? 1.45 : 0.9, st.cam.pitch + (fp ? -1 : 1) * (e.clientY - drag.y) * 0.004 * zScale));
@@ -3647,7 +3768,8 @@ const Chase = (() => {
       if (st.spec && !e.shiftKey && specWheel(e.deltaY)) return;     // (a spectator's free camera: speed; tornado cam: distance)
       // In first-person views (hood, driver, passenger, on-foot 1st-person) or with Shift held: optical camera zoom!
       if (fpView() || e.shiftKey) {
-        setZoom(st.cam.zoomT * (e.deltaY < 0 ? 1.18 : 1 / 1.18), true);
+        const z0 = st.cam.zoomT, z = z0 * (e.deltaY < 0 ? 1.18 : 1 / 1.18);
+        setZoom((z0 - 1) * (z - 1) < -1e-6 ? 1 : z, true);             // (it stops at 1× on its way past)
         return;
       }
       st.cam.dist = Math.max(0.6, Math.min(3, st.cam.dist * (e.deltaY > 0 ? 1.1 : 0.9)));
@@ -3659,6 +3781,7 @@ const Chase = (() => {
       `<optgroup label="Radar (nearest or picked site)">${MiniMap.RADAR.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</optgroup>`;
     const els = [...document.querySelectorAll('#tabSettings [data-k]')];
     const rowOf = el => el.closest('.set');
+    if (ON_MAC) document.querySelector('[data-k=res]').innerHTML = '<option value="auto"></option>' + MAC_RES.slice(1).map(v => `<option value="${v}">${v}p</option>`).join('');
     const show = showVis = () => {
       const site = document.querySelector('[data-k=mmSite]'), list = MiniMap.radars();
       const want = ['nearest', ...list].join(',');
@@ -3674,6 +3797,7 @@ const Chase = (() => {
         if (k === 'sunAz' || k === 'sunH') { el.disabled = st.vis.sunMode !== 'manual'; const r = rowOf(el); if (r) r.classList.toggle('dim', el.disabled); }
         if (k === 'cloudScale' || k === 'temporalDebug') { el.disabled = temporalMode() === 'off'; const r = rowOf(el); if (r) r.classList.toggle('dim', el.disabled); }
         if (k === 'temporalAuto') { el.disabled = st.vis.temporal !== 'off'; const r = rowOf(el); if (r) r.classList.toggle('dim', el.disabled); }
+        if (k === 'res' && ON_MAC) el.options[0].textContent = st.res720 ? 'Automatic (720p now: slow GPU)' : 'Automatic (1080p, 720p if slow)';
         if (k === 'temporal') el.options[0].textContent = st.vis.temporal === 'off' && temporalMode() !== 'off' ? 'Off (Balanced now: slow GPU)' : 'Off (native clouds)';
       }
     };
@@ -3681,6 +3805,7 @@ const Chase = (() => {
     for (const el of els) el.oninput = el.onchange = () => {
       const k = el.dataset.k, num = typeof VIS0[k] === 'number', was = st.vis[k];
       st.vis[k] = el.type === 'checkbox' ? el.checked : num ? Number(el.value) : el.value;
+      if (k === 'res') { st.res720 = false; Render.budgetAnew(); }     // (picked again: full detail, and on a Mac 1080p, is tried again)
       // 3.4.8: a change to how the picture is made: the temporal clouds' history is not carried across it
       if (['temporal', 'temporalAuto', 'cloudScale', 'temporalDebug', 'gfx', 'res', 'scale', 'dynRes', 'tricubic', 'blend', 'far', 'nestStep'].includes(k)) camCut(`settings: ${k}`);
       // (3.4.8: first switched on this session: render.js compiles the temporal shaders in the background, then pauses once)

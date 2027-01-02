@@ -16,6 +16,7 @@ Trajectories: parcels released around it every SEED_EVERY s (a ring 0.6-1.8 km o
 forward by the finest grid that holds them (ground-relative winds, RK2), each keeping its path for the 3-D view."""
 from __future__ import annotations
 
+import functools
 import math
 
 import numpy as np
@@ -49,19 +50,34 @@ PARCEL_DT = 3.0        # s: longest RK2 step of the parcels (the winds of the st
 PIN = "tornado"
 # The vortex core: a ~10 m level inside the zoom's finest (~37 m), on its own vortex only while there is one
 # (CORE_ON_WIND, CORE_ON_ZETA on the finest level), looked for every CORE_EVERY s of model time between the finest
-# level's own sub-steps and re-centred (CORE_LEAD s of the vortex's motion ahead) when it is REPLACE_PIN of its side
+# level's own sub-steps and re-centred (CORE_LEAD s of the vortex's motion ahead) when it is CORE_SHIFT of its side
 # off -- what it overlaps carried over, so the vortex it resolves goes along.  It starts from the finest level's
 # fields (which resolve the core already), so the vortex carries on and sharpens instead of forming again, and goes
 # CORE_LOST after the vortex weakens (the finest level keeps what it fed back).
 CORE_PIN = "core"
-CORE_DX = 10.0          # m: about the core's spacing (the default; 5-25 m)
+CORE_DX = 10.0          # m: about the core's spacing (the default; 5-50 m)
 CORE_KM = 0.8           # km: its box (the default; at most half the zoom's box)
 CORE_ON_WIND = 29.0     # m/s near the ground at the vortex (EF0)
 CORE_ON_ZETA = 0.1      # 1/s near the ground
+CORE_BLUR = 100.0       # m: that spin is blurred over this far on every grid.  It was 2.8 cells, 230 m on an 83 m grid: a
+                        # small EF2 tornado, 58 m/s for minutes, never reached the 0.1
 CORE_OFF = 0.75         # x those: once placed, it stays until the vortex is weaker than this (no on-off flicker)
 CORE_LOST = 45.0        # s weaker than that before it goes
 CORE_EVERY = 0.5        # s of model time between its searches
 CORE_LEAD = 2.0         # s of the vortex's motion it is placed ahead
+CORE_SHIFT = 0.1        # x its side: how far off its centre the vortex may get before it is re-centred.  It was 0.28, 470 m
+CORE_SHIFT_CELLS = 1.5  # of a 1.7 km core: a tornado came within 370 m of its edge.  At least so many of its parent's cells
+# Several cores in one zoom (the auto zoom's "core_max", 1 by default): besides the first, one on each other vortex of the
+# zoom's box that meets the same test on its own -- its wind read close round it, CORE_APART of a core's side or more
+# from the others, the spin between the two falling under CORE_DIP of its own (not the first's flank), seen there on two
+# looks in a row.  Cores whose vortices come within CORE_MEET of a side of each other are one from then on.
+CORE_PINS = (CORE_PIN, CORE_PIN + "2", CORE_PIN + "3")
+CORE_LOOK = 3.0         # s of model time between the looks for another
+CORE_APART = 0.6        # x the core's side (CORE_APART_M at least)
+CORE_APART_M = 500.0
+CORE_DIP = 0.5
+CORE_MEET = 0.4
+CORE_RETRY = 60.0       # s before another is tried again where there was no room for it
 # Picking and moving by hand (3.4.4).  A click's snap weighs each rotation by how near the click it is (NEAR_WEIGHT x
 # the reach: half its strength there), so the storm clicked on wins over a stronger one farther off.  A zoom moved
 # by hand (move_to) stays where it was put for HAND_HOLD s of model time: it still goes onto a vortex inside its box
@@ -70,11 +86,21 @@ NEAR_WEIGHT = 0.35
 HAND_HOLD = 120.0
 
 
-def _levels(eng) -> list:
+def core_ratio(fine_dx: float, ask_dx: float) -> int | None:
+    """How many of the vortex core's cells go across one of the zoom's finest (``fine_dx`` m) for a core of about
+    ``ask_dx`` m: the whole number whose spacing is the nearest, at least 2; None where that grid is too fine already
+    for a core as coarse as this.  (The page says the same beside its choices: app.js coreSpacing.)"""
+    if fine_dx < 1.5 * ask_dx:
+        return None
+    r = max(2, math.floor(fine_dx / ask_dx))
+    return r if fine_dx / ask_dx <= math.sqrt(r * (r + 1)) else r + 1
+
+
+def _levels(eng, top=None) -> list:
     """The run's own nest levels (its refinement nests), outer first: what a tornado zoom's own chain goes inside --
-    not another zoom's (a level a zoom owns, or the Siblings holding the zooms' chains, ends them)."""
+    not another zoom's (a level a zoom owns, or the Siblings holding the zooms' chains, ends them).  ``top``: from this level on, not from the run's root."""
     from .nest import Siblings
-    out, n = [], eng.nests
+    out, n = [], eng.nests if top is None else top
     while n is not None and not isinstance(n, Siblings) and getattr(n, "owner", None) is None:
         out.append(n)
         n = n.inner
@@ -169,6 +195,19 @@ def vertical_for(dx: float, ztop: float, dz_top: float) -> tuple[int, float]:
     return 600, dz_bot
 
 
+class Core:
+    """One vortex core of a zoom: the vortex it is on or looks for."""
+
+    def __init__(self, pin: str = CORE_PIN, spin: float = 1.0):
+        self.pin, self.spin = pin, spin      # its nest's key in the level's pins; which way its vortex turns
+        self.xy = None                       # where its vortex was last found
+        self.last = None                     # (t, x, y) of that, for its motion
+        self.v = (0.0, 0.0)
+        self.lost = None                     # since when it is too weak
+        self.zeta = 0.0                      # its vortex's spin at the last look
+        self.wind = 0.0                      # its strongest wind (m/s), over the last few looks: which core is the stronger
+
+
 class TornadoZoom:
     def __init__(self, eng, x: float, y: float, size_km: float, detail: str = "high", core: bool = False,
                  core_dx: float | None = None, core_km: float | None = None, snap_km: float | None = None,
@@ -186,10 +225,7 @@ class TornadoZoom:
         self.core_on = False
         self.core_dx, self.core_km = CORE_DX, CORE_KM   # its spacing (m) and box (km) as asked
         self.core_next = -math.inf
-        self.core_xy = None                  # where its vortex was last found (pressure minimum)
-        self.core_last = None                # (t, x, y) of that, for its motion
-        self.core_v = (0.0, 0.0)
-        self.core_lost = None
+        self._cores_new()
         self.detail = detail if detail in DETAIL else "high"
         self.x, self.y = float(x), float(y)
         if share is not None:
@@ -206,7 +242,10 @@ class TornadoZoom:
             raise ValueError(f"this run's {eng.env.grid.label} grid is already the finest the tornado zoom makes: "
                              "use the 3-D view on it instead")
         ratios, dxs, verts = self._plan_levels(dx, self.detail)
-        self.size_km = self._fit_memory(have, ratios, dxs, verts, self.size_km)
+        per = eng.nest_cell_bytes()               # (the storm nests it takes over need no room of their own)
+        mine = [(lvl, lvl._storm_nest_under(lvl._parent_rect_at(self.x, self.y))) for lvl in have]
+        self.size_km = self._fit_memory(have, ratios, dxs, verts, self.size_km,
+                                        extra=sum(n.patch.rect.cells * len(lvl.env.z_h) * per for lvl, n in mine if n))
         sizes = [self.size_km * self.out ** (len(ratios) - 1 - i) for i in range(len(ratios))]
         from .nest import attach_level
         self.created = []
@@ -223,7 +262,14 @@ class TornadoZoom:
         self.chain = have + self.created
         self._extra_init(eng, snap_km)
         if core:
-            self.set_core(True, core_dx, core_km)
+            try:
+                self.set_core(True, core_dx, core_km)
+            except ValueError as exc:             # (too coarse for this zoom, or no room: the zoom goes on without it)
+                eng.note("nest", f"no vortex core: {exc}")
+
+    core_max = None          # the most vortex cores in this zoom as set for it alone; None: the setting's (core_most)
+    core_hand = False        # its vortex core set for it alone, by hand: the auto zoom leaves it as it is
+    spin = 1.0               # the way the vortex it follows turns: 1 cyclonic, -1 anticyclonic (ANTI_AT)
 
     def _extra_init(self, eng, snap_km) -> None:
         """Its own track, parcels and placement (on the strongest rotation near where it was put) on its chain."""
@@ -245,7 +291,13 @@ class TornadoZoom:
         near = snap_km is not None                # (a click: the rotation nearest it, _pick)
         got = low_vortex(here, self.x, self.y, snap * 1000.0, prefer_near=near) if snap > 0 else None
         on = ""
-        if got is not None:
+        anti = anti_near(eng, self.x, self.y, max(1000.0 * snap if near else 0.0, ANTI_AT), got,
+                         click=near)
+        self.spin = 1.0 if anti is None else -1.0
+        if anti is not None:
+            self.x, self.y = anti
+            on = ", on an anticyclonic vortex"
+        elif got is not None:
             moved = math.hypot(got[0] - self.x, got[1] - self.y) / 1000.0
             self.x, self.y = got[0], got[1]
             on = f", aligned {moved:.1f} km onto the rotation near the ground ({got[2]:.3f}/s)"
@@ -444,8 +496,9 @@ class TornadoZoom:
     # ---------------------------------------------------------------- the chain
     def _pin(self, x: float, y: float) -> None:
         self.x, self.y = x, y
-        for lvl in self.chain:
+        for lvl, inner in zip(self.chain, self.chain[1:] + [None]):
             lvl.pins[self.pin] = (x, y)
+            lvl.pin_next[self.pin] = inner
         if self.eng.nests is not None:
             self.eng.nests.manage_pins()
         lvl = self.core                           # the vortex core kept inside the finest level as that moves
@@ -464,9 +517,11 @@ class TornadoZoom:
         self.track = kept
         self.found = self.lost_since = None
         self.next_follow = self.next_seed = t
-        self.core_next, self.core_xy, self.core_last, self.core_v, self.core_lost = -math.inf, None, None, (0.0, 0.0), None
+        self.core_next = -math.inf
+        self._cores_new()
         if self.core is not None:
-            self.core.pins.pop(CORE_PIN, None)
+            for k in CORE_PINS:
+                self.core.pins.pop(k, None)
 
     def finest(self):
         """The finest level's pinned nest (its Patch), or None while it is not placed."""
@@ -477,13 +532,14 @@ class TornadoZoom:
         """The chain's pinned patches, finest first, then the run's patches."""
         out = []
         for lvl in reversed(self.chain):
-            out += [n.patch for n in lvl.items if n.pin == self.pin]
+            out += [n.patch for n in lvl.items if n.pin == self.pin or lvl.shares.get(self.pin) == n.id]
         return out + list(self.eng.patches)
 
     def clear(self) -> None:
         self._core_remove(None)
         for lvl in self.chain:
             lvl.pins.pop(self.pin, None)
+            lvl.pin_next.pop(self.pin, None)
         for lvl in reversed(self.created):
             lvl.clear("the tornado zoom was removed")
         if self.created:
@@ -508,7 +564,7 @@ class TornadoZoom:
             # the box moves with the storm between them instead of onto the stronger one; its vortex still looked for
             ax, ay, at, vx, vy = anc
             tx, ty = ax + vx * (self.eng.t - at), ay + vy * (self.eng.t - at)
-            got = vortex(p, tx, ty, 0.5 * self.size_km * 1000.0)
+            got = vortex(p, tx, ty, 0.5 * self.size_km * 1000.0, spin=self.spin)
             if got is not None:
                 self.found = got
                 self.track.append([round(self.eng.t, 1), round(got[3]), round(got[4]), round(got[5], 2),
@@ -517,7 +573,19 @@ class TornadoZoom:
             self.lost_since = None
             self._pin(tx, ty)
             return
-        got = vortex(p, self.x, self.y, SEARCH_FRAC * self.chain[-1]._side_cells() * self.chain[-1].base.grid.dx)
+        reach = SEARCH_FRAC * self.chain[-1]._side_cells() * self.chain[-1].base.grid.dx
+        if self.spin < 0.0 and followed(self.eng) is None:
+            self.spin = 1.0                      # (the option was switched off)
+        got = vortex(p, self.x, self.y, reach, spin=self.spin)
+        here = [q for q in followed(self.eng) or () if math.hypot(q[0] - self.x, q[1] - self.y) <= reach]
+        if self.spin > 0.0 and followed(self.eng) is not None and all(q[2] for q in here):
+            # an anticyclonic tornado (or winds as strong) in its box and no cyclonic one: onto that, unless it has a cyclonic vortex that
+            # is no mere shear beside the tornado
+            other = vortex(p, self.x, self.y, reach, spin=-1.0)
+            if other is not None and other[2] >= max(FOLLOW_ZETA, ANTI_OVER * (got[2] if got is not None else 0.0)) \
+                    and (here or other[6] >= CORE_ON_WIND):
+                self.spin, got = -1.0, other
+                self.eng.note("nest", f"tornado zoom #{getattr(self, 'id', '?')} onto an anticyclonic tornado")
         PROF.lap("step/tornado zooms following: the vortex search")
         if got is None:
             self._drift()
@@ -538,12 +606,14 @@ class TornadoZoom:
         eng = self.eng
         if getattr(self, "lost_since", None) is None:
             self.lost_since = eng.t
+        if self.spin < 0.0 and eng.t - self.lost_since >= ANTI_LOST:
+            self.spin = 1.0                      # (its anticyclonic tornado is gone: its storm's own rotation again)
         # lost a while: it looks further for its storm's near-ground rotation (it used to look 4 km round itself, then
         # move at the nearest storm's speed -- small errors piled up and the box slid off its storm)
         reach = MESO_REACH if eng.t - self.lost_since < LOST_WIDEN else MESO_REACH_LOST
         if eng.t < getattr(self, "hand_until", -math.inf):
             reach = 0.0                          # (just moved by hand: it stays there, going with its storm)
-        got = low_vortex(self.patches(), self.x, self.y, reach) if reach > 0 else None
+        got = low_vortex(self.patches(), self.x, self.y, reach, spin=self.spin) if reach > 0 else None
         if got is not None:
             self._pin(got[0], got[1])
             return
@@ -655,7 +725,10 @@ class TornadoZoom:
     def recentre(self, x: float, y: float, reach: float = MESO_REACH) -> None:
         """Back onto ground point (x, y) -- its storm's rotation, from outside (sim.py's auto zoom) -- on the strongest
         near-ground rotation within ``reach`` of it if there is one; searched again from there at once."""
-        got = low_vortex(self.patches(), x, y, reach)
+        got = anti_near(self.eng, x, y, ANTI_AT)
+        self.spin = 1.0 if got is None else -1.0
+        if got is None:
+            got = low_vortex(self.patches(), x, y, reach)
         self._pin(*(got[:2] if got is not None else (x, y)))
         self.found = None
         self.next_follow = self.eng.t
@@ -668,9 +741,14 @@ class TornadoZoom:
         Its track and parcels start again when it went further than its box."""
         eng = self.eng
         how = "where it was put"
-        if snap_km and snap_km > 0:
-            pats = self.patches()
-            got = low_vortex(pats, x, y, snap_km * 1000.0, prefer_near=True)
+        snap = max(float(snap_km or 0.0), 0.0) * 1000.0
+        pats = self.patches()
+        got = low_vortex(pats, x, y, snap, prefer_near=True) if snap > 0 else None
+        anti = anti_near(eng, x, y, max(snap, ANTI_AT), got, click=True)
+        self.spin = 1.0 if anti is None else -1.0
+        if anti is not None:
+            (x, y), how = anti, "on an anticyclonic vortex"
+        elif snap > 0:
             if got is not None:
                 x, y, how = got[0], got[1], f"on the rotation near the ground ({got[2]:.3f}/s)"
             else:
@@ -758,14 +836,24 @@ class TornadoZoom:
                 "twin": bool(getattr(self, "twin", None))}
 
     # ---------------------------------------------------------------- the vortex core
+    def core_fits(self, dx: float | None) -> tuple[float, int]:
+        """(the spacing a core of about ``dx`` m is asked for at, its ratio to the finest level); a ValueError where that
+        level is too fine for it."""
+        want, fdx = min(50.0, max(5.0, float(dx))) if dx else self.core_dx, self.chain[-1].env.grid.dx
+        r = core_ratio(fdx, want)
+        if r is None:
+            raise ValueError(f"the zoom's finest grid is {fdx:.3g} m already: a ~{want:g} m core goes inside a grid of "
+                             f"at least {1.5 * want:.0f} m. Choose a finer core or a coarser zoom detail")
+        return want, r
+
     def set_core(self, on: bool, dx: float | None = None, km: float | None = None) -> None:
         """The vortex core on (it goes onto the vortex whenever there is one) or off: ``dx`` its spacing (m, about;
-        5-25), ``km`` its box (at most half the zoom's).  A running core asked for another spacing or box is built
+        5-50), ``km`` its box (at most half the zoom's).  A running core asked for another spacing or box is built
         again from the level outside it (which carries the tornado into it again)."""
         if not on:
             self._core_remove("turned off")
             return
-        want_dx = min(25.0, max(5.0, float(dx))) if dx else self.core_dx
+        want_dx, r = self.core_fits(dx)           # (before a running core is taken off for it)
         want_km = min(5.0, max(0.2, float(km))) if km else self.core_km
         if self.core is not None:
             if abs(want_dx - self.core_dx) < 0.5 and abs(want_km - self.core_km) < 0.01:
@@ -774,14 +862,9 @@ class TornadoZoom:
         self.core_dx, self.core_km = want_dx, want_km
         from .nest import Nests
         fin = self.chain[-1]
-        fdx = fin.env.grid.dx
         if fin.inner is not None:
             raise ValueError("the zoom's finest level already has a level inside it")
-        if fdx < 1.5 * self.core_dx:
-            raise ValueError(f"the zoom's finest grid is {fdx:.3g} m already: a ~{self.core_dx:g} m core goes inside a "
-                             f"grid of at least {1.5 * self.core_dx:.0f} m (Ultra ~55 m or Extreme ~37 m)")
-        r = max(2, int(round(fdx / self.core_dx)))
-        d = fdx / r
+        d = fin.env.grid.dx / r
         g = self.eng.env.grid
         vert = vertical_for(d, g.ztop, g.dz_top)
         size = min(self.core_km, self.size_km / self.out, FINE_CELLS_MAX * d / 1000.0)
@@ -791,9 +874,10 @@ class TornadoZoom:
         lvl = Nests(self.eng, r, size, 0, parent=fin, vertical=vert)
         fin.inner = lvl
         lvl.before_step = self._core_tick
-        lvl.replace_pin = 0.28                    # re-placed less often: Gaussian centroid avoids sub-vortex jitter
+        lvl.replace_pin = max(CORE_SHIFT, CORE_SHIFT_CELLS / lvl._side_cells())   # (it moves by whole cells of its parent)
         self.core, self.core_on = lvl, True
-        self.core_next, self.core_xy, self.core_last, self.core_v, self.core_lost = -math.inf, None, None, (0.0, 0.0), None
+        self.core_next = -math.inf
+        self._cores_new()
         self.eng.note("nest", f"vortex core on: {d:.3g} m on {vert[0]} levels from {vert[1]:.3g} m, a {size:.3g} km box "
                               f"that goes onto the zoom's vortex while it is EF0 or stronger and follows it every "
                               f"{CORE_EVERY:g} s")
@@ -804,7 +888,8 @@ class TornadoZoom:
         if lvl is None:
             return
         lvl.before_step = None
-        lvl.pins.pop(CORE_PIN, None)
+        for k in CORE_PINS:
+            lvl.pins.pop(k, None)
         lvl.clear(f"the vortex core: {why}" if why else "the tornado zoom was removed")
         if lvl.parent is not None and lvl.parent.inner is lvl:
             lvl.parent.inner = None
@@ -812,12 +897,21 @@ class TornadoZoom:
         if why:
             self.eng.note("nest", f"vortex core off ({why})")
 
+    def _cores_new(self) -> None:
+        """One core, looking for its vortex."""
+        self.cores = [Core()]
+        self.core_look, self.core_seen = -math.inf, None      # the next look for another; (x, y, spin) the last one saw
+
+    def _core_nest(self, c: Core):
+        return next((m for m in self.core.items if m.pin == c.pin), None)
+
     def _core_tick(self, t: float) -> None:
         """Between the finest level's sub-steps: every CORE_EVERY s, the vortex looked for on the zoom's finest level
         (always stepping, so always current) near where the core last had it -- the core's own grid only sharpens
         where its centre is -- and the core put onto it / kept on it, or taken off once it has weakened.  (Looked for
         on the core alone, a core left outside its parent when the zoom re-centred kept finding the vortex it froze
-        with: never stepped again, never taken off.)"""
+        with: never stepped again, never taken off.)  With several (core_most), each so, and then those that met made
+        one and another looked for."""
         lvl = self.core
         if lvl is None or t < self.core_next:
             return
@@ -825,10 +919,53 @@ class TornadoZoom:
         fin = self.finest()
         if fin is None:
             return
-        n = next((m for m in lvl.items if m.pin == CORE_PIN), None)
-        ref = self.core_xy or ((self.found[3], self.found[4]) if self.found else (self.x, self.y))
-        fside = self.chain[-1]._side_cells() * self.chain[-1].base.grid.dx
-        got = vortex(fin, ref[0], ref[1], SEARCH_FRAC * fside, gaussian_sigma=2.8)
+        most = self._core_most()
+        made = {}                                 # (the searched fields, once for all of them)
+        for c in list(self.cores):
+            self._core_follow(c, t, fin, most, made)
+        self._cores_meet(t)
+        for c in [c for c in self.cores if c.spin < 0.0 < self.spin and followed(self.eng) is None]:
+            self._core_off(c, "anticyclonic tornadoes are not followed any more")
+        on = [c for c in self.cores if self._core_nest(c) is not None]
+        while len(on) > most:                     # (fewer asked for meanwhile)
+            c = min(on, key=lambda q: q.wind)     # (by the winds: a small weak one may spin tighter than a big one)
+            on.remove(c)
+            self._core_off(c, "fewer cores a zoom asked for")
+        if on and len(self.cores) < most and t >= self.core_look:
+            self.core_look = t + CORE_LOOK
+            self._core_another(t, fin, made)
+
+    def _core_most(self) -> int:
+        """The most vortex cores in this zoom: its own number, else the setting's."""
+        n = self.core_max
+        if n is None:
+            f = getattr(self.eng, "core_most", None)
+            n = f() if f is not None else 1
+        return min(len(CORE_PINS), max(1, int(n)))
+
+    def _core_side(self) -> float:
+        return self.core._side_cells() * self.core.base.grid.dx
+
+    def _core_follow(self, c: Core, t: float, fin, most: int, made: dict) -> None:
+        """Core ``c`` onto its vortex, or off once that has weakened."""
+        lvl = self.core
+        n = self._core_nest(c)
+        if n is None:                             # (one on a vortex keeps to that one's spin)
+            c.spin = self.spin
+        ref = c.xy or ((self.found[3], self.found[4]) if self.found else (self.x, self.y))
+        reach = SEARCH_FRAC * self.chain[-1]._side_cells() * self.chain[-1].base.grid.dx
+        sigma = CORE_BLUR / self.chain[-1].env.grid.dx
+        others = [q.xy for q in self.cores if q is not c and q.xy is not None]
+        if most > 1 and n is not None:
+            reach = min(reach, max(0.5 * self._core_side(), 400.0))      # (its own vortex, not a stronger one farther off)
+        if others:                                # only what is nearer it than any other
+            near = 0.5 * min(math.hypot(x - ref[0], y - ref[1]) for x, y in others)
+            own = lambda X, Y: functools.reduce(lambda a, b: a & b, [
+                (X - ref[0]) ** 2 + (Y - ref[1]) ** 2 <= (X - x) ** 2 + (Y - y) ** 2 for x, y in others])
+            got = vortex(fin, ref[0], ref[1], reach, gaussian_sigma=sigma, spin=c.spin, where=own,
+                         near=min(NEAR, max(near, 250.0)), made=made)
+        else:
+            got = vortex(fin, ref[0], ref[1], reach, gaussian_sigma=sigma, spin=c.spin, made=made)
         k = CORE_OFF if n is not None else 1.0
         if got is not None and got[6] >= k * CORE_ON_WIND and got[2] >= k * CORE_ON_ZETA:
             # Focus on the Gaussian-smoothed average center of the vortmax (got[0], got[1])
@@ -837,26 +974,27 @@ class TornadoZoom:
                 d = n.patch.to_json()
                 half = 0.5 * (d["x1"] - d["x0"])
                 if abs(px - 0.5 * (d["x0"] + d["x1"])) < 0.6 * half and abs(py - 0.5 * (d["y0"] + d["y1"])) < 0.6 * half:
-                    fine = vortex(n.patch, px, py, 0.35 * half, gaussian_sigma=4.5)  # Gaussian centroid on the core grid
+                    fine = vortex(n.patch, px, py, 0.35 * half, gaussian_sigma=4.5, spin=c.spin)  # Gaussian centroid on the core grid
                     if fine is not None:
                         px, py = 0.6 * px + 0.4 * fine[0], 0.6 * py + 0.4 * fine[1]
             # Temporal EMA smoothing on core center so sub-vortex orbits do not make the core box jump around
-            if self.core_xy is not None and math.hypot(px - self.core_xy[0], py - self.core_xy[1]) < 450.0:
-                px = 0.65 * self.core_xy[0] + 0.35 * px
-                py = 0.65 * self.core_xy[1] + 0.35 * py
-            if self.core_last is not None and t - self.core_last[0] > 0.05:
-                dt = t - self.core_last[0]
-                vx, vy = (px - self.core_last[1]) / dt, (py - self.core_last[2]) / dt
+            if c.xy is not None and math.hypot(px - c.xy[0], py - c.xy[1]) < 450.0:
+                px = 0.65 * c.xy[0] + 0.35 * px
+                py = 0.65 * c.xy[1] + 0.35 * py
+            if c.last is not None and t - c.last[0] > 0.05:
+                dt = t - c.last[0]
+                vx, vy = (px - c.last[1]) / dt, (py - c.last[2]) / dt
                 sp = math.hypot(vx, vy)
                 if sp > 40.0:
                     vx, vy = vx * 40.0 / sp, vy * 40.0 / sp
-                self.core_v = (0.82 * self.core_v[0] + 0.18 * vx, 0.82 * self.core_v[1] + 0.18 * vy)
-            self.core_last, self.core_xy, self.core_lost = (t, px, py), (px, py), None
+                c.v = (0.82 * c.v[0] + 0.18 * vx, 0.82 * c.v[1] + 0.18 * vy)
+            c.last, c.xy, c.lost, c.zeta = (t, px, py), (px, py), None, got[2]
+            c.wind = 0.8 * c.wind + 0.2 * got[6] if c.wind else got[6]
             if n is None:
-                self.eng.note("nest", f"vortex core placed on the vortex at {px / 1000:.2f}, {py / 1000:.2f} km "
+                self.eng.note("nest", f"zoom #{self.id}'s vortex core placed on the vortex at {px / 1000:.2f}, {py / 1000:.2f} km "
                                       f"({got[6]:.0f} m/s, {got[2]:.2f}/s on the {self.chain[-1].env.grid.dx:.3g} m grid)")
-            target = (px + self.core_v[0] * CORE_LEAD, py + self.core_v[1] * CORE_LEAD)
-            lvl.pins[CORE_PIN] = target
+            target = (px + c.v[0] * CORE_LEAD, py + c.v[1] * CORE_LEAD)
+            lvl.pins[c.pin] = target
             cs = getattr(self, "_core_seeds", None)
             if n is None and cs is not None:
                 self._core_seeds = None
@@ -870,46 +1008,213 @@ class TornadoZoom:
                 if getattr(self.eng, "_nest_seeds", None) is not None:
                     self.eng._nest_seeds = None
         elif n is not None:
-            if self.core_lost is None:
-                self.core_lost = t
-            elif t - self.core_lost >= CORE_LOST:
-                lvl.pins.pop(CORE_PIN, None)
-                lvl.drop(n, "the vortex weakened below EF0")
-                self.core_xy = self.core_last = self.core_lost = None
-                self.core_v = (0.0, 0.0)
-                self.eng.note("nest", "vortex core taken off: the vortex weakened below EF0")
+            if c.lost is None:
+                c.lost = t
+            elif t - c.lost >= CORE_LOST:
+                self._core_off(c, "the vortex weakened below EF0")
+
+    def _core_off(self, c: Core, why: str) -> None:
+        """Core ``c`` taken off (the last one looks for a vortex again)."""
+        self.core.pins.pop(c.pin, None)
+        n = self._core_nest(c)
+        if n is not None:
+            self.core.drop(n, why)
+        self.cores.remove(c)
+        if not self.cores:
+            self.cores = [Core()]
+        self.eng.note("nest", f"zoom #{self.id}'s vortex core taken off: {why}")
+
+    def _cores_meet(self, t: float) -> None:
+        """Cores whose vortices have come together (CORE_MEET) made one: the stronger's, with what the other resolved of
+        the ground it did not have."""
+        from .nest import snapshot_patch
+        on = sorted((c for c in self.cores if c.xy is not None and self._core_nest(c) is not None), key=lambda c: -c.wind)
+        for a in range(len(on)):
+            for c in on[a + 1:]:
+                keep = on[a]
+                if c not in self.cores or keep not in self.cores or c.spin != keep.spin \
+                        or math.hypot(c.xy[0] - keep.xy[0], c.xy[1] - keep.xy[1]) > CORE_MEET * self._core_side():
+                    continue
+                snap = snapshot_patch(self._core_nest(c).patch)
+                self._core_off(c, "its tornado merged with another core's: one core for both")
+                self.core_look, self.core_seen = t + CORE_LOOK, None
+                if snap is None:
+                    continue
+                self.eng._nest_seeds = [snap]
+                try:
+                    self.core.place(self.core._parent_rect_at(*self.core.pins[keep.pin]), None, old=self._core_nest(keep))
+                finally:
+                    self.eng._nest_seeds = None
+
+    def _core_another(self, t: float, fin, made: dict) -> None:
+        """A core on one more vortex of the zoom's box (CORE_APART, CORE_DIP), once seen on two looks in a row."""
+        side, lvl = self._core_side(), self.core
+        apart = max(CORE_APART * side, CORE_APART_M)
+        on = [c.xy for c in self.cores if c.xy is not None]
+        d = fin.to_json()
+        mid, half = (0.5 * (d["x0"] + d["x1"]), 0.5 * (d["y0"] + d["y1"])), 0.5 * (d["x1"] - d["x0"]) - 0.3 * side
+        far = lambda X, Y: functools.reduce(lambda a, b: a & b, [
+            (X - x) ** 2 + (Y - y) ** 2 >= apart * apart for x, y in on] + [
+            (X - mid[0]) ** 2 <= half * half, (Y - mid[1]) ** 2 <= half * half])
+        sigma, best = CORE_BLUR / self.chain[-1].env.grid.dx, None
+        for spin in (1.0, -1.0) if followed(self.eng) is not None else (self.spin,):
+            got = vortex(fin, *mid, 1.5 * half, gaussian_sigma=sigma, spin=spin, where=far, near=0.5 * apart, made=made)
+            if got is None or got[6] < CORE_ON_WIND or got[2] < CORE_ON_ZETA or (best is not None and got[6] <= best[0][6]):
+                continue
+            if all(_spin_between(fin, made[sigma], spin, got[:2], q) < CORE_DIP * got[2] for q in on):
+                best = got, spin
+        was, self.core_seen = self.core_seen, None
+        if best is None:
+            return
+        got, spin = best
+        if was is None or was[2] != spin or math.hypot(got[0] - was[0], got[1] - was[1]) > 150.0 + 45.0 * CORE_LOOK:
+            self.core_seen = (got[0], got[1], spin)
+            return
+        c = Core(next(k for k in CORE_PINS if all(k != q.pin for q in self.cores)), spin)
+        c.xy, c.last, c.zeta, c.wind = (got[0], got[1]), (t, got[0], got[1]), got[2], got[6]
+        lvl.pins[c.pin] = c.xy
+        self.cores.append(c)
+        lvl._pins_here()
+        if self._core_nest(c) is None:            # (no room: nest.Nests._room_for says so in the Log)
+            lvl.pins.pop(c.pin, None)
+            self.cores.remove(c)
+            self.core_look = t + CORE_RETRY
+            return
+        self.eng.note("nest", f"zoom #{self.id}: one more vortex core ({len(self.cores)} now) on "
+                              f"{'an anticyclonic' if spin < 0 else 'another'} vortex at {got[0] / 1000:.2f}, {got[1] / 1000:.2f} km "
+                              f"({got[6]:.0f} m/s, {got[2]:.2f}/s on the {self.chain[-1].env.grid.dx:.3g} m grid)")
 
     def _core_json(self):
         lvl = self.core
         if lvl is None:
-            return {"on": False}
-        n = next((m for m in lvl.items if m.pin == CORE_PIN), None)
-        d = n.patch.to_json() if n is not None else None
-        return {"on": True, "dx": lvl.env.grid.dx, "ask_dx": self.core_dx, "km": lvl.size_km, "placed": n is not None,
-                "box": [d["x0"], d["y0"], d["x1"], d["y1"]] if d else None,
-                "x": self.core_xy[0] if self.core_xy else None, "y": self.core_xy[1] if self.core_xy else None}
+            return {"on": False, "ask_dx": self.core_dx, "ask_km": self.core_km, "max": self._core_most()}
+        each = []
+        for c in self.cores:
+            n = self._core_nest(c)
+            d = n.patch.to_json() if n is not None else None
+            each.append({"placed": n is not None, "box": [d["x0"], d["y0"], d["x1"], d["y1"]] if d else None,
+                         "x": c.xy[0] if c.xy else None, "y": c.xy[1] if c.xy else None})
+        return {"on": True, "dx": lvl.env.grid.dx, "ask_dx": self.core_dx, "km": lvl.size_km, "ask_km": self.core_km,
+                "max": self._core_most(), **each[0], "each": each}
 
     def paths_json(self) -> dict:
         return {"t": self.eng.t, "paths": [[c for pt in pth for c in pt] for pth in self.paths if len(pth) >= 2],
                 "track": self.track}
 
 
-def vortex(patch, x: float, y: float, radius: float, gaussian_sigma: float | None = None):
+# Anticyclonic tornadoes (the auto zoom's "anti" option, off by default): a zoom searches for one spin at a time (its
+# ``spin``, 1 cyclonic, -1 the other), and takes the other only on a tornado the radar's tracker has found turning that
+# way -- never on a storm's anticyclonic shear, which is as strong as a mesocyclone on coarse grids.
+ANTI_AT = 600.0              # m: a zoom put this near one is on it
+ANTI_OVER = 3.0              # x the spin of the cyclonic vortex a zoom is on (no tornado) before it leaves it for one
+# Near-ground anticyclonic rotation (low_vortex's ~1 km mean, 1/s) a zoom goes onto before the radar has a tornado there:
+# an EF2 one has 0.037, as the cyclonic one beside it; a gust front's shear 0.005-0.01 with winds under EF0.
+ANTI_ZETA = 0.02
+ANTI_CLICK = 0.01            # ... put there by hand
+ANTI_DX = 300.0              # m: the grids that show it well enough for the auto zoom
+ANTI_LOST = 120.0            # s without it before the zoom looks for its storm's cyclonic rotation again
+
+
+def followed(eng):
+    """The tornadoes the radar finds now, [(x, y, anticyclonic)], for a zoom to be on either spin; None: the option is off."""
+    f = getattr(eng, "zoom_tornadoes", None)
+    return f() if f is not None else None
+
+
+def anti_near(eng, x: float, y: float, reach: float, got=None, click: bool = False):
+    """(x, y) of the anticyclonic rotation a zoom put at (x, y) goes onto, or None (as with the option off): the tornado
+    nearest it within ``reach`` m if that is anticyclonic and nearer than ``got`` (the cyclonic rotation found there, or
+    None); else near-ground anticyclonic rotation itself (low_vortex: also while a storm start still pushes the air, where
+    no tornado is counted, and before one is confirmed) that outdoes the cyclonic one there, each weighted by its
+    nearness as a click's is.  ``click``: put there by hand, so weaker rotation will do."""
+    tors = followed(eng)
+    if tors is None:
+        return None
+    near = min(((math.hypot(q[0] - x, q[1] - y), q) for q in tors), default=None, key=lambda d: d[0])
+    if near is not None and near[0] <= reach and near[1][2] \
+            and (got is None or math.hypot(got[0] - x, got[1] - y) >= near[0]):
+        return float(near[1][0]), float(near[1][1])
+    look = getattr(eng, "_zoom_search_patches", None)
+    if look is None:
+        return None
+    pats = look()
+    a = _nearest_spin(pats, x, y, reach, -1.0)
+    if a is None or a[1][2] < (ANTI_CLICK if click else ANTI_ZETA):
+        return None
+    c = _nearest_spin(pats, x, y, reach, 1.0)
+    if c is not None and c[0] >= a[0]:
+        return None
+    return a[1][0], a[1][1]
+
+
+def _nearest_spin(pats, x: float, y: float, reach: float, spin: float):
+    """(score, (x, y, zeta)) of the rotation low_vortex finds near (x, y) on any of ``pats`` that holds it, the best by
+    strength and nearness (not only the finest's: a zoom's box ends at its edge, the vortex may be just past it)."""
+    best = None
+    for p in pats:
+        g = low_vortex([p], x, y, reach, prefer_near=True, spin=spin)
+        if g is not None:
+            score = g[2] / (1.0 + ((g[0] - x) ** 2 + (g[1] - y) ** 2) / (NEAR_WEIGHT * reach) ** 2)
+            if best is None or score > best[0]:
+                best = score, g
+    return best
+
+
+def anti_vortices(eng, x: float, y: float, reach: float) -> list:
+    """Anticyclonic vortices of tornado strength within ``reach`` m of (x, y) on the grids that show one (ANTI_DX):
+    [(x, y, m/s)], strongest first -- the winds' own, not the radar's list (none is counted in a storm start's push)."""
+    out = []
+    for p in eng._zoom_search_patches():
+        dx = float(p.env.grid.dx)
+        if dx > ANTI_DX or getattr(p, "state", None) is None:
+            continue
+        r = p.to_json()                           # (from its own middle: it need not hold (x, y))
+        mx, my = 0.5 * (r["x0"] + r["x1"]), 0.5 * (r["y0"] + r["y1"])
+        g = low_vortex([p], mx, my, 0.71 * max(r["x1"] - r["x0"], r["y1"] - r["y0"]), spin=-1.0)
+        if g is None or g[2] < ANTI_ZETA or math.hypot(g[0] - x, g[1] - y) > reach:
+            continue
+        v = vortex(p, g[0], g[1], 750.0, gaussian_sigma=CORE_BLUR / dx, spin=-1.0, near=500.0)
+        if v is not None and v[6] >= CORE_ON_WIND:
+            out.append((float(v[0]), float(v[1]), float(v[6])))
+    return sorted(out, key=lambda q: -q[2])
+
+
+def _spin_between(patch, fields, spin: float, a, b) -> float:
+    """The least spin (vortex's blurred one, ``fields``) on the straight line between ground points a and b."""
+    import cupy as cp
+    zeta, dx = fields[2], float(patch.env.grid.dx)
+    m = max(4, int(math.hypot(a[0] - b[0], a[1] - b[1]) / dx))
+    at = lambda p, q, o, n: np.clip(((np.linspace(p, q, m + 1) - o) / dx).astype(int), 0, n - 1)
+    return float((spin * zeta[cp.asarray(at(a[1], b[1], patch.world_y0(), zeta.shape[0])),
+                              cp.asarray(at(a[0], b[0], patch.world_x0(), zeta.shape[1]))]).min())
+
+
+def vortex(patch, x: float, y: float, radius: float, gaussian_sigma: float | None = None, spin: float = 1.0,
+           where=None, near: float = NEAR, made: dict | None = None):
     """Near ground point (x, y) in ``patch``: Gaussian-smoothed near-ground vertical vorticity (lowest two levels)
     within ``radius`` and clear of the nest's boundary zone, finding the vorticity-weighted average center (centroid)
     of the vortmax region rather than a noisy single-cell peak, then within NEAR of it the lowest surface pressure
     perturbation and strongest ground-relative wind.
-    (x, y, zeta, px, py, dp hPa, vmax m/s), or None."""
+    (x, y, zeta, px, py, dp hPa, vmax m/s), or None.  ``spin``: 1 cyclonic, -1 anticyclonic (zeta along it).
+    ``where``: (X, Y) -> which cells may be its centre; ``near``: m round it for the pressure and wind; ``made``: the
+    blurred fields kept for the next search of the same patch state ({blur: fields})."""
     import cupy as cp
     from cupyx.scipy import ndimage as cnd
     st, env = patch.state, patch.env
     dx = float(env.grid.dx)
     x0, y0 = patch.world_x0(), patch.world_y0()
-    uc = 0.5 * (st.u[:2, :, 1:] + st.u[:2, :, :-1])
-    vc = 0.5 * (st.v[:2, 1:, :] + st.v[:2, :-1, :])
-    zeta_raw = getattr(env, "cyc", 1.0) * (cp.gradient(vc, dx, axis=2) - cp.gradient(uc, dx, axis=1)).mean(axis=0)
     sig = float(gaussian_sigma) if gaussian_sigma is not None else max(2.2, min(6.5, 90.0 / max(dx, 1.0)))
-    zeta = cnd.gaussian_filter(zeta_raw, sigma=sig, mode="nearest")
+    if made is not None and sig in made:
+        uc, vc, zeta = made[sig]
+    else:
+        uc = 0.5 * (st.u[:2, :, 1:] + st.u[:2, :, :-1])
+        vc = 0.5 * (st.v[:2, 1:, :] + st.v[:2, :-1, :])
+        zeta_raw = getattr(env, "cyc", 1.0) * (cp.gradient(vc, dx, axis=2) - cp.gradient(uc, dx, axis=1)).mean(axis=0)
+        zeta = cnd.gaussian_filter(zeta_raw, sigma=sig, mode="nearest")
+        if made is not None:
+            made[sig] = uc, vc, zeta
+    if spin != 1.0:
+        zeta = spin * zeta
     ny, nx = zeta.shape
     # Cache only local offsets and the rim mask. The patch's world origin can move every step.
     grid = getattr(patch, "_vortex_grid", None)
@@ -921,6 +1226,8 @@ def vortex(patch, x: float, y: float, radius: float, gaussian_sigma: float | Non
     _, local_x, local_y, inner = grid
     X, Y = x0 + local_x, y0 + local_y
     look = inner & ((X - x) ** 2 + (Y - y) ** 2 <= radius ** 2)
+    if where is not None:
+        look = look & where(X, Y)
     if not bool(look.any()):
         return None
     k = int(cp.argmax(cp.where(look, zeta, -cp.inf)))
@@ -934,7 +1241,7 @@ def vortex(patch, x: float, y: float, radius: float, gaussian_sigma: float | Non
         zx, zy = cp.asnumpy(cp.stack([cp.where(cluster, zeta * a, 0.0).sum() / w_sum for a in (X, Y)])).tolist()
     else:
         zx, zy = peak_x, peak_y
-    near = inner & ((X - zx) ** 2 + (Y - zy) ** 2 <= NEAR ** 2)
+    near = inner & ((X - zx) ** 2 + (Y - zy) ** 2 <= near ** 2)
     p0 = st.p[0]
     pp = p0 - p0.mean()
     pp_s = cnd.gaussian_filter(pp, sigma=max(1.5, sig * 0.7), mode="nearest")
@@ -977,11 +1284,11 @@ def _pick(val, X, Y, look, x: float, y: float, reach: float, prefer_near: bool):
     return divmod(k, val.shape[1])
 
 
-def low_vortex(patches, x: float, y: float, reach: float, prefer_near: bool = False):
+def low_vortex(patches, x: float, y: float, reach: float, prefer_near: bool = False, spin: float = 1.0):
     """(x, y, zeta) of the strongest near-ground rotation -- vertical vorticity on the lowest two levels, a ~1 km mean
     (at least 3 cells) -- within ``reach`` m of (x, y), on the first of ``patches`` (finest first) that holds (x, y)
     with a state; None below LOW_ZETA.  ``prefer_near``: of several, the one nearest (x, y) unless a farther one is
-    much stronger (_pick); a weaker one is never taken below LOW_ZETA."""
+    much stronger (_pick); a weaker one is never taken below LOW_ZETA.  ``spin`` as vortex's."""
     import cupy as cp
     from cupyx.scipy import ndimage as cnd
     for p in patches:
@@ -996,7 +1303,7 @@ def low_vortex(patches, x: float, y: float, reach: float, prefer_near: bool = Fa
         j0, j1, i0, i1 = win
         uc = 0.5 * (st.u[:2, j0:j1, i0 + 1:i1 + 1] + st.u[:2, j0:j1, i0:i1])
         vc = 0.5 * (st.v[:2, j0 + 1:j1 + 1, i0:i1] + st.v[:2, j0:j1, i0:i1])
-        zeta = getattr(p.env, "cyc", 1.0) * (cp.gradient(vc, dx, axis=2) - cp.gradient(uc, dx, axis=1)).mean(axis=0)
+        zeta = spin * getattr(p.env, "cyc", 1.0) * (cp.gradient(vc, dx, axis=2) - cp.gradient(uc, dx, axis=1)).mean(axis=0)
         zeta = cnd.uniform_filter(zeta, size, mode="nearest")
         ny, nx = zeta.shape
         jj, ii = cp.mgrid[j0:j1, i0:i1]
@@ -1013,6 +1320,19 @@ def low_vortex(patches, x: float, y: float, reach: float, prefer_near: bool = Fa
         val = float(zeta[j, i])
         return (float(X[j, i]), float(Y[j, i]), val) if val >= LOW_ZETA else None
     return None
+
+
+def compare_spin(patches, there, here):
+    """How strong the near-ground rotation (low_vortex) is within MESO_REACH of ``there`` and within NEAR of ``here``
+    ((x, y) ground points), both on the first of ``patches`` that holds the two: (1/s or None, 1/s, LOW_ZETA at least)."""
+    for p in patches:
+        r = p.to_json()
+        if getattr(p, "state", None) is None or not all(r["x0"] <= x <= r["x1"] and r["y0"] <= y <= r["y1"]
+                                                        for x, y in (there, here)):
+            continue
+        a, b = low_vortex([p], *there, MESO_REACH), low_vortex([p], *here, NEAR)
+        return (a[2] if a is not None else None), (b[2] if b is not None else LOW_ZETA)
+    return None, LOW_ZETA
 
 
 def meso_near(patches, x: float, y: float, reach: float, prefer_near: bool = False):

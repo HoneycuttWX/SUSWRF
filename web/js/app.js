@@ -7,9 +7,9 @@ const api = async (path, body) => {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   });
   if (!r.ok) {
-    let msg = r.status + '';
-    try { msg = (await r.json()).error || msg; } catch (e) { /* binary */ }
-    throw new Error(msg);
+    let msg = r.status + '', data = null;
+    try { data = await r.json(); msg = data.error || msg; } catch (e) { /* binary */ }
+    throw Object.assign(new Error(msg), { data });
   }
   return r;
 };
@@ -22,16 +22,17 @@ const PRODUCT_FIELDS = [
     ['SRV', 'Storm-relative', 'Radar: storm-relative velocity'], ['ZDR', 'Diff. reflectivity', 'Radar: differential reflectivity'],
     ['RHO', 'Correlation', 'Radar: correlation coefficient'], ['SW', 'Spectrum width', 'Radar: spectrum width']]],
   ['Updraft helicity', [['uh25', '2–5 km', '2–5 km updraft helicity'], ['uhtrack', 'Storm tracks', 'Storm tracks (run-max UH)']]],
-  ['Vorticity', [['vort', 'Lowest', 'Lowest-level vorticity']]],
+  ['Vorticity', [['vort', 'Lowest', 'Lowest-level vorticity'], ['vorttrack', 'Swaths', 'Vorticity swaths (run-max, cyclonic)']]],
   ['Okubo-Weiss', [['ow', 'Lowest', 'Lowest-level Okubo-Weiss'], ['ow01', '0–1 km', '0–1 km minimum Okubo-Weiss'],
     ['ow03', '0–3 km', '0–3 km minimum Okubo-Weiss'], ['ow1km', '1 km', '1 km AGL Okubo-Weiss'], ['ow3km', '3 km', '3 km AGL Okubo-Weiss'],
     ['ow5km', '5 km', '5 km AGL Okubo-Weiss'], ['owtrack', 'Run min', 'Minimum Okubo-Weiss swath']]],
   ['Wind', [['wspd', 'Lowest', 'Lowest-level wind'], ['wind10', '10 m', '10 m wind (1-min sustained)'], ['windtrack', 'Swaths', 'Wind swaths (run-max)'],
-    ['efswath', 'EF swath', 'EF swath (tornado winds, ≤200 m grids)']]],
-  ['Max updraft', [['wmax', 'Column', 'Max updraft']]],
+    ['efswath', 'EF swath', 'EF swath (tornado winds, ≤300 m grids)']]],
+  ['Max updraft', [['wmax', 'Column', 'Max updraft'], ['wtrack', 'Swaths', 'Updraft swaths (run-max)']]],
   ['Convergence', [['conv', 'Surface', 'Surface convergence']]],
   ['Cold pools', [['thp', 'Surface', 'Surface θ′ (cold pools)']]],
-  ['Pressure', [['pprime', 'Perturbation', 'Surface pressure perturbation'], ['slp', 'Sea level', 'Sea-level pressure']]],
+  ['Pressure', [['pprime', 'Perturbation', 'Surface pressure perturbation'], ['ptrack', 'Swaths', 'Pressure swaths (lowest perturbation)'],
+    ['slp', 'Sea level', 'Sea-level pressure']]],
   ['Rain', [['rain', 'Accumulated', 'Accumulated rain']]],
   ['Sea temperature', [['sst', 'Surface', 'Sea-surface temperature']]],
   ['Satellite IR', [['ir', 'Simulated', 'Satellite IR (simulated)']]],
@@ -41,13 +42,21 @@ const RADAR_KEYS = PRODUCT_FIELDS.find(([name]) => name === 'Radar')[1].map(([ke
 // what a product shows, on hovering over the menu
 const OW_TIP = 'Compares horizontal deformation with vertical relative vorticity. Negative values indicate rotation-dominated flow. ' +
   'Positive values indicate deformation-dominated flow. Values depend on the grid spacing.';
+const SWATH_TIP = 'The highest value each place has had since the run began, drawn with the cells of the grid that had it: a nest or tornado zoom ' +
+  'leaves its track at its own spacing, and a finer grid gives stronger values. The pointer shows the grid spacing.';
 const PRODUCT_TIP = { ow: OW_TIP, ow01: OW_TIP + ' The lowest value of any level in the layer.', ow03: OW_TIP + ' The lowest value of any level in the layer.',
   ow1km: OW_TIP, ow3km: OW_TIP, ow5km: OW_TIP,
   owtrack: 'The lowest (most rotation-dominated) lowest-level Okubo-Weiss each place has had since the run began. Each grid at its own spacing: ' +
-    'a finer grid gives stronger values, and the pointer shows whose value it is. Not a tornado or damage track.' };
+    'a finer grid gives stronger values, and the pointer shows whose value it is. Not a tornado or damage track.',
+  uhtrack: SWATH_TIP, windtrack: SWATH_TIP,
+  wtrack: 'The strongest updraft, at any height, over each place. ' + SWATH_TIP,
+  ptrack: 'The lowest surface pressure perturbation each place has had since the run began: tornadoes and mesocyclones leave a track. Drawn with the cells ' +
+    'of the grid that had it, and a finer grid gives deeper lows. The pointer shows the grid spacing.',
+  rain: 'All the rain that has fallen on each place since the run began, melted snow and hail included. Each place counts the finest grid that was there at the time.',
+  vorttrack: 'The strongest cyclonic (positive; south of the equator, clockwise) vorticity at the lowest level each place has had. ' + SWATH_TIP };
 const LEGEND_RANGE = {
-  dbz: [-10, 80, 10], vel: [-60, 60, 20], zdr: [-2, 6, 1], cc: [0.2, 1.05, 0.1], sw: [0, 20, 4], thp: [-12, 5, 3], pprime: [-20, 10, 5],
-  w: [0, 80, 10], uh: [0, 2000, 250], wspd: [0, 55, 10], vort: [-0.05, 0.25, 0.05], conv: [-0.04, 0.12, 0.02], rain: [0, 8, 1],
+  dbz: [-10, 80, 10], vel: [-60, 60, 20], zdr: [-2, 6, 1], cc: [0.2, 1.05, 0.1], sw: [0, 20, 4], thp: [-12, 5, 3], pprime: [-20, 10, 5], pmin: [-80, 0, 10],
+  w: [0, 80, 10], uh: [0, 2000, 250], wspd: [0, 55, 10], vort: [-0.05, 0.25, 0.05], vortmax: [0, 2, 0.5], conv: [-0.04, 0.12, 0.02], rain: [0, 8, 1],
   ir: [-90, 40, 10], sst: [20, 32, 2], vis: [0, 16, 2], snow: [0, 60, 10], slp: [900, 1020, 20], hwind: [0, 75, 15], ef: [25, 100, 15],
 };
 
@@ -92,7 +101,7 @@ async function boot() {
     const sub = document.querySelector('.brand .sub');
     sub.textContent = d.cpu ? 'ArWen WRF core · CPU' : 'ArWen WRF core · GPU';
     sub.classList.toggle('cpu', !!d.cpu);
-    sub.title = d.backend + (d.cpu ? ': no NVIDIA card, so the model runs on the processor (much slower: use 2-3 km grids)' : '');
+    sub.title = d.backend + (!d.cpu ? '' : /^CPU \(Apple/.test(d.backend) ? ': the model runs on the processor (slower than on the GPU)' : ': no NVIDIA card, so the model runs on the processor (much slower: use 2-3 km grids)');
   }
   showPollLinks(d.poll);
   S.setup = JSON.parse(JSON.stringify(d.settings));
@@ -109,7 +118,9 @@ async function boot() {
   fillSoundingList('');
   fillPocketList('');
   S.palettes = palettes;
+  const kept = keptFromRestart();                // (Restart on it now: the settings there were)
   if (st.status && st.status !== 'none') adoptRun(st);
+  else if (kept) { Object.assign(S.setup, kept.settings); $('keepSeed').checked = !!kept.keepSeed; }
   applySetupToForm();
   runControls(st);
   if (st.status && st.status !== 'none') setStatus(st.status, st.status[0].toUpperCase()+st.status.slice(1));
@@ -146,10 +157,32 @@ async function checkUpdate(onLoad) {
   $('updateLater').onclick = () => d.remove();
 }
 
+// the settings on the page, kept over a restart for this tab (boot puts them back).  What is changed in a run going on
+// is the run's own: its radars, merger cells and fronts
+const RESTART_KEY = 'arht.restart';
+function keepForRestart() {
+  const s = JSON.parse(JSON.stringify(readSetupFromForm())), run = runActive() && !S.detached && S.run.settings;
+  if (run) for (const k of ['radars', 'nudgers', 'boundaries', 'low']) if (run[k]) s[k] = run[k];
+  sessionStorage.setItem(RESTART_KEY, JSON.stringify({ settings: s, keepSeed: $('keepSeed').checked }));
+}
+
+function keptFromRestart() {                       // once: a later reload starts from the defaults, as ever
+  try {
+    const kept = JSON.parse(sessionStorage.getItem(RESTART_KEY));
+    sessionStorage.removeItem(RESTART_KEY);
+    return kept && kept.settings ? kept : null;
+  } catch (e) { return null; }
+}
+
 async function restartForUpdate(force) {
+  try { keepForRestart(); }
+  catch (e) {
+    console.warn('settings not kept', e);
+    if (!await ask('Restart without keeping your settings?\n\nThis browser could not store them. Cancel and use Save setup to keep them.', 'Restart anyway')) return;
+  }
   setStatus('idle', 'Updating SUS-WRF…');
   try { await api('/api/update/restart', { force: !!force }); }
-  catch (e) { notify('Update: ' + e.message); return; }
+  catch (e) { keptFromRestart(); notify('Update: ' + e.message); return; }
   await new Promise(r => setTimeout(r, 1500));
   for (let i = 0; i < 180; i++) {               // the server goes down and comes back on the new code: then reload
     try { const u = await getJSON('/api/update'); if (!u.changed) { location.reload(); return; } } catch (e) { /* down */ }
@@ -190,10 +223,20 @@ function applySetupToForm() {
   }
   const s = S.setup;
   $('overlapNests').checked = !!(s.engine && s.engine.overlap_nests);
+  $('pushTornadoes').checked = !s.engine || s.engine.push_tornadoes !== false;
   if (s.auto_zoom) { $('tornadoAuto').checked = !!s.auto_zoom.on; $('tornadoAutoSens').value = s.auto_zoom.sensitivity || 'normal';
                      $('tornadoAutoMax').value = String(s.auto_zoom.max || 1);
                      $('tornadoAutoBuild').checked = s.auto_zoom.build !== false;
-                     $('tornadoAutoFrom').value = s.auto_zoom.build_from || 'medium'; }
+                     $('tornadoAutoFrom').value = s.auto_zoom.build_from || 'medium';
+                     $('tornadoAnti').checked = !!s.auto_zoom.anti;
+                     $('tornadoCoreMax').value = String(s.auto_zoom.core_max || 1);
+                     if (s.auto_zoom.on) {                 // (off: the tool keeps the detail chosen on this page)
+                       if (s.auto_zoom.detail) $('tornadoDetail').value = s.auto_zoom.detail;
+                       $('tornadoCore').value = s.auto_zoom.core ? String(Math.round(s.auto_zoom.core_dx || 20)) : 'off';
+                       if (!$('tornadoCore').value) $('tornadoCore').value = '20';
+                       if (s.auto_zoom.core_km) $('tornadoCoreKm').value = s.auto_zoom.core_km;
+                       showZoomBox(); }
+                     syncZoomMirror(); }
   $('lat0').value = s.map.lat0; $('lon0').value = s.map.lon0;
   $('startTime').value = s.start_time.replace('Z', '').slice(0, 16);
   $('grid').value = s.grid;
@@ -210,7 +253,7 @@ function applySetupToForm() {
   const rf = s.refine || {};
   $('refineRatio').value = String(rf.ratio || 0);
   $('refineKm').value = rf.size_km || 40;
-  $('refineMax').value = rf.max || 2;
+  $('refineMax').value = rf.max || 1;
   $('refineInner').value = String(rf.inner_ratio || 0);
   $('refineInnerKm').value = rf.inner_km || 16;
   $('refineRow').classList.toggle('hidden', !(+$('refineRatio').value));
@@ -228,10 +271,11 @@ function applySetupToForm() {
   $('physSuite').value = s.physics.suite || '';
   const mpWant = String(s.physics.mp_physics || 28);
   if (![...$('physMp').options].some(o => o.value === mpWant))    // a setup with a scheme no longer listed
-    $('physMp').add(new Option(`Scheme ${mpWant} (no longer listed)`, mpWant));
+    $('physMp').add(new Option(mpOld[mpWant] || `Scheme ${mpWant} (no longer listed)`, mpWant));
   $('physMp').value = mpWant;
   $('soilMoist').value = s.physics.soil_moisture ?? 0.25;
   $('vegFrac').value = s.physics.vegetation ?? 50;
+  $('rainEvap').value = Math.round(100 * (s.physics.rain_evap ?? 0.6)); showRainEvap();
   showSuite();
   const gm = s.grid_motion || 'rm';
   $('gridMotion').value = Array.isArray(gm) ? 'custom' : gm;
@@ -240,6 +284,7 @@ function applySetupToForm() {
   showGridMotion();
   $('optCor').checked = s.physics.coriolis !== false;
   $('optDrag').checked = s.physics.surface_drag !== false;
+  $('optGround').value = s.physics.roughness || 'landcover';
   $('optLes').checked = !!s.physics.les;
   $('optWeno').checked = !!s.physics.weno_scalars;
   $('optSteady').checked = !!(s.engine && s.engine.steady_environment);
@@ -327,7 +372,7 @@ function readSetupFromForm() {
   s.grid_follow_min = +$('gridFollowMin').value;
   s.large_scale = { w_cms: Math.max(0, +$('lsW').value || 0), top_km: Math.min(16, Math.max(4, +$('lsTop').value || 10)) };
   s.refine = { ratio: +$('refineRatio').value, size_km: Math.min(400, Math.max(4, +$('refineKm').value || 40)),
-    max: Math.min(12, Math.max(1, Math.round(+$('refineMax').value || 2))),
+    max: Math.min(12, Math.max(1, Math.round(+$('refineMax').value || 1))),
     inner_ratio: +$('refineInner').value, inner_km: Math.min(200, Math.max(2, +$('refineInnerKm').value || 16)) };
   const tk = $('terrainKind').value;
   s.terrain = tk ? { on: true, kind: tk, scale: Math.min(5, Math.max(0, +$('terrainScale').value || 0)),
@@ -335,11 +380,13 @@ function readSetupFromForm() {
     half_width_km: Math.min(100, Math.max(1, +$('terrainA').value || 10)),
     x_km: +$('terrainX').value || 0, y_km: +$('terrainY').value || 0,
     angle_deg: +$('terrainAngle').value || 0, length_km: Math.max(0, +$('terrainLen').value || 0) } : { on: false };
-  s.physics = { coriolis: $('optCor').checked, surface_drag: $('optDrag').checked, z0: 0.1,
+  s.physics = { coriolis: $('optCor').checked, surface_drag: $('optDrag').checked, roughness: $('optGround').value, z0: 0.1,
     mp_physics: +$('physMp').value, suite: $('physSuite').value || null, les: $('optLes').checked,
     weno_scalars: $('optWeno').checked,
-    soil_moisture: Math.min(0.45, Math.max(0.02, +($('soilMoist').value || 0.25))), vegetation: +$('vegFrac').value };
-  s.engine = { ...(s.engine || {}), steady_environment: $('optSteady').checked, overlap_nests: $('overlapNests').checked };
+    soil_moisture: Math.min(0.45, Math.max(0.02, +($('soilMoist').value || 0.25))), vegetation: +$('vegFrac').value,
+    rain_evap: +$('rainEvap').value / 100 };
+  s.engine = { ...(s.engine || {}), steady_environment: $('optSteady').checked, overlap_nests: $('overlapNests').checked,
+    push_tornadoes: $('pushTornadoes').checked };
   s.speed_target = speedTargetAsk();
   s.realtime_chase = realtimeAsk();
   // a chase replay's recording (arhtmodelviewer/chaserec.py; the Chase tab)
@@ -440,14 +487,20 @@ function showGridMotion() {
   renderGridNow();
 }
 
-// what the running run's grid does now, and the button that hands it the motion chosen above
+// a motion chosen during a run is the run's from now on, as the other settings beside it are
+async function applyGridMotion() {
+  if (!runActive() || S.detached || S.run.domain_still) return;
+  try { await api('/api/run/grid', { motion: gridMotionFromForm(), follow_min: +$('gridFollowMin').value }); }
+  catch (e) { notify('Could not change the grid motion: ' + e.message); }
+}
+
+// what the running run's grid does now
 function renderGridNow() {
   const st = runActive() && !S.detached ? S.run : null;
   $('gridNowRow').classList.toggle('hidden', !st || !st.grid_motion);
   if (!st || !st.grid_motion) return;
   if (st.domain_still) {
     $('gridNow').textContent = "This run's domain stays still; its nests follow the storms.";
-    $('gridApply').disabled = true;
     return;
   }
   const [u, v] = st.grid_motion;
@@ -468,7 +521,6 @@ function renderGridNow() {
     txt += next > 0 ? `; next check in ${Math.ceil(next / 60)} min.` : '; checking at the next re-fit.';
   } else txt += '; a domain at its size limit moves with it.';
   setHTML('gridNow', esc(txt));
-  $('gridApply').disabled = false;          // a suite's run: sets how its domain moves
 }
 
 // ------------------------------------------------------------------ panel helpers
@@ -540,7 +592,7 @@ function setupSummary() {
   if (nb) add('fronts', `${nb} front${nb > 1 ? 's' : ''}`);
   const nr = (s.radars || []).length;
   add('radars', nr ? `${nr} radar${nr > 1 ? 's' : ''}` : 'no radar', !nr);
-  add('physics', ($('physMp').selectedOptions[0]?.text || '').split(/[(,]/)[0].trim());
+  add('physics', ($('physMp').selectedOptions[0]?.text || '').split(/[(,·]/)[0].trim());
   const html = `<div>${parts.join('')}</div>`;
   if (el.innerHTML !== html) el.innerHTML = html;
 }
@@ -559,7 +611,7 @@ async function drylineDay() {
   const s = S.setup;
   // the storms: only the dryline's
   s.storms = []; s.zones = []; s.nudgers = []; s.cyclones = [];
-  $('olOn').checked = false; $('olTowers').checked = false; $('olMergers').checked = false;
+  $('olOn').checked = false; $('olTowers').checked = false; $('olMergers').checked = false; extrasState();
   s.auto_storms = readAutoForm();
   // the air: the sounding (no simulated weather, HRRR, snow, fire or hurricane run)
   $('winOn').checked = $('fireOn').checked = $('hurOn').checked = false;
@@ -607,6 +659,7 @@ function showTerrain() {
 }
 
 function showDomain() {
+  showSpeeds();                          // (a suite's cumulus scheme is on or off by the grid)
   const fixed = $('domainMode').value === 'fixed';
   $('domainSizeRow').classList.toggle('hidden', !fixed);
   $('domainMaxRow').classList.toggle('hidden', fixed);
@@ -705,6 +758,7 @@ function autoCfg() {                  // the run's while it runs, else the setup
 function applyAutoToForm() {
   const a = { ...((S.defaults && S.defaults.settings.auto_storms) || {}), ...((S.setup && S.setup.auto_storms) || {}) };
   $('olOn').checked = !!a.on; $('olTowers').checked = a.towers !== false; $('olMergers').checked = a.mergers !== false;
+  extrasState();
   $('olRate').value = a.rate; $('olArea').value = a.area_km;
   $('olStart').value = a.start_min; $('olEnd').value = a.end_min;
   $('olPush').value = a.push; $('olRadius').value = a.radius_km;
@@ -718,7 +772,11 @@ function readAutoForm() {
            push: num('olPush', 3, 20, 10), radius_km: num('olRadius', 4, 20, 12), texture: num('olTexture', 0, 3, 1) };
 }
 
+// satellite towers and mergers do nothing without the outbreak (sim._start_storm)
+function extrasState() { $('olTowers').disabled = $('olMergers').disabled = !$('olOn').checked; }
+
 async function onAutoChange() {
+  extrasState();
   const a = readAutoForm();
   try {
     if (runActive()) await api('/api/run/auto', a);
@@ -728,9 +786,12 @@ async function onAutoChange() {
 }
 
 // ------------------------------------------------------------------ physics menu
+const mpOld = {};      // the names of schemes the menu no longer offers, for a saved setup that has one
 function fillPhysics(d) {
+  for (const m of d.microphysics_old || []) mpOld[m.id] = m.label;
   const mp = $('physMp');
   for (const m of d.microphysics || []) mp.add(new Option(m.label, m.id));
+  mp.addEventListener('mouseenter', () => { mp.title = mp.selectedOptions[0]?.text || ''; });     // (WRF's longer names do not fit the closed menu)
   const sel = $('physSuite');
   sel.add(new Option('Built-in core', ''));
   const groups = {};
@@ -746,7 +807,40 @@ function fillPhysics(d) {
     sel.appendChild(og);
   }
   S.suites = d.suites || [];
+  S.speeds = d.speeds || null;
+  for (const o of [...mp.options, ...sel.options]) o.dataset.name = o.text;
   sel.onchange = showSuite;
+  mp.onchange = () => { showRainEvap(); showSpeeds(); };
+  $('rainEvap').oninput = showRainEvap;
+}
+
+// On a Mac's GPU: how fast each scheme and suite ran one small storm (environment.mac_speeds, tests/mac_speeds.py), and which of them leave a part
+// to the processor. A suite's cumulus scheme only runs on grids of 3 km and coarser, so the mark follows the Grid.
+function speedOf(suite, mp) {
+  const d = S.speeds;
+  if (!d) return null;
+  return suite ? ($('grid').value === '3km' && (d.suites_3km || {})[suite]) || (d.suites || {})[suite] : (d.core || {})[mp];
+}
+
+function showSpeeds() {
+  const el = $('speedInfo');
+  el.classList.toggle('hidden', !S.speeds);
+  if (!S.speeds) return;
+  const mark = v => v ? ` · ${Math.round(v.x)}×${v.cpu.length ? ' · part on CPU' : ''}` : '';
+  const at = suite => (S.speeds.suites || {})[suite] && { x: S.speeds.suites[suite].x, cpu: speedOf(suite).cpu };     // (one grid's speeds in one menu)
+  for (const o of $('physMp').options) o.text = (o.dataset.name || (o.dataset.name = o.text)) + ($('physSuite').value ? '' : mark(speedOf('', o.value)));   // (the built-in core's speeds)
+  for (const o of $('physSuite').options) o.text = o.dataset.name + (o.value ? mark(at(o.value)) : '');
+  const suite = $('physSuite').value, v = speedOf(suite, $('physMp').value), coarse = v && suite && v === (S.speeds.suites_3km || {})[suite];
+  el.textContent = !v ? 'The speed of this choice was not measured.' :
+    `About ${Math.round(v.x)}× real time for one storm on ${coarse ? '192 × 192 km at 3 km' : '64 × 64 km at 1 km'}, on an ${S.speeds.mac.replace(/^Apple /, '')} with nothing else running. ` +
+    'More storms, finer grids, zooms and chase mode are slower. ' +
+    (v.cpu.length ? `The processor (CPU) runs ${v.cpu.join(' and ')}; the rest runs on the GPU.` : 'All of it runs on the GPU.');
+}
+
+// Thompson's rain evaporation against WRF's own rate (microtweaks.py); the other schemes have no such setting
+function showRainEvap() {
+  $('rainEvapVal').textContent = $('rainEvap').value + '%' + (+$('rainEvap').value === 100 ? ' (WRF)' : '');
+  $('evapRow').classList.toggle('hidden', !['8', '28', '38'].includes($('physMp').value));
 }
 
 // the sounding's Surface heating is skipped for a land-surface suite without the steady environment (sim._double_heating)
@@ -768,6 +862,8 @@ function showSuite() {
   const s = (S.suites || []).find(x => x.id === id);
   $('physMp').disabled = !!s;
   if (s) $('physMp').value = String(s.mp_physics);
+  showRainEvap();
+  showSpeeds();
   $('landRow').classList.toggle('hidden', !(s && s.surface));
   $('lesRow').classList.toggle('hidden', !(s && s.surface));   // the built-in core has no PBL scheme to switch off
   // a suite with surface physics runs on a ground-fixed grid (sim.py): say so where the grid motion is set
@@ -834,9 +930,28 @@ function clearSoundingMods() {
 // the next run's map centre is in the southern hemisphere: helicities and the storm motion are read about the left mover
 const southern = () => S.setup.map.lat0 < 0;
 
-async function loadSounding(spec, onError) {
+// Only the newest one asked for counts, in whatever order the answers come: { spec, done: its promise } while it is on
+// its way.  A caller whose sounding was overtaken gets the newest one's outcome.
+let sndAsked = null;
+const wantedSounding = () => (sndAsked ? sndAsked.spec : S.setup.sounding);      // (a change of its settings: of that one)
+
+function loadSounding(spec, onError) {
+  const ask = sndAsked = { spec };
+  ask.done = readSounding(ask, onError);
+  return ask.done;
+}
+
+// the sounding picked last is in the setup (true), or it could not be read (false; the page has said so): before a run
+// starts or a setup is saved
+async function soundingReady() {
+  while (sndAsked) if (!await sndAsked.done) return false;
+  return true;
+}
+
+async function readSounding(ask, onError) {
+  let spec;
   try {
-    spec = baseSpec(spec);
+    spec = baseSpec(ask.spec);
     if (spec.file && !/^[A-Za-z]:/.test(spec.file)) {
       const hit = S.soundingFiles.find(f => f.path.replace(/\\/g, '/').endsWith(spec.file.replace(/^data\/soundings\//, '')));
       if (hit) spec.file = hit.path;
@@ -844,11 +959,143 @@ async function loadSounding(spec, onError) {
     Object.assign(spec, soundingMods());
     const { lat0, lon0 } = S.setup.map;
     const d = await getJSON('/api/sounding/load', { spec, south: southern(), lat0, lon0 });
+    if (ask !== sndAsked) return sndAsked ? sndAsked.done : true;
+    sndAsked = null;
     S.snd = { ...d, lat0, lon0 };
     S.setup.sounding = spec;
     showSounding();
+    const from = spec.file || spec.text;
+    if (d.warning && S.sndWarned !== from) notify(d.warning);       // (once, not again at each change of its settings)
+    S.sndWarned = d.warning ? from : null;
     return true;
-  } catch (e) { if (onError) onError(e); else notify('Sounding: ' + e.message); return false; }
+  } catch (e) {
+    if (ask !== sndAsked && sndAsked) return sndAsked.done;
+    if (ask === sndAsked) sndAsked = null;
+    if (onError) onError(e); else notify('Sounding: ' + e.message);
+    return false;
+  }
+}
+
+// soundings by station and time (soundfetch.py): weather balloons, and the models' newest forecasts at airports.
+// The stations are listed from the map centre outward; the date starts as the setup's own
+async function fetchStations() {
+  const source = $('sfSource').value, { lat0, lon0 } = S.setup.map;
+  if (!$('sfDate').value) {
+    const t = ($('startTime').value || '2011-04-27T20:00');
+    $('sfDate').value = t.slice(0, 10); $('sfHour').value = +t.slice(11, 13) >= 12 ? 12 : 0;
+  }
+  try {
+    const d = await getJSON(`/api/sounding/stations?source=${source}&lat=${lat0}&lon=${lon0}`);
+    if ($('sfSource').value !== source) return;
+    S.sfSites = d;
+    const near = sfOffered()[0];
+    if (near && (!$('sfStation').value || $('sfStation').value === S.sfNear)) $('sfStation').value = S.sfNear = near.id;
+    listStations();
+  } catch (e) { $('sfNote').textContent = 'Stations: ' + e.message; }
+}
+
+// the stations that can have a sounding: a forecast's all do; a balloon's only in the years it flew ("last" is empty while it still does)
+function sfOffered() {
+  const year = $('sfSource').value === 'raob' ? +$('sfDate').value.slice(0, 4) : 0;
+  return (S.sfSites || []).filter(s => !year || !((s.first && +s.first > year) || (s.last && +s.last < year)));
+}
+
+// the list under the station: all of them, or those whose id or name has what was typed
+function listStations(search) {
+  const all = sfOffered(), want = (search || '').trim().toLowerCase(), id = $('sfStation').value.trim().toUpperCase();
+  const show = want ? all.filter(s => ('k' + s.id.toLowerCase()).includes(want) || s.name.toLowerCase().includes(want)) : all;
+  const rows = show.slice(0, 300).map(s => new Option(`${s.id} · ${s.km} km · ` + (s.last ? `${s.first}–${s.last} · ` : '') + s.name, s.id));
+  $('sfList').replaceChildren(...rows);
+  $('sfList').value = (show.find(s => s.id === id) || show.find(s => 'K' + s.id === id) || { id: '' }).id;       // (Penn State's OUN is KOUN)
+  $('sfCount').textContent = want ? `${show.length} of ${all.length} stations` : `${all.length} stations` + ($('sfSource').value === 'raob' ? ` in ${$('sfDate').value.slice(0, 4)}` : '');
+  if (S.tool === 'sndsite') map.redraw();
+}
+
+function pickStation(id) { $('sfStation').value = id; listStations(); }
+
+function showStationsOnMap() {
+  setTool('sndsite');
+  if (S.tool === 'sndsite' && map.scale > map.W / 1200) map.center(0, 0, map.W / 1200);      // (at least 1200 km across)
+}
+
+function drawStations(g, m) {
+  const id = $('sfList').value, taken = new Set();
+  g.font = '10px Segoe UI';
+  for (const s of sfOffered()) {                 // the nearest first, so theirs are the ids that find room
+    if (s.km > 6000) break;
+    const [x, y] = m.toScreen(...m.fwd(s.lat, s.lon));
+    if (x < -20 || y < -20 || x > m.W + 20 || y > m.H + 20) continue;
+    const on = s.id === id;
+    g.fillStyle = on ? '#ffffff' : '#4fd08a';
+    g.beginPath(); g.arc(x, y, on ? 5 : 3, 0, 7); g.fill();
+    const cell = `${Math.round(x / 44)},${Math.round(y / 14)}`;
+    if (on || !taken.has(cell)) { taken.add(cell); g.fillText(s.id, x + 6, y + 3); }
+  }
+}
+
+function stationNear(x, y) {
+  let best = null, d = 20 / map.scale;           // (within 20 pixels)
+  for (const s of sfOffered()) {
+    if (s.km > 6000) break;
+    const [a, b] = map.fwd(s.lat, s.lon), r = Math.hypot(a - x, b - y);
+    if (r < d) { d = r; best = s; }
+  }
+  return best;
+}
+
+// a forecast's run: the newest, or one picked by its start. The NAMs ended, so theirs is always picked
+const SF_ENDED = { nam: '2026-11-03T06', nam4km: '2026-11-03T06' };
+function showForecastRun(fill = true) {              // fill: put a date in; not while one is being typed
+  const m = $('sfSource').value, raob = m === 'raob', ended = SF_ENDED[m], every = m === 'hrrr' || m === 'rap' ? 1 : 6;
+  if (ended) { if (!S.sfForced) S.sfRunWas = $('sfRunKind').value; $('sfRunKind').value = 'past'; }
+  else if (S.sfForced) $('sfRunKind').value = S.sfRunWas;
+  S.sfForced = !!ended;
+  $('sfRunKind').disabled = !!ended;
+  const past = !raob && $('sfRunKind').value === 'past';
+  $('sfTimeRow').classList.toggle('hidden', !raob);
+  $('sfRunRow').classList.toggle('hidden', raob); $('sfFhRow').classList.toggle('hidden', raob);
+  $('sfRunAt').classList.toggle('hidden', !past); $('sfRunNote').classList.toggle('hidden', !past);
+  if (!past) return;
+  const was = +$('sfRunHour').value || 0;
+  $('sfRunHour').innerHTML = Array.from({ length: 24 / every }, (_, k) => `<option value="${k * every}">${String(k * every).padStart(2, '0')}</option>`).join('');
+  $('sfRunHour').value = was - was % every;
+  if (fill && ended && (!$('sfRunDate').value || $('sfRunDate').value > ended.slice(0, 10))) { $('sfRunDate').value = ended.slice(0, 10); $('sfRunHour').value = +ended.slice(11); }
+  if (fill && !$('sfRunDate').value) $('sfRunDate').value = new Date(Date.now() - 864e5).toISOString().slice(0, 10);
+  const last = ended ? ended.slice(0, 10) : new Date().toISOString().slice(0, 10);
+  if ($('sfRunDate').max !== last) $('sfRunDate').max = last;
+  const t = new Date(forecastRun());
+  $('sfRunNote').textContent = (isNaN(t) ? '' : `Valid ${new Date(+t + 36e5 * (+$('sfFh').value || 0)).toISOString().slice(0, 13).replace('T', ' ')} UTC. `) +
+    (m === 'hrrr' ? 'Runs since July 2014. One older than about three months is about a 70 MB download.' : ended ? 'Its last runs are from early November 2026, and they go away as they get older than about three months.' : 'Runs of about the last three months.');
+}
+const forecastRun = () => $('sfRunKind').value === 'past' ? `${$('sfRunDate').value}T${String($('sfRunHour').value).padStart(2, '0')}:00:00Z` : '';
+
+async function fetchSounding() {
+  const source = $('sfSource').value, note = $('sfNote'), go = $('sfGo');
+  const ask = { source, station: $('sfStation').value, hour: +$('sfFh').value || 0 };
+  if (source === 'raob') {
+    if (!$('sfDate').value) { note.textContent = 'Pick a date first.'; return; }
+    ask.time = `${$('sfDate').value}T${String($('sfHour').value).padStart(2, '0')}:00:00Z`;
+  } else if ($('sfRunKind').value === 'past') {
+    if (!$('sfRunDate').value) { note.textContent = "Pick the run's date first."; return; }
+    ask.run = forecastRun();
+  }
+  go.disabled = true; note.textContent = 'Asking for it…';
+  try {
+    const d = await getJSON('/api/sounding/fetch', ask);
+    await refreshLibraryLists();
+    if (!await loadSounding({ file: d.path }, e => { throw e; })) return;
+    const syn = S.setup.synoptic;                         // (an HRRR run's start is its cycle's, synoptic.js)
+    if (!(syn && syn.on && syn.source === 'hrrr')) $('startTime').value = d.valid.slice(0, 16);
+    if ($('sfMove').checked && d.lat != null) {
+      $('lat0').value = d.lat.toFixed(2); $('lon0').value = d.lon.toFixed(2);       // (the storms keep their places around the centre)
+      readSetupFromForm();
+      if (!runActive()) await recenterSetup();
+      renderLists(); renderPockets(); map.redraw();
+    }
+    setupSummary();
+    note.textContent = `${d.title}, ${d.levels} levels. It is in the library under Imported.` + (d.notes.length ? ` Note: ${d.notes.join('; ')}.` : '') +
+      (d.run ? ` From the run of ${d.run.slice(0, 13).replace('T', ' ')} UTC` + (d.last ? `, which goes to hour ${d.last}.` : '.') : '');
+  } catch (e) { note.textContent = e.message; } finally { go.disabled = false; }
 }
 
 // the parameters under the skew-T (and in the sounding editor, with the change from ``ref``)
@@ -991,23 +1238,28 @@ function showPollLinks(p) {
   $('pollUrl').textContent = loopback && p ? p.local : location.origin + '/poll/';
   $('placeUh').textContent = $('pollUrl').textContent + 'uhtrack.txt';
   $('placeWind').textContent = 'windtrack.txt';
+  $('placeVort').textContent = 'vorttrack.txt';
+  $('placeUpdraft').textContent = 'wtrack.txt';
+  $('placePressure').textContent = 'ptrack.txt';
   $('placeWarn').textContent = $('pollUrl').textContent + 'warnings.txt';
   $('placeMetar').textContent = $('pollUrl').textContent + 'metars.txt';
-  const el = $('pollLan');
+  const el = $('pollLan'), share = (p && p.share) || {};
+  $('gr2Share').checked = !!share.on; $('gr2Share').disabled = !!share.forced;
   el.textContent = '';
   const lan = (p && p.lan) || [];
   if (!lan.length) {
-    el.textContent = 'Other computers: this PC has no network address right now.';
+    el.textContent = !share.on ? 'Off: only programs on this computer can use the feeds.'
+      : 'This computer has no network address right now' + (share.error ? ` (${share.error})` : '') + '.';
     return;
   }
-  el.append('Other computers: ');
+  el.append('In GR2Analyst there, use ');
   lan.forEach((u, i) => {
     if (i) el.append(' or ');
     const c = document.createElement('code');
     c.textContent = u;
     el.append(c);
   });
-  el.append(' (only the feed is shared).');
+  el.append(' instead of the address above' + (lan.some(u => u.includes('//10.211.55.')) ? ' (in Parallels, the one that starts with 10.211.55)' : '') + '.');
 }
 
 // ------------------------------------------------------------------ polling
@@ -1141,6 +1393,7 @@ async function poll() {
   WildTab.onPoll();
   Metar.onPoll();
   renderGridNow();
+  tellRefusal(st);
   fillRadarSelect();
   if (!S.detached && st.frames !== S.lastFrameCount) {
     const frames = await getJSON('/api/frames');
@@ -1369,9 +1622,9 @@ function packedToRaster(buf, pal) {
         img.data[o] = lut[c]; img.data[o + 1] = lut[c + 1]; img.data[o + 2] = lut[c + 2]; img.data[o + 3] = lut[c + 3];
       }
     }
-    if (pal.edges) bandEdges(img.data, codes, p.nx, p.ny, pal, scale, offset, (i, j) => across(p, i, j));
+    const lines = pal.edges ? bandEdges(codes, p.nx, p.ny, pal, scale, offset, (i, j) => across(p, i, j)) : null;
     g.putImageData(img, 0, 0);
-    return { x0: p.x0 / 1000, y0: p.y0 / 1000, x1: p.x1 / 1000, y1: p.y1 / 1000, nx: p.nx, ny: p.ny, dx: p.dx, canvas: cv, codes };
+    return { x0: p.x0 / 1000, y0: p.y0 / 1000, x1: p.x1 / 1000, y1: p.y1 / 1000, nx: p.nx, ny: p.ny, dx: p.dx, canvas: cv, codes, lines };
   });
   return { header, patches, scale, offset };
 }
@@ -1406,10 +1659,12 @@ function clearSky(info, pal) {
   return rgba ? `rgba(${rgba[0]},${rgba[1]},${rgba[2]},${(rgba[3] ?? 255) / 255})` : null;
 }
 
-// a banded palette's outlines (the EF swath): a pixel of a band next to a weaker one (or to nothing) goes white,
-// as on a damage survey's EF map; ``outside(i, j)``: the code past the patch's edge (its neighbour's), else nothing
-function bandEdges(px, codes, nx, ny, pal, scale, offset, outside) {
-  const band = new Int8Array(256);
+// a banded palette's outlines (the EF swath), as on a damage survey's EF map: the cell sides where a band meets a weaker
+// one (or nothing), as lines in the patch's own cells ([i0, j0, i1, j1, ...]) that map.js draws as thin at any zoom and
+// grid (whole cells in white were a grid cell wide, 200 m on a 200 m grid); ``outside(i, j)``: the code past the patch's
+// edge (its neighbour's), else nothing
+function bandEdges(codes, nx, ny, pal, scale, offset, outside) {
+  const band = new Int8Array(256), out = [];
   for (let c = 1; c < 256; c++) {
     const v = (c - offset) / scale;
     let b = 0;
@@ -1417,16 +1672,23 @@ function bandEdges(px, codes, nx, ny, pal, scale, offset, outside) {
     band[c] = b;
   }
   const at = (i, j) => (i < 0 || j < 0 || i >= nx || j >= ny) ? (outside ? band[outside(i, j)] : 0) : band[codes[j * nx + i]];
-  for (let j = 0; j < ny; j++) {
-    for (let i = 0; i < nx; i++) {
-      const b = band[codes[j * nx + i]];
-      if (!b) continue;
-      if (at(i - 1, j) < b || at(i + 1, j) < b || at(i, j - 1) < b || at(i, j + 1) < b) {
-        const o = (j * nx + i) * 4;
-        px[o] = px[o + 1] = px[o + 2] = 255; px[o + 3] = 255;
-      }
+  // the side between two cells is the stronger one's; past the patch's edge only this patch's own are its to draw
+  const side = (a, b, aIn, bIn) => (a > b && aIn) || (b > a && bIn);
+  for (let j = 0; j <= ny; j++) {                // the sides along x, straight runs of them as one line
+    for (let i = 0, from = -1; i <= nx; i++) {
+      const on = i < nx && side(at(i, j - 1), at(i, j), j > 0, j < ny);
+      if (on && from < 0) from = i;
+      if (!on && from >= 0) { out.push(from, j, i, j); from = -1; }
     }
   }
+  for (let i = 0; i <= nx; i++) {
+    for (let j = 0, from = -1; j <= ny; j++) {
+      const on = j < ny && side(at(i - 1, j), at(i, j), i > 0, i < nx);
+      if (on && from < 0) from = j;
+      if (!on && from >= 0) { out.push(i, from, i, j); from = -1; }
+    }
+  }
+  return out;
 }
 
 // the "PC explosion" details' warning before one is placed or switched to (size: the box, km); true to go on
@@ -1446,12 +1708,31 @@ async function changeZoomDetail() {
   const all = (S.run && S.run.tornadoes) || (tz ? [tz] : []);
   if (!runActive() || !tz || all.every(z => z.detail === det)) return;
   const usual = ZOOM_BOX_USUAL;
-  if (!await pcConfirm(det, tz.size_km * usual[det] / usual[tz.detail])) { $('tornadoDetail').value = tz.detail; return; }
+  if (!await pcConfirm(det, tz.size_km * usual[det] / usual[tz.detail])) { $('tornadoDetail').value = tz.detail; syncZoomMirror(); return; }
   try { await api('/api/run/tornado/detail', { detail: det }); }
-  catch (e) { notify('Tornado zoom: ' + e.message); $('tornadoDetail').value = tz.detail; }
+  catch (e) { notify('Tornado zoom: ' + e.message); $('tornadoDetail').value = tz.detail; syncZoomMirror(); }
 }
 
-// the tornado zoom's vortex core as asked: off, ~10 or ~20 m, and its box (km)
+// the spacing (m) a vortex core of about ``ask`` m gets inside a zoom's finest grid: that grid's divided by a whole
+// number, 2 or more; null where it is too fine for such a core (tornado.core_ratio)
+function coreSpacing(fine, ask) {
+  if (fine < 1.5 * ask) return null;
+  const r = Math.max(2, Math.floor(fine / ask));
+  return fine / (fine / ask <= Math.sqrt(r * (r + 1)) ? r : r + 1);
+}
+// the core choices, with what each gives in the running zoom where that is another spacing
+function showCoreSizes(zoom) {
+  for (const sel of document.querySelectorAll('#tornadoCore, [data-mirror="tornadoCore"]')) {
+    for (const o of sel.options) {
+      if (o.value === 'off') continue;
+      const d = zoom ? coreSpacing(zoom.dx, +o.value) : +o.value;
+      const t = `${o.value} m core` + (d === null ? ' (too coarse for this zoom)' : fmtM(d) === o.value ? '' : ` (${fmtM(d)} m here)`);
+      if (o.text !== t) o.text = t;
+    }
+  }
+}
+
+// the tornado zoom's vortex core as asked: off or about 10 to 50 m, and its box (km)
 function coreAsk() {
   const v = $('tornadoCore').value, km = Math.min(3, Math.max(0.2, +$('tornadoCoreKm').value || 0.8));
   return { core: v !== 'off', core_dx: v === 'off' ? null : +v, core_km: km };
@@ -1464,13 +1745,39 @@ function autoZoomAsk() {
   return { on: $('tornadoAuto').checked, detail: ['pc10', 'pc1'].includes(det) ? 'ultra' : det,
            sensitivity: $('tornadoAutoSens').value || 'normal', core: a.core, core_dx: a.core_dx, core_km: a.core_km,
            max: +$('tornadoAutoMax').value || 1, build: $('tornadoAutoBuild').checked,
-           build_from: $('tornadoAutoFrom').value || 'medium' };
+           build_from: $('tornadoAutoFrom').value || 'medium', anti: $('tornadoAnti').checked,
+           core_max: +$('tornadoCoreMax').value || 1 };
 }
 async function sendAutoZoom() {
   S.setup.auto_zoom = autoZoomAsk();                   // the next run starts with it too
   if (!runActive()) return;
   try { await api('/api/run/tornado/auto', S.setup.auto_zoom); }
   catch (e) { notify('Auto zoom: ' + e.message); }
+}
+
+// the Domain panel's tornado zoom settings are the map tool's own, shown twice: each [data-mirror] control follows the
+// one it names, and a change goes through that one
+function syncZoomMirror() {
+  for (const m of document.querySelectorAll('[data-mirror]')) {
+    const o = $(m.dataset.mirror);
+    if (m === document.activeElement && m.type === 'number') continue;       // (being typed in)
+    if (m.type === 'checkbox') m.checked = o.checked; else m.value = o.value;
+    if (o.id === 'tornadoCoreKm' || o.id === 'tornadoCoreMax') m.disabled = $('tornadoCore').value === 'off';
+  }
+  $('autoZoomRow').classList.toggle('hidden', !$('tornadoAuto').checked);
+}
+function initZoomMirror() {
+  for (const m of document.querySelectorAll('[data-mirror]')) {
+    const o = $(m.dataset.mirror);
+    if (m.tagName === 'SELECT') m.innerHTML = o.innerHTML;
+    m.addEventListener('change', () => {
+      if (m.type === 'checkbox') o.checked = m.checked; else o.value = m.value;
+      m.blur();
+      o.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    o.addEventListener('change', syncZoomMirror);
+  }
+  syncZoomMirror();
 }
 
 // a grid spacing in m for a label: whole metres from 10 m, two figures under (the pc grids: 6.2, 0.83)
@@ -1517,12 +1824,43 @@ function drawLegend(pal, fam, title = '') {
     $('legendTicks').innerHTML = ticks.join('');
     return;
   }
+  if (pal.marks) {
+    for (const v of pal.marks) ticks.push(`<span style="left:${(Colors.legendPlace(pal, lo, hi, v) * 100).toFixed(1)}%">${v}</span>`);
+    $('legendTicks').innerHTML = ticks.join('');
+    return;
+  }
   const label = fam === 'rain' ? v => Colors.rainMm(v) + (v === hi ? ' mm' : '') : v => +v.toFixed(3);
   for (let v = lo; v <= hi + 1e-9; v += step) ticks.push(`<span style="left:${((v - lo) / (hi - lo) * 100).toFixed(1)}%">${label(v)}</span>`);
   $('legendTicks').innerHTML = ticks.join('');
 }
 
 // ------------------------------------------------------------------ overlays
+// the patches and nests as they are now, or, stepping back through the run, where they were in the frame shown
+function shownBoxes(run) {
+  const fr = !S.live && S.frames.length ? S.frames[S.frameIdx < 0 ? S.frames.length - 1 : Math.min(S.frameIdx, S.frames.length - 1)] : null;
+  return { patches: ((fr || run || {}).patches) || [], nests: ((fr || run || {}).nests) || [], past: !!fr };
+}
+
+// the tornado zooms the same way, each with its track up to that frame: the running zoom's own, else (it is gone, or its
+// track no longer goes that far back) where the frames had it
+function shownZooms(run) {
+  const now = run && !S.detached ? (run.tornadoes || (run.tornado ? [run.tornado] : [])) : [];
+  if (S.live || !S.frames.length) return now;
+  const k = S.frameIdx < 0 ? S.frames.length - 1 : Math.min(S.frameIdx, S.frames.length - 1), fr = S.frames[k];
+  return (fr.zooms || []).map(z => {
+    const own = now.find(q => q.id === z.id);
+    let track = ((own && own.track) || []).filter(p => p[0] <= fr.t + 1);
+    if (track.length < 2) {
+      track = [];
+      for (const f of S.frames.slice(0, k + 1)) {
+        const q = (f.zooms || []).find(o => o.id === z.id);
+        if (q) track.push([f.t, q.found ? q.found.x : q.x, q.found ? q.found.y : q.y]);
+      }
+    }
+    return { ...z, track, past: true };
+  });
+}
+
 function drawOverlay(g, m) {
   const run = S.run;
   if (!S.setup) return;
@@ -1544,10 +1882,11 @@ function drawOverlay(g, m) {
     g.fillText('storm firing area', Math.min(ax, bx) + 4, Math.min(ay, by) + 14); g.restore();
   }
   // patches
+  const was = shownBoxes(run);
   if ($('showPatches').checked && run && run.patches && !S.detached) {
     g.strokeStyle = 'rgba(120,180,255,.55)'; g.setLineDash([6, 5]); g.lineWidth = 1;
     g.font = '11px Segoe UI'; g.fillStyle = 'rgba(160,200,255,.8)';
-    for (const p of run.patches) {
+    for (const p of was.patches) {
       const [a, b] = m.toScreen(p.x0 / 1000, p.y1 / 1000), [c, d] = m.toScreen(p.x1 / 1000, p.y0 / 1000);
       g.strokeRect(a, b, c - a, d - b);
       const held = p.held < 0 ? '  · locked' : p.held > 0 ? `  · held ${Math.ceil(p.held / 60)} min` : '';
@@ -1556,7 +1895,7 @@ function drawOverlay(g, m) {
     // refinement nests: solid, with their spacing
     // (white: the warnings' yellow, red and moccasin sit on the same storms)
     g.strokeStyle = 'rgba(255,255,255,.85)'; g.setLineDash([]); g.lineWidth = 1.5; g.fillStyle = 'rgba(255,255,255,.9)';
-    for (const p of (run.nests || [])) {
+    for (const p of was.nests) {
       const [a, b] = m.toScreen(p.x0 / 1000, p.y1 / 1000), [c, d] = m.toScreen(p.x1 / 1000, p.y0 / 1000);
       g.strokeRect(a, b, c - a, d - b);
       g.fillText(`nest ${p.id}  ${fmtM(p.dx)} m${p.hand ? ' (yours)' : ''}`, a + 4, b + 13);
@@ -1570,7 +1909,7 @@ function drawOverlay(g, m) {
     }
     g.strokeStyle = 'rgba(120,180,255,.55)'; g.setLineDash([6, 5]); g.lineWidth = 1; g.fillStyle = 'rgba(160,200,255,.8)';
     // a fixed-size domain: where new storms can start
-    const sa = runActive() && run.start_area;
+    const sa = runActive() && !was.past && run.start_area;
     if (sa && sa[2] > sa[0] && sa[3] > sa[1]) {
       const [a, b] = m.toScreen(sa[0] / 1000, sa[3] / 1000), [c, d] = m.toScreen(sa[2] / 1000, sa[1] / 1000);
       g.strokeStyle = 'rgba(120,180,255,.3)'; g.setLineDash([2, 4]);
@@ -1598,6 +1937,7 @@ function drawOverlay(g, m) {
       g.fillRect(x - 1.5, y - 1.5, 3, 3); g.fillText(c.name, x + 4, y - 3);
     }
   }
+  if (S.tool === 'sndsite') drawStations(g, m);
   // radar sites while choosing
   if (S.tool === 'radar') {
     const want = +$('radarKind').value;
@@ -1683,9 +2023,58 @@ function drawOverlay(g, m) {
 const ZOOM_DETAILS = [['lite', 'Lite ~350 m'], ['medium', 'Medium ~200 m'], ['high', 'High ~110 m'], ['high100', 'High+ 100 m'],
                       ['high83', 'High++ 83 m'], ['ultra67', 'Ultra- 67 m'], ['ultra62', 'Ultra- 62 m'], ['ultra', 'Ultra ~55 m'],
                       ['extreme', 'Extreme ~37 m'], ['pc10', 'PC ~10 m'], ['pc1', 'PC ~1 m']];
+// a zoom's vortex cores in its chip: their spacing (or off), box, the most at once, and how many are on a tornado now
+const coreKey = z => { const c = z.core || {}; return [!!c.on, c.ask_dx, c.ask_km, c.max, z.dx, coresOn(z)].join('/'); };
+const coresOn = z => (z.core && (z.core.each || [z.core]) || []).filter(c => c.placed).length;
+function zoomCoreControls(z) {
+  const c = z.core || {}, name = `Tornado zoom #${z.id}`, out = document.createElement('span');
+  out.className = 'zoomCores';
+  const sel = document.createElement('select');
+  sel.add(new Option('No core', 'off'));
+  for (const o of $('tornadoCore').options) {
+    if (o.value === 'off') continue;
+    const d = coreSpacing(z.dx, +o.value), p = new Option(`${o.value} m core` + (d === null || fmtM(d) === o.value ? '' : ` (${fmtM(d)} m)`), o.value);
+    p.disabled = d === null;                           // (the zoom is already too fine for it)
+    sel.add(p);
+  }
+  const ask = String(Math.round(c.ask_dx || 0));
+  if (c.on && ![...sel.options].some(o => o.value === ask)) sel.add(new Option(`${ask} m core`, ask));
+  sel.value = c.on ? ask : 'off';
+  sel.title = `${name}'s vortex core: a finer grid that goes onto each tornado in this zoom while it is EF0 or stronger. This zoom only. ` +
+    'Changing it builds the core again from the zoom around it';
+  sel.setAttribute('aria-label', `Tornado ${z.id} vortex core`);
+  const km = document.createElement('input');
+  km.type = 'number'; km.min = '0.2'; km.max = '3'; km.step = '0.1'; km.className = 'zoomKm';
+  km.value = String(+(+(c.ask_km || 0.8)).toFixed(2));
+  km.title = `${name}'s core box, km a side: bigger than the tornado, at most half the zoom's box. Twice the size costs about four times as much`;
+  km.setAttribute('aria-label', `Tornado ${z.id} core box size in km`);
+  const most = document.createElement('select');
+  for (const n of [1, 2, 3]) most.add(new Option(n === 1 ? '1 core' : `up to ${n}`, String(n)));
+  most.value = String(c.max || 1); most.className = 'zoomMost';
+  most.title = `The most cores in ${name.toLowerCase()} at once, one on each tornado in it. Each costs as much as the first while it is on`;
+  most.setAttribute('aria-label', `Most vortex cores in tornado zoom ${z.id}`);
+  const send = async body => {
+    try { await api('/api/run/tornado/core', { id: z.id, ...body }); }
+    catch (e) { notify(`${name}: ` + e.message); sel.value = c.on ? ask : 'off'; }
+  };
+  const boxKm = () => Math.min(3, Math.max(0.2, +km.value || c.ask_km || 0.8));
+  sel.onchange = () => { sel.blur(); send(sel.value === 'off' ? { on: false } : { on: true, dx: +sel.value, km: boxKm() }); };
+  km.onchange = () => { km.value = String(boxKm()); if (sel.value !== 'off') send({ on: true, dx: +sel.value, km: boxKm() }); };
+  most.onchange = () => { most.blur(); send({ max: +most.value }); };
+  out.append(sel);
+  if (c.on) {
+    const unit = document.createElement('span'); unit.className = 'zoomKmUnit'; unit.textContent = 'km';
+    const pair = document.createElement('span'); pair.className = 'zoomField'; pair.append(km, unit);
+    const n = coresOn(z), now = document.createElement('span');
+    now.className = 'zoomKmUnit'; now.textContent = n ? `${n} on` : 'waiting';
+    now.title = n ? `${n} vortex core${n > 1 ? 's' : ''} on a tornado now` : 'No tornado of EF0 or more in this zoom now: a core goes on when there is one';
+    out.append(pair, most, now);
+  }
+  return out;
+}
 function zoomButtons(list) {
   const el = $('tornadoList');
-  const key = list.map(z => `${z.id}:${z.detail}:${z.max_detail || ''}:${(+z.size_km || 0).toFixed(2)}:${z.pinned ? 1 : 0}:${z.out || 2}:${z.twin ? 1 : 0}`).join(',');
+  const key = list.map(z => `${z.id}:${z.detail}:${z.max_detail || ''}:${(+z.size_km || 0).toFixed(2)}:${z.pinned ? 1 : 0}:${z.out || 2}:${z.twin ? 1 : 0}:${coreKey(z)}`).join(',');
   if (el.dataset.key === key || el.contains(document.activeElement)) return;
   el.dataset.key = key;
   el.innerHTML = '';
@@ -1762,7 +2151,7 @@ function zoomButtons(list) {
     km.setAttribute('aria-label', 'Tornado '+z.id+' box size in km');
     out.setAttribute('aria-label', 'Tornado '+z.id+' outer grid multiplier');
     x.setAttribute('aria-label', 'Remove tornado zoom '+z.id);
-    box.append(lab, sel, field(km, kmLab), field(out, outLab), x);
+    box.append(lab, sel, field(km, kmLab), field(out, outLab), zoomCoreControls(z), x);
     el.appendChild(box);
   }
 }
@@ -1868,18 +2257,18 @@ function drawTornadoZoom(g, m, run) {
   showSpeedTarget(run);
   const list = run && !S.detached ? (run.tornadoes || (run.tornado ? [run.tornado] : [])) : [];
   zoomButtons(list);
+  showCoreSizes(list.find(z => z.core && z.core.on) || list[0]);
   // the nest levels' time a model step (nest.Nests._timing) on the overlap switch's tooltip
   const ol = $('overlapLabel'), nm = run && run.nest_ms;
   if (ol.dataset.tip === undefined) ol.dataset.tip = Tips.of(ol);
   ol.title = (nm && Object.keys(nm).length ? 'Now: ' + Object.entries(nm).sort().map(([k, v]) =>
     `${k} (${fmtM(v.dx)} m) ${v.nests} nest${v.nests === 1 ? '' : 's'} ${Math.round(v.ms)} ms/step`).join(', ') + '\n\n' : '') + ol.dataset.tip;
   setHTML('tornadoRemove', ico('x') + (list.length > 1 ? ' zooms' : ' zoom'));
-  if (list.length > 1) {                       // the others first, the first (the 3-D view's) on top
-    for (const z of list.slice(1)) drawOneZoom(g, m, run, z, list.length);
-  }
-  drawOneZoom(g, m, run, list[0] || null, list.length);
+  showZoomState(run, list[0] || null);
+  const shown = shownZooms(run);
+  for (const z of [...shown].reverse()) drawOneZoom(g, m, z, shown.length);      // (the first, the 3-D view's, on top)
   // a zoom just put on or moved: its box drawn where it is going until the run shows it there (or 30 s)
-  const pd = S.zoomPending;
+  const pd = shownBoxes(run).past ? null : S.zoomPending;
   if (pd) {
     const there = list.some(z => z.box && (pd.id == null || z.id === pd.id) &&
       Math.hypot((z.box[0] + z.box[2]) / 2000 - pd.x, (z.box[1] + z.box[3]) / 2000 - pd.y) < Math.max(0.35 * pd.size, 0.3));
@@ -1894,7 +2283,8 @@ function drawTornadoZoom(g, m, run) {
     }
   }
 }
-function drawOneZoom(g, m, run, tz, count) {
+// the zoom tools' own state: of the run as it is now, whatever frame is shown
+function showZoomState(run, tz) {
   // the auto zoom's state on its toggle: what it is doing (sim._auto_zoom_step)
   const az = run && run.auto_zoom;
   $('tornadoAutoLabel').classList.toggle('active', !!(az && az.on && az.mine));
@@ -1912,10 +2302,11 @@ function drawOneZoom(g, m, run, tz, count) {
   $('tornadoView').classList.toggle('hidden', !tz);
   $('tornadoRemove').classList.toggle('hidden', !tz);
   $('zoomRun').classList.toggle('hidden', !tz);       // (the running zooms' group: only while there are some)
-  if (!tz) return;
+}
+function drawOneZoom(g, m, tz, count) {
   g.save();
   const tr = tz.track || [];
-  if (tr.length > 1) {
+  if (tr.length > 1 && $('showZoomTracks').checked) {
     g.strokeStyle = 'rgba(0,0,0,.6)'; g.lineWidth = 4; g.beginPath();
     tr.forEach((p, i) => { const [a, b] = m.toScreen(p[1] / 1000, p[2] / 1000); i ? g.lineTo(a, b) : g.moveTo(a, b); });
     g.stroke();
@@ -1933,10 +2324,16 @@ function drawOneZoom(g, m, run, tz, count) {
     g.fillStyle = '#ffd38a'; g.font = '11px Segoe UI';
     g.fillText(`tornado zoom${count > 1 ? ' #' + tz.id : ''}: ${tz.waiting || 'placing…'}`, a + 8, b);
   }
+  for (const c of (tz.core && (tz.core.each || [tz.core])) || []) {        // its vortex cores' boxes
+    if (!c.box) continue;
+    const [a, b] = m.toScreen(c.box[0] / 1000, c.box[3] / 1000), [e, d] = m.toScreen(c.box[2] / 1000, c.box[1] / 1000);
+    if (e - a < 6) continue;
+    g.strokeStyle = '#ffd38a'; g.lineWidth = 1; g.strokeRect(a, b, e - a, d - b);
+  }
   const [x, y] = m.toScreen(tz.x / 1000, tz.y / 1000);
   g.strokeStyle = '#ffb02e'; g.lineWidth = 1.5;
   g.beginPath(); g.moveTo(x - 6, y); g.lineTo(x + 6, y); g.moveTo(x, y - 6); g.lineTo(x, y + 6); g.stroke();
-  if (tz.box) {                                  // its handle: drag it to move the zoom (zoomGrab)
+  if (tz.box && !tz.past) {                      // its handle: drag it to move the zoom (zoomGrab)
     g.fillStyle = 'rgba(255,176,46,.18)'; g.beginPath(); g.arc(x, y, 9, 0, 2 * Math.PI); g.fill(); g.stroke();
   }
   g.restore();
@@ -1978,7 +2375,7 @@ function drawTornadoTracks(g, m, tracks) {
     const [sx, sy] = scr[0], [ex, ey] = scr[scr.length - 1];
     g.fillStyle = '#fff'; g.beginPath(); g.arc(sx, sy, 3, 0, 7); g.fill();
     if (tr.active && tNow === Infinity) { g.strokeStyle = '#fff'; g.lineWidth = 2; g.beginPath(); g.arc(ex, ey, 6, 0, 7); g.stroke(); }
-    const label = `T${tr.id} EF${efMax} (est.)`;
+    const label = `T${tr.id} EF${efMax} (est.)${tr.anti ? ' anticyclonic' : ''}`;
     g.font = '600 11px Inter, Segoe UI, sans-serif';
     const w = g.measureText(label).width;
     g.fillStyle = 'rgba(10,14,20,.8)'; g.fillRect(ex + 8, ey - 16, w + 10, 17);
@@ -2009,11 +2406,16 @@ function stormForm(x, y) {
   return st;
 }
 
-// the Place-a-cell form for the chosen start kind: tendency nudging has its own heating inputs, in place of Strength
+// the Place-a-cell form for the chosen start kind: tendency nudging has its own heating inputs, in place of Strength;
+// a bubble's strength is its warmth in K, a push's its updraft in m/s
 function showStormKind() {
-  const tend = $('stormKind').value === 'tendency';
+  const tend = $('stormKind').value === 'tendency', bubble = $('stormKind').value === 'bubble';
   $('stormTendRow').style.display = tend ? '' : 'none';
   $('stormStrengthLbl').style.display = tend ? 'none' : '';
+  $('stormUnit').textContent = bubble ? 'K' : 'm/s';
+  const w = $('stormStrength');
+  if (bubble && +w.value === 10) w.value = 3;            // the other kind's default, not a value typed in
+  else if (!bubble && +w.value === 3) w.value = 10;
   const r = $('stormRadius');
   if (tend && +r.value === 10) r.value = 5;              // the paper's 5 km, while the radius is still the push default
   else if (!tend && +r.value === 5) r.value = 10;
@@ -2022,7 +2424,7 @@ function showStormKind() {
 // the Move tool: what is under (x, y) km -- a nest (the smallest first, they sit inside patches), else a patch
 function moveHit(x, y) {
   const run = runActive() ? S.run : null;
-  if (!run) return null;
+  if (!run || shownBoxes(run).past) return null;              // (the outlines shown are a past frame's)
   const inside = p => x * 1000 >= p.x0 && x * 1000 <= p.x1 && y * 1000 >= p.y0 && y * 1000 <= p.y1;
   const nests = (run.nests || []).filter(n => inside(n) && !n.pinned)          // the tornado zoom's follow its vortex
     .sort((a, b) => (a.x1 - a.x0) - (b.x1 - b.x0));
@@ -2056,6 +2458,7 @@ function moveGrab(x, y) {
       if (!moved) { await addNestAt(x, y); return; }
       const c = at(a, b);
       try {
+        if (hit.kind === 'nest') S.nestAsked = ((S.run && S.run.nest_refused) || { n: 0 }).n;
         if (hit.kind === 'nest') await api('/api/run/nest/move', { id: p.id, x: c.x, y: c.y });
         else await api('/api/run/patch/move', { id: p.id, x: c.x, y: c.y, lock: shift });
       } catch (e) { notify('Move: ' + e.message); }
@@ -2066,7 +2469,16 @@ function moveGrab(x, y) {
 async function addNestAt(x, y) {
   const run = runActive() ? S.run : null;
   if (!run) { notify('Moving patches and nests works on a running model.'); return; }
+  S.nestAsked = (run.nest_refused || { n: 0 }).n;            // (a refusal after this one is the answer to it)
   try { await api('/api/run/nest/add', { x, y }); } catch (e) { notify('Nest: ' + e.message); }
+}
+
+// why a nest added or moved from this page could not be: the run answers at its next step
+function tellRefusal(st) {
+  const r = st.nest_refused;
+  if (S.nestAsked === undefined || !r || r.n <= S.nestAsked) return;
+  S.nestAsked = r.n;
+  notify(r.text);
 }
 
 // the Radar kind menu: 1 WSR-88D, 3 TDWR, 4 the world's other radars (types 4 S band and 5 C band)
@@ -2086,7 +2498,7 @@ function setTool(t) {
   if (S.tool !== 'ruler') map.rulerClear();
   for (const [id, name] of [['toolRuler', 'ruler'], ['toolStorm', 'storm'], ['toolZone', 'zone'], ['toolRadar', 'radar'], ['pickCenter', 'center'],
                             ['toolFront', 'front'], ['toolFire', 'fire'], ['toolBrush', 'brush'], ['ndSend', 'nudger'],
-                            ['synSndTool', 'synsnd'], ['synDomainTool', 'fire'], ['toolLow', 'tclow'], ['toolIgnite', 'ignite'], ['toolVolume', 'volume'], ['toolTornado', 'tornado'], ['toolMove', 'move'], ['toolDow', 'dow'], ['toolPocket', 'pocket'], ['toolDomShape', 'domshape']]) {
+                            ['synSndTool', 'synsnd'], ['synDomainTool', 'fire'], ['toolLow', 'tclow'], ['toolIgnite', 'ignite'], ['toolVolume', 'volume'], ['toolTornado', 'tornado'], ['toolMove', 'move'], ['toolDow', 'dow'], ['toolPocket', 'pocket'], ['toolDomShape', 'domshape'], ['sfMap', 'sndsite']]) {
     $(id).classList.toggle('on', S.tool === name);
   }
   $('zoomPanel').classList.toggle('hidden', S.tool !== 'tornado');
@@ -2100,6 +2512,7 @@ function setTool(t) {
     volume: 'Drag a box around a storm: its 3-D view',
     tornado: 'Drag a small box (2-10 km) around a tornado or the low-level mesocyclone: a ~100 m grid follows it',
     move: 'Drag a patch or a nest to move it (Shift when dropping a patch: lock it there) · click a storm: add a nest on it',
+    sndsite: 'Click a green station to pick it for the sounding (Atmosphere tab), Esc to cancel',
     synsnd: 'Click anywhere: the simulated sounding there (Weather tab)',
     ignite: 'Click where to light a fire',
     tclow: 'Click over warm water to place a surface low (Tropics tab settings)',
@@ -2257,6 +2670,11 @@ async function onMapClick(x, y, e) {
     return;
   }
   if (S.tool === 'synsnd') { Syn.soundingAt(x, y); return; }
+  if (S.tool === 'sndsite') {
+    const s = stationNear(x, y);
+    if (s) { pickStation(s.id); $('sfNote').textContent = `${s.id}, ${s.name}. Now press Get this sounding.`; setTool('pan'); }
+    return;
+  }
   if (S.tool === 'move') { await addNestAt(x, y); return; }
   if (S.tool === 'pocket') { await placePocket(x, y); return; }
   if (S.tool === 'domshape') { (S.shapeDraft = S.shapeDraft || []).push([x, y]); map.redraw(); return; }
@@ -2277,16 +2695,7 @@ async function onMapClick(x, y, e) {
     const want = +$('radarKind').value;
     for (const s of S.sites) { const d = Math.hypot(s.x - x, s.y - y); if (d < bd && siteOfKind(s, want)) { bd = d; best = s; } }
     if (!best || bd > 150) { notify(`No ${want === 3 ? 'TDWR' : want === 4 ? 'international radar' : 'WSR-88D'} within 150 km of that point.`); return; }
-    const legacy = $('radarEra').value === 'legacy' && want === 1;        // a 1990s WSR-88D (radar.LEGACY_VCPS)
-    const r = { icao: best.icao, kind: want === 3 ? 'tdwr' : best.type === 5 ? 'cband' : legacy ? 'legacy' : 'wsr88d',
-      vcp: +$('radarVcp').value, sails: legacy ? 0 : +$('radarSails').value,
-      dealias: $('radarDealias').checked, volume_min: +$('radarVolume').value, floor: +$('radarFloor').value,
-      noise: $('radarNoise').checked, clear_air: Math.max(0, Math.min(3, +$('radarClearAir').value || 0)), export: true };
-    if (runActive()) await api('/api/run/radar', r);
-    // a radar added during a run stays for the next run too
-    S.setup.radars = S.setup.radars.filter(q => q.icao !== r.icao).concat([r]);
-    renderLists(); fillRadarSelect();
-    S.radar = r.icao;
+    await addRadar(best);
   } else if (S.tool === 'dow') {
     setTool('pan');
     await deployDow(x, y);
@@ -2310,8 +2719,9 @@ async function recenterSetup() {
   } else if (r) S.detached = false;             // back at the run's own place: its frames again
   // Ground height and hemisphere at the new centre.
   if (S.snd && (S.snd.lat0 !== S.setup.map.lat0 || S.snd.lon0 !== S.setup.map.lon0))
-    await loadSounding(S.setup.sounding);
+    await loadSounding(wantedSounding());
   S.centered = false; S.mapKey = ''; await reloadMap();
+  if ($('sndSource').value === 'fetch') fetchStations();                        // the nearest ones to the new centre
   showFrame();                                  // the sea temperature map: again for the new place
 }
 
@@ -2331,8 +2741,9 @@ function saveZoomBox() {
   $('tornadoBoxKm').value = v;
   try { localStorage.setItem('tzBox.' + $('tornadoDetail').value, String(v)); } catch (e) { /* private window: this page only */ }
 }
-// ＋ keep ticked and zooms running: the new one goes beside them (engine.tornado_box add)
-const zoomAdding = () => $('tornadoAdd').checked && !!(S.run && (S.run.tornadoes || []).length);
+// ticked (as it starts): the new zoom goes beside those running (engine.tornado_box add), which the run knows best: one
+// put on a moment ago is not in the page's list yet
+const zoomAdding = () => $('tornadoAdd').checked;
 async function placeZoomAt(x, y, e) {
   setTool('pan');
   if (!runActive()) { notify('The tornado zoom works on a running model: start a run first.'); return; }
@@ -2385,7 +2796,7 @@ function zoomSoon() { poll(); setTimeout(poll, 350); setTimeout(poll, 900); }
 // a running zoom under (x, y) km: anywhere in its box with the Tornado zoom or Move tool, on its handle (the circle at
 // its centre) when panning, so a drag across the map still pans
 function zoomHit(x, y) {
-  if (!runActive() || S.detached || !['pan', 'tornado', 'move'].includes(S.tool)) return null;
+  if (!runActive() || S.detached || shownBoxes(S.run).past || !['pan', 'tornado', 'move'].includes(S.tool)) return null;
   const list = S.run.tornadoes || (S.run.tornado ? [S.run.tornado] : []);
   for (const z of list) {
     if (!z.box) continue;
@@ -2612,8 +3023,9 @@ function onHover(x, y) {
   if (S.tool === 'front') Fronts.hover(x, y);
   let txt = `x ${x.toFixed(1)}  y ${y.toFixed(1)} km`;
   if (map.proj) { const [lat, lon] = map.inv(x, y); txt += `\n${lat.toFixed(3)}°, ${lon.toFixed(3)}°`; }
-  const v = valueAt(x, y);
+  const v = valueAt(x, y), site = S.tool === 'sndsite' && stationNear(x, y);
   if (v) txt += `\n${v}`;
+  if (site) txt += `\n${site.id} ${site.name}`;
   $('readout').textContent = txt;
 }
 
@@ -2633,17 +3045,19 @@ function valueAt(x, y) {
     for (const p of [...S.rasterInfo.patches].reverse()) {
       if (x < p.x0 || x >= p.x1 || y < p.y0 || y >= p.y1) continue;
       const i = Math.floor((x - p.x0) / (p.x1 - p.x0) * p.nx), j = Math.floor((y - p.y0) / (p.y1 - p.y0) * p.ny);
-      const c = p.codes[j * p.nx + i];
-      if (S.rasterInfo.header.asinh) {
-        // the swath's tiles lie over each other, a grid spacing each: where this one is empty, the one under it
-        if (!c) { if (S.rasterInfo.header.product === 'owtrack') continue; return 'no data'; }
+      const c = p.codes[j * p.nx + i], swath = ['owtrack', 'uhtrack', 'windtrack', 'vorttrack', 'wtrack', 'ptrack'].includes(S.rasterInfo.header.product);
+      // a swath's tiles lie over each other, a grid spacing each: where this one is empty, the one under it
+      if (!c && swath) continue;
+      if (S.rasterInfo.header.asinh && S.product !== 'vorttrack') {
+        if (!c) return 'no data';
         return Colors.owText(Colors.codeValue(c, S.rasterInfo.scale, S.rasterInfo.offset, S.rasterInfo.header.asinh),
           p.dx || (p.x1 - p.x0) / p.nx * 1000);
       }
       const units = S.rasterInfo.header.codec[2];
       if (!c) return 'no data';
-      const v = Colors.codeValue(c, S.rasterInfo.scale, S.rasterInfo.offset);
-      return `${(S.product === 'rain' ? Colors.rainMm(v) : v).toFixed(['vort', 'conv'].includes(S.product) ? 4 : 1)} ${units}`;
+      const v = Colors.codeValue(c, S.rasterInfo.scale, S.rasterInfo.offset, S.rasterInfo.header.asinh);
+      return `${(S.product === 'rain' ? Colors.rainMm(v) : v).toFixed(['vort', 'conv', 'vorttrack'].includes(S.product) ? 4 : 1)} ${units}` +
+        (swath ? `\n${fmtM(p.dx || (p.x1 - p.x0) / p.nx * 1000)} m grid` : '');
     }
   }
   return null;
@@ -2674,6 +3088,60 @@ async function deployDow(x, y) {
   setTimeout(() => { if (S.tool === 'pan') hint.classList.add('hidden'); }, 12000);
 }
 
+// a radar site simulated from now on, as the Radar tab's form has it; one added during a run stays for the next run too
+async function addRadar(site) {
+  const legacy = $('radarEra').value === 'legacy' && site.type === 1;        // a 1990s WSR-88D (radar.LEGACY_VCPS)
+  const vcp = +$('radarVcp').value, old = vcp === 11 || vcp === 21;           // (the form's VCPs are of its own kind and era)
+  const r = { icao: site.icao, kind: site.type === 3 ? 'tdwr' : site.type === 5 ? 'cband' : legacy ? 'legacy' : 'wsr88d',
+    vcp: old && !legacy ? 212 : vcp, sails: legacy ? 0 : +$('radarSails').value,
+    dealias: $('radarDealias').checked, volume_min: +$('radarVolume').value, floor: +$('radarFloor').value,
+    noise: $('radarNoise').checked, clear_air: Math.max(0, Math.min(3, +$('radarClearAir').value || 0)), export: true };
+  if (runActive()) await api('/api/run/radar', r);
+  S.setup.radars = S.setup.radars.filter(q => q.icao !== r.icao).concat([r]);
+  renderLists(); fillRadarSelect();
+  S.radar = r.icao;
+}
+
+async function removeRadar(icao) {
+  if (runActive()) await api('/api/run/radar/remove', { icao });
+  S.setup.radars = S.setup.radars.filter(r => r.icao !== icao);       // the next run's too
+  renderLists(); fillRadarSelect();
+}
+
+// the GR2Analyst section's own radar controls: what is simulated now, and the nearest sites to add or switch to
+function gr2Radars(run, radars) {
+  $('gr2RadarsHead').textContent = run ? 'Radars in this run' : 'Radars in the next run';
+  const p = run && (run.patches || [])[0];
+  const cx = p ? (p.x0 + p.x1) / 2000 : 0, cy = p ? (p.y0 + p.y1) / 2000 : 0;       // km
+  const far = (x, y) => Math.round(Math.hypot(x - cx, y - cy));
+  setHTML('gr2RadarList', radars.map(r => {
+    const s = S.sites.find(q => q.icao === r.icao), d = r.kind === 'dow' && r.x !== undefined ? far(r.x / 1000, r.y / 1000) : s ? far(s.x, s.y) : null;
+    return `<div class="item"><div><b>${esc(r.icao)}</b> <span class="meta">${s ? esc(s.name || '') + ' · ' : ''}${d === null ? '' : d + ' km away'}` +
+      `${r.volumes !== undefined ? ' · ' + esc(r.volumes) + ' volumes' : ''}</span></div><button data-radar="${esc(r.icao)}">Remove</button></div>`;
+  }).join('') || '<div class="hint">None: GR2Analyst has nothing to poll. Add one below.</div>');
+  const sel = $('gr2Site');
+  if (document.activeElement === sel) return;                          // (the list stays put while it is open)
+  const was = sel.value, on = new Set(radars.map(r => r.icao));
+  const near = S.sites.map(s => ({ s, d: far(s.x, s.y) })).filter(q => !on.has(q.s.icao)).sort((a, b) => a.d - b.d).slice(0, 40);
+  setHTML('gr2Site', near.map(({ s, d }) => `<option value="${esc(s.icao)}">${esc(s.icao)} · ${esc(s.name || '')}${s.type === 3 ? ' (TDWR)' : ''} · ${d} km</option>`).join(''));
+  if (near.some(q => q.s.icao === was)) sel.value = was;
+}
+
+async function gr2Change(only) {
+  const site = S.sites.find(s => s.icao === $('gr2Site').value);
+  if (!site) return;
+  const run = runActive(), others = (run ? S.run.radars : S.setup.radars).map(r => r.icao).filter(i => i !== site.icao);
+  $('gr2Add').disabled = $('gr2Switch').disabled = true;
+  try {
+    await addRadar(site);
+    if (only) for (const icao of others) await removeRadar(icao);
+    $('gr2RadarNote').textContent = run
+      ? `${site.icao} is scanning. In GR2Analyst, pick ${site.icao}: its first volume comes when this scan is done, and its loop starts from now.`
+      : `${site.icao} will be in the next run.`;
+  } catch (e) { $('gr2RadarNote').textContent = `${site.icao}: ` + e.message; }
+  $('gr2Add').disabled = $('gr2Switch').disabled = false;
+}
+
 // ------------------------------------------------------------------ lists / log
 // the Radar tab's era: a 1990s WSR-88D scans VCP 11 or 21 without SAILS (TDWRs and international radars have none)
 function radarEraUI() {
@@ -2684,6 +3152,30 @@ function radarEraUI() {
   sel.innerHTML = vcps.map(([v, t]) => `<option value="${v}">${t}</option>`).join('');
   if (vcps.some(([v]) => v === was)) sel.value = was;
   $('radarSails').disabled = legacy;
+}
+
+// a storm start's settings for the list: the setup's own (motion, peak_min, end_min), or a run's (vx and vy in m/s,
+// ramp and duration in s; "asked" is the strength placed, "strength" maybe only the lift under its thermals)
+const START_KINDS = { nudge: 'updraft push', bubble: 'warm bubble', tendency: 'tendency nudging', vortex: 'hurricane' };
+function startSettings(s) {
+  if (s.strength === 0) return '';                       // (a fire's or a winter storm's marker: nothing is pushed)
+  const num = v => v === undefined || v === null || v === '' || !isFinite(v) ? null : +v, out = [];
+  const add = (v, f) => { if (num(v) !== null) out.push(f(num(v))); };
+  const n1 = v => +v.toFixed(1), tend = s.kind === 'tendency';
+  add(s.asked ?? s.strength, v => tend ? `peak heating ${+v.toFixed(4)} K/s` : s.kind === 'vortex' ? `top wind ${n1(v)} m/s`
+    : `strength ${n1(v)} ${s.kind === 'bubble' ? 'K' : 'm/s'}`);
+  add(s.radius, v => `radius ${n1(v / 1000)} km`);
+  if (tend) {
+    add(s.peak_min ?? s.ramp / 60, v => `peaks at ${n1(v)} min`);
+    add(s.end_min ?? s.duration / 60, v => `ends at ${n1(v)} min`);
+  } else if (s.kind === 'nudge') add(s.duration / 60, v => `lasts ${Math.round(v)} min`);
+  const way = { rm: 'Bunkers right', lm: 'Bunkers left', mean: '0–6 km mean wind', none: 'stationary' }[s.motion];
+  if (way) out.push(way);
+  else if ((s.kind === 'nudge' || tend) && num(s.vx) !== null && num(s.vy) !== null) {
+    const v = Math.hypot(s.vx, s.vy), to = (Math.atan2(s.vx, s.vy) * 180 / Math.PI + 360) % 360;
+    out.push(v < 0.5 ? 'stationary' : `moves ${['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round(to / 45) % 8]} at ${Math.round(v)} m/s`);
+  }
+  return out.join(' · ');
 }
 
 function renderLists() {
@@ -2697,12 +3189,13 @@ function renderLists() {
     `${r.noise === false ? ' · clean' : ''}` +
     `${r.volumes !== undefined ? ' · ' + esc(r.volumes) + ' volumes' : ''}</span></div>` +
     `<button data-radar="${esc(r.icao)}">${r.kind === 'dow' ? 'Pick up' : 'Remove'}</button></div>`).join('') || '<div class="hint">No radars yet.</div>');
+  gr2Radars(run, radars);
   const starts = run ? (run.starts || []).filter(s => s.why !== 'tower' && s.why !== 'thermal' && s.why !== 'latch') : S.setup.storms;   // not the satellites
   const zones = run ? (run.zones || []) : S.setup.zones;
   setHTML('stormList',
-    starts.map((s, i) => `<div class="item"><div>Storm ${esc(s.id || i + 1)} <span class="meta">${esc(s.why || (s.kind === 'tendency' ? 'tendency nudging' : s.kind))} at ${(s.x / 1000).toFixed(0)}, ` +
+    starts.map((s, i) => `<div class="item"><div>Storm ${esc(s.id || i + 1)} <span class="meta">${esc(s.why || START_KINDS[s.kind] || s.kind)} at ${(s.x / 1000).toFixed(0)}, ` +
       `${(s.y / 1000).toFixed(0)} km${s.t0 !== undefined ? ', +' + fmtDur(s.t0) : ''}` +
-      `${s.waiting ? ' · waiting for GPU memory' : ''}</span></div>` +
+      `${s.waiting ? ' · waiting for GPU memory' : ''}${startSettings(s).replace(/^(?=.)/, '<br>')}</span></div>` +
       (run ? '' : `<button data-storm="${i}">Remove</button>`) + '</div>').join('') +
     zones.map((z, i) => `<div class="item"><div>Zone ${esc(z.id || i + 1)} <span class="meta">${esc(z.rate)}/h, ` +
       `${((z.x1 - z.x0) / 1000).toFixed(0)}×${((z.y1 - z.y0) / 1000).toFixed(0)} km</span></div>` +
@@ -2894,6 +3387,8 @@ function bindUI() {
     const v = $('sndSource').value;
     $('sndLibrary').classList.toggle('hidden', v !== 'library');
     $('sndPaste').classList.toggle('hidden', v !== 'paste');
+    $('sndFetch').classList.toggle('hidden', v !== 'fetch');
+    if (v === 'fetch') fetchStations();
     $('sndWK').classList.toggle('hidden', v !== 'wk');
   };
   SndEdit.init();
@@ -2918,6 +3413,23 @@ function bindUI() {
   $('sndFilter').oninput = () => fillSoundingList($('sndFilter').value);
   $('sndList').onchange = () => loadSounding({ file: $('sndList').value });
   $('sndParse').onclick = () => loadSounding({ text: $('sndText').value });
+  $('sfHour').innerHTML = Array.from({ length: 24 }, (_, h) => `<option value="${h}">${String(h).padStart(2, '0')}</option>`).join('');
+  $('sfSource').onchange = () => {
+    showForecastRun();
+    fetchStations();
+  };
+  $('sfRunKind').onchange = () => showForecastRun();
+  $('sfRunDate').onchange = $('sfRunHour').onchange = $('sfFh').oninput = () => showForecastRun(false);
+  $('sfStation').onkeydown = e => {               // Enter after a name takes the list's first
+    if (e.key !== 'Enter') return;
+    if (!$('sfList').value && $('sfList').options.length) pickStation($('sfList').options[0].value); else $('sfGo').click();
+  };
+  $('sfStation').oninput = () => listStations($('sfStation').value);
+  $('sfList').onchange = () => pickStation($('sfList').value);
+  $('sfList').ondblclick = () => $('sfGo').click();
+  $('sfDate').onchange = () => listStations();
+  $('sfMap').onclick = showStationsOnMap;
+  $('sfGo').onclick = fetchSounding;
   $('wkApply').onclick = () => loadSounding({ analytic: { theta_sfc: +$('wkTh').value, qv0: +$('wkQv').value,
     shear: +$('wkShear').value, hodograph: $('wkHodo').value } });
   $('persist').oninput = () => { $('persistVal').textContent = (+$('persist').value).toFixed(2); };
@@ -2928,7 +3440,7 @@ function bindUI() {
     $('iceCap').onchange = $('lljSpeed').onchange = $('lljHeight').onchange =
     $('moistDtd').onchange = $('moistDepth').onchange = $('capCin').onchange = $('capBase').onchange =
     $('midRh').onchange = $('midBottom').onchange = $('midTop').onchange =
-    $('aloftSpeed').onchange = $('aloftBase').onchange = () => loadSounding(S.setup.sounding);
+    $('aloftSpeed').onchange = $('aloftBase').onchange = () => loadSounding(wantedSounding());
   // the Atmosphere tab's own sub-tabs: Sounding / Advanced
   document.querySelectorAll('.subtabs button').forEach(b => b.onclick = () => {
     b.parentElement.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
@@ -3031,7 +3543,8 @@ function bindUI() {
   $('tornadoBoxKm').onchange = saveZoomBox;
   showZoomBox();
   $('tornadoAuto').onchange = $('tornadoAutoSens').onchange = $('tornadoAutoMax').onchange = sendAutoZoom;
-  $('tornadoAutoBuild').onchange = $('tornadoAutoFrom').onchange = sendAutoZoom;
+  $('tornadoAutoBuild').onchange = $('tornadoAutoFrom').onchange = $('tornadoAnti').onchange = $('tornadoCoreMax').onchange = sendAutoZoom;
+  initZoomMirror();
   for (const id of ['stOn', 'stSpeed', 'stMaxDetail', 'stMinDetail', 'stStorms', 'stRegrid']) $(id).onchange = sendSpeedTarget;
   $('rtOn').onchange = sendRealtime;
   $('profileRun').onclick = async () => {
@@ -3070,21 +3583,29 @@ function bindUI() {
     if (S.setup) S.setup.domain = { ...(S.setup.domain || {}), storm_patches: $('stormPatches').checked };
     if (runActive()) { try { await api('/api/run/storm_patches', { on: $('stormPatches').checked }); } catch (e) { notify('Storm-sized patches: ' + e.message); } }
   };
+  $('pushTornadoes').onchange = async () => {       // (the running run too)
+    const on = $('pushTornadoes').checked;
+    S.setup.engine = { ...(S.setup.engine || {}), push_tornadoes: on };
+    if (runActive()) { try { await api('/api/run/push_tornadoes', { on }); } catch (e) { notify('Tornadoes during a push: ' + e.message); } }
+  };
   $('overlapNests').onchange = async () => {        // the next run starts with it too; a running one switches now
     S.setup.engine = { ...(S.setup.engine || {}), overlap_nests: $('overlapNests').checked };
     if (runActive()) { try { await api('/api/run/overlap', { on: $('overlapNests').checked }); } catch (e) { notify('Overlap nests: ' + e.message); } }
   };
-  $('tornadoCore').onchange = $('tornadoCoreKm').onchange = async () => {   // the running zoom's vortex core
-    const tz = S.run && S.run.tornado;
+  $('tornadoCore').onchange = $('tornadoCoreKm').onchange = async () => {   // the running zooms' vortex cores
+    const tz = S.run && S.run.tornado, a = coreAsk();
+    $('tornadoCoreKm').value = a.core_km;                 // (as it is used: within its limits)
+    syncZoomMirror();
+    if ($('tornadoAuto').checked) sendAutoZoom();         // (and that of the zooms it puts on from now on)
     if (!runActive() || !tz) return;
-    const a = coreAsk();
     try { await api('/api/run/tornado/core', { on: a.core, dx: a.core_dx, km: a.core_km }); }
     catch (e) { notify('Vortex core: ' + e.message); }
   };
   $('terrainKind').onchange = showTerrain;
   $('stormKind').onchange = showStormKind;
   showStormKind();
-  $('newRun').onclick = async () => {
+  const launchRun = async () => {
+    if (!await soundingReady()) return;
     readSetupFromForm();
     if (Syn.eraError()) { notify(Syn.eraError()); return; }
     delete S.setup.recentred_from;
@@ -3123,6 +3644,12 @@ function bindUI() {
     runControls(S.run);
     poll();
   };
+  let starting = false;                  // (a second click while the sounding loads, or a question is open, starts no second run)
+  $('newRun').onclick = async () => {
+    if (starting) return;
+    starting = true;
+    try { await launchRun(); } finally { starting = false; }
+  };
   $('btnPause').onclick = async () => {
     if (!S.run) return;
     $('btnPause').disabled = true;
@@ -3152,12 +3679,8 @@ function bindUI() {
   if ($('speedCustom')) $('speedCustom').onchange = $('speedCustom').oninput = () => applySpeedLimit($('speed'), $('speedCustom'));
   if ($('liveSpeed')) $('liveSpeed').onchange = () => applySpeedLimit($('liveSpeed'), $('liveSpeedCustom'), true);
   if ($('liveSpeedCustom')) $('liveSpeedCustom').onchange = $('liveSpeedCustom').oninput = () => applySpeedLimit($('liveSpeed'), $('liveSpeedCustom'));
-  $('gridMotion').onchange = showGridMotion;
-  $('gridApply').onclick = async () => {
-    if (!runActive()) return;
-    try { await api('/api/run/grid', { motion: gridMotionFromForm(), follow_min: +$('gridFollowMin').value }); }
-    catch (e) { notify('Could not change the grid motion: ' + e.message); }
-  };
+  $('gridMotion').onchange = () => { showGridMotion(); applyGridMotion(); };
+  for (const id of ['gridU', 'gridV', 'gridFollowMin']) $(id).onchange = applyGridMotion;
   $('windFrame').onchange = showFrame;
   $('radarSel').onchange = () => { S.radar = $('radarSel').value; showFrame(); };
   $('palette').onchange = () => {
@@ -3187,21 +3710,27 @@ function bindUI() {
     };
   }
   $('showTorTracks').onchange = () => map.redraw();
+  $('showZoomTracks').onchange = () => map.redraw();
   $('showWarnings').onchange = () => map.redraw();
   $('showChasers').onchange = () => { if (!$('showChasers').checked) { S.chasers.list = []; S.chasers.follow = null; } map.redraw(); pollChasers(); };
   $('showStarts').onchange = () => map.redraw();
-  // a TDWR's velocities come folded (its Nyquist is ~20 m/s): dealiasing off by default for one
   // the world radars into GR2Analyst's own site list (gr2sites.py): one Windows permission prompt
   const gr2Note = d => { $('gr2SitesNote').textContent = !d.found ? 'GR2Analyst was not found on this PC.'
     : d.missing ? `${d.missing} of ${d.world} world radars are not in GR2Analyst's site list yet.`
     : `All ${d.world} world radars are in GR2Analyst's site list (restart GR2Analyst if it was open).`; };
   getJSON('/api/gr2/sites', {}).then(gr2Note).catch(() => {});
+  $('gr2Add').onclick = () => gr2Change(false);
+  $('gr2Switch').onclick = () => gr2Change(true);
+  $('gr2Share').onchange = async () => {
+    const on = $('gr2Share').checked;
+    try { showPollLinks(await getJSON('/api/share', { on })); } catch (e) { $('gr2Share').checked = !on; notify('Sharing: ' + e.message); }
+  };
   $('gr2Sites').onclick = async () => {
     $('gr2SitesNote').textContent = 'Waiting for the Windows permission prompt...';
     try { gr2Note(await getJSON('/api/gr2/sites', { install: true })); }
     catch (e) { $('gr2SitesNote').textContent = 'Could not add them: ' + e.message; }
   };
-  $('radarKind').onchange = () => { $('radarDealias').checked = $('radarKind').value !== '3'; radarEraUI(); map.redraw(); };
+  $('radarKind').onchange = () => { radarEraUI(); map.redraw(); };
   $('radarEra').onchange = radarEraUI;
   radarEraUI();
   $('rpSlider').oninput = () => { S.live = false; $('rpLive').classList.remove('on'); S.frameIdx = +$('rpSlider').value; showFrame(); };
@@ -3227,10 +3756,7 @@ function bindUI() {
     const b = e.target.closest('button');
     if (!b) return;
     if (b.dataset.radar) {
-      const icao = b.dataset.radar;
-      if (runActive()) await api('/api/run/radar/remove', { icao });
-      S.setup.radars = S.setup.radars.filter(r => r.icao !== icao);       // the next run's too
-      renderLists(); fillRadarSelect();
+      await removeRadar(b.dataset.radar);
     } else if (b.dataset.storm !== undefined) {
       S.setup.storms.splice(+b.dataset.storm, 1); renderLists(); map.redraw();
     } else if (b.dataset.ndplan !== undefined) {

@@ -5,8 +5,7 @@ GR2Analyst polls a folder laid out like Iowa State's Level II server (grlevel2.c
 each volume's time from its name and keeps only the last few hours ("Retain files for", 2 h or
 more), so the model's own dates (3 May 1999 for the default setup) never show up in it.  The feed
 lists each volume under the time it was written (its file's modification time, at least SPACING
-after the volume before, never ahead of the clock: a fast run's volumes wait their turn, at most MAX_LAG,
-and one that would wait longer is skipped) and hands GR2Analyst a copy with every time
+after the volume before, never ahead of the clock: of a fast run's volumes the newest there is each SPACING) and hands GR2Analyst a copy with every time
 inside moved to match (level2.retime), the way NWS's displaced-real-time simulations do with
 l2munger.  The copies are made when first listed and kept in output/cache/poll/<run>/<SITE>/
 (the newest run's only); the run's own files keep the model's times.
@@ -29,12 +28,6 @@ STALE_PART = 120.0          # s: a .part file this old is a write that died, not
 # s between listed volumes.  GR2Analyst fetches only the newest volume each poll (10 s), so two listed
 # within one poll (a fast run, or GR2Analyst busy downloading several sites) dropped one from its loop
 SPACING = 20
-# s a volume may wait for its turn.  A run making volumes faster than one every SPACING (fast models, several
-# radars) queued them without end: the feed fell an hour behind the model.  Such a run's feed lists every Nth
-# volume (N from the pace the run makes them, so a steady loop instead of bursts of skips; the same volumes at
-# every site); the rest stay in the run's folder.  A volume that would still wait longer is left out as well
-MAX_LAG = 90
-MAX_STRIDE = 8
 _ARCHIVE = re.compile(r"^([A-Z0-9]{4})(\d{8})_(\d{6})_V\d\d$")
 _POLL = re.compile(r"^([A-Z0-9]{4})_(\d{8})_(\d{6})(?:\.bz2)?$")
 _LOCK = threading.Lock()
@@ -68,29 +61,34 @@ def volumes(run_dir: Path | None, site: str, since: float = 0.0) -> list[tuple[P
     files.sort()
     if busy:
         files = [f for f in files if f[0] < min(busy)]
-    # every decision uses only the volumes before it, so each volume keeps its place from one listing to the next
-    out, prev, last, pace, n, k = [], 0, None, float(SPACING), 1, 0
-    for _, p, mtime in files:
-        if last is not None:
-            pace = 0.7 * pace + 0.3 * max(mtime - last, 0.5)
-        last = mtime
-        want = min(max(int(SPACING / pace + 0.25), 1), MAX_STRIDE)    # a little slower than the feed: the lag takes the rest
-        lag = (prev + SPACING - int(mtime)) if prev else 0
-        if want > n or (want < n and lag < MAX_LAG / 2):     # thin out at once, fill in again once caught up
-            n = want
-        k += 1
-        if (k - 1) % n:
-            continue
-        t = max(int(mtime), prev + SPACING) if prev else int(mtime)
-        if t - int(mtime) > MAX_LAG:
-            continue
-        prev = t
-        out.append((p, t))
+    # A run making volumes faster than one every SPACING (fast models): each SPACING after the volume before, the newest
+    # there is by then; the rest stay in the run's folder.  (It was every Nth, N from the run's pace: while the pace
+    # changed no volume's number came up, and GR2Analyst kept a run's 5-min volume until its 40th minute.)  A turn is
+    # decided once it is past, so each volume keeps its place from one listing to the next
+    out, i = [], 0
+    while i < len(files):
+        t = int(files[i][2])
+        if out:
+            turn = out[-1][1] + SPACING
+            if files[i][2] <= turn:
+                if now < turn + 1.0:
+                    break
+                while i + 1 < len(files) and files[i + 1][2] <= turn:
+                    i += 1
+                t = turn
+        out.append((files[i][1], t))
+        i += 1
     return out
 
 
-def _copy(run_dir: Path, site: str, src: Path, t: int) -> Path:
-    """The re-timed copy of ``src`` listed at ``t``, made the first time it is asked for."""
+def begins(vols, k: int, seconds: float) -> float:
+    """When listed volume ``k`` of volumes()'s, ``seconds`` long, begins in GR2Analyst: after the one before it ends, however fast the run."""
+    t = vols[k][1]
+    return max(t - seconds, vols[k - 1][1] + 1.0) if k else t - seconds
+
+
+def _copy(run_dir: Path, site: str, src: Path, t: int, before: int | None) -> Path:
+    """The re-timed copy of ``src`` listed at ``t`` (the volume listed before it: at ``before``), made the first time it is asked for."""
     out = CACHE / run_dir.name / site / poll_name(site, t)
     if out.is_file():
         return out
@@ -104,7 +102,7 @@ def _copy(run_dir: Path, site: str, src: Path, t: int) -> Path:
                     if old.name != run_dir.name:
                         shutil.rmtree(old, ignore_errors=True)
             out.parent.mkdir(parents=True, exist_ok=True)
-        data = level2.retime(src.read_bytes(), t * 1000)
+        data = level2.retime(src.read_bytes(), t * 1000, None if before is None else (before + 1) * 1000)
         part = out.with_name(f".{out.name}.part")
         part.write_bytes(data)
         os.replace(part, out)
@@ -116,10 +114,12 @@ def dir_list(run_dir: Path | None, site: str, since: float = 0.0) -> tuple[bytes
     Volumes made faster than one every SPACING seconds wait for their time to come: a name ahead of the clock would sort after the
     next run's first volumes in GR2Analyst."""
     now = time.time()
-    vols = [v for v in volumes(run_dir, site, since) if v[1] <= now][-LISTED:]
+    vols = [v for v in volumes(run_dir, site, since) if v[1] <= now]
+    before = [None, *(t for _, t in vols)][:-1][-LISTED:]
+    vols = vols[-LISTED:]
     lines = []
-    for src, t in vols:
-        c = _copy(run_dir, site, src, t)
+    for (src, t), b in zip(vols, before):
+        c = _copy(run_dir, site, src, t, b)
         lines.append(f"{c.stat().st_size} {c.name}\n")
     if vols:
         keep = {poll_name(site, t) for _, t in vols}
@@ -146,7 +146,9 @@ def volume_file(run_dir: Path | None, site: str, name: str, since: float = 0.0) 
     if not m or m[1] != site:
         return None, 0.0
     want = f"{site}_{m[2]}_{m[3]}.bz2"
+    before = None
     for src, t in volumes(run_dir, site, since):
         if poll_name(site, t) == want:
-            return _copy(run_dir, site, src, t), float(t)
+            return _copy(run_dir, site, src, t, before), float(t)
+        before = t
     return None, 0.0

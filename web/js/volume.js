@@ -1796,15 +1796,32 @@ const Vol = (() => {
     };
     const cv = $('volOverlay');
     let drag = null;
+    const fingers = new Map();                           // the fingers down on the view: id -> [x, y]
+    const spread = () => { const [a, b] = [...fingers.values()]; return Math.hypot(a[0] - b[0], a[1] - b[1]) || 1; };
     cv.addEventListener('contextmenu', e => e.preventDefault());
     cv.tabIndex = 0;
-    cv.addEventListener('mousedown', e => {
+    cv.style.touchAction = 'none';                       // (the browser neither scrolls nor zooms the page from here)
+    cv.addEventListener('mousedown', e => e.preventDefault());
+    cv.addEventListener('pointerdown', e => {
+      if (e.pointerType === 'touch') {
+        fingers.set(e.pointerId, [e.clientX, e.clientY]);
+        if (fingers.size > 1) { drag = { pinch: fingers.size === 2 ? spread() : 0, dist: cam.dist, speed: cam.speed }; return; }
+      }
       drag = { x: e.clientX, y: e.clientY, b: e.button, yaw: cam.yaw, pitch: cam.pitch, px: cam.px, py: cam.py,
                fy: cam.fp ? cam.fp.yaw : 0, fp: cam.fp ? cam.fp.pitch : 0 };
-      cv.focus(); e.preventDefault();
+      cv.focus();
     });
-    window.addEventListener('mousemove', e => {
+    window.addEventListener('pointermove', e => {
+      if (fingers.has(e.pointerId)) fingers.set(e.pointerId, [e.clientX, e.clientY]);
       if (!drag) return;
+      if ('pinch' in drag) {                             // two fingers: as the wheel
+        if (fingers.size !== 2 || !drag.pinch) return;
+        const k = spread() / drag.pinch;
+        if (cam.mode !== 'orbit') cam.speed = Math.min(50, Math.max(0.01, drag.speed * k));
+        else cam.dist = Math.min(12, Math.max(0.4, drag.dist / k));
+        draw();
+        return;
+      }
       const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
       if (cam.mode !== 'orbit' && cam.fp) {            // free / ground: look around
         cam.fp.yaw = drag.fy - dx * 0.004;
@@ -1819,7 +1836,7 @@ const Vol = (() => {
       }
       draw();
     });
-    window.addEventListener('mouseup', () => { drag = null; });
+    for (const type of ['pointerup', 'pointercancel']) window.addEventListener(type, e => { fingers.delete(e.pointerId); if (!fingers.size) drag = null; else if (drag) drag = { pinch: 0 }; });
     cv.addEventListener('wheel', e => {
       e.preventDefault();
       if (cam.mode !== 'orbit') cam.speed = Math.min(50, Math.max(0.01, cam.speed * Math.exp(-e.deltaY * 0.0015)));

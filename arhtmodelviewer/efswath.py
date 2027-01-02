@@ -8,8 +8,9 @@ the rear-flank wind round it, not every gust front's.  Those maxima are put ever
 or gone) onto tiles fixed to the ground at that grid's own spacing (one layer of tiles per spacing), which outlive
 the grids.  The map product is made of COMP_M tiles, each at the spacing of the finest layer with EF0 or more in it
 -- where the strongest winds are, the polygons are as fine as the finest grid that had them (a 10 m vortex core's
-path at 10 m, a 37 m zoom's at 37 m), not one fixed spacing -- each pixel from the finest layer that has a wind
-there, the coarser ones round it."""
+path at 10 m, a 37 m zoom's at 37 m), not one fixed spacing -- each pixel the strongest wind any layer had there, so
+a finer grid that passes later with less wind takes nothing away.  A grid leaves out the ground under a finer one
+(okubo.under), which records it itself: a coarse cell shows only the times no finer grid was there."""
 from __future__ import annotations
 
 import math
@@ -20,7 +21,7 @@ TILE = 128                       # pixels a side of a layer's tile (at its own s
 COMP_M = 2560.0                  # m a side of the map product's tiles (world-fixed)
 COMP_MAX = 1024                  # most pixels a side of one (a ~1 m grid's swath at 2.5 m)
 REACH = 1000.0                   # m round a tornado
-FINE_DX = 200.0                  # grids this fine or finer (radar.VORTEX_DX)
+FINE_DX = 300.0                  # grids this fine or finer (radar.VORTEX_DX)
 SCALE, OFFSET = 2.0, 1.0         # code = m/s * SCALE + OFFSET (products.CODECS "efswath"); 0 = none
 
 
@@ -33,6 +34,7 @@ class EFSwath:
     def step(self, grids, tors) -> None:
         """One model step: ``grids`` (patches), ``tors`` [(x, y) world m] -- the tornadoes now."""
         import cupy as cp
+        from .okubo import under
         from .products import low_wind
         live = set()
         for p in grids:
@@ -62,6 +64,9 @@ class EFSwath:
             mask = cp.zeros((ny, nx), bool)
             for x, y in near:
                 mask |= ((X[None, :] - x) ** 2 + (Y[:, None] - y) ** 2) <= REACH * REACH
+            boxes = under(p, grids)
+            for i0, j0, i1, j1 in zip(*[iter(boxes)] * 4):
+                mask[j0:j1, i0:i1] = False
             cp.maximum(b["a"], cp.where(mask, spd, 0.0), out=b["a"])
         for pid in [k for k in self.bufs if k not in live]:   # a grid gone (dropped nest): its swath kept
             self._flush_one(self.bufs.pop(pid))
@@ -123,8 +128,8 @@ class EFSwath:
 
     def composite(self) -> list:
         """The map product's tiles: [(meta, uint8 (n, n))], each COMP_M a side at the spacing of the finest layer
-        with EF0 or more in it (a tile with none: left out, the map draws nothing under EF0), each pixel from the
-        finest layer that has a wind there."""
+        with EF0 or more in it (a tile with none: left out, the map draws nothing under EF0), each pixel the
+        strongest wind of any layer there."""
         lays = sorted(self.layers.values(), key=lambda L: L["dx"])            # finest first
         ef0 = int(round(29.0 * SCALE + OFFSET))
         keys = set()
@@ -155,9 +160,8 @@ class EFSwath:
             px = bx + (np.arange(n) + 0.5) * COMP_M / n
             py = by + (np.arange(n) + 0.5) * COMP_M / n
             acc = np.zeros((n, n), np.uint8)
-            for L in lays:                                 # the finest that has a wind there, then coarser ones
-                v = self._sample(L, px, py)
-                np.copyto(acc, v, where=(acc == 0) & (v > 0))
+            for L in lays:
+                np.maximum(acc, self._sample(L, px, py), out=acc)
             if acc.any():
                 out.append(({"x0": bx, "y0": by, "x1": bx + COMP_M, "y1": by + COMP_M, "nx": n, "ny": n,
                              "dx": COMP_M / n}, acc))

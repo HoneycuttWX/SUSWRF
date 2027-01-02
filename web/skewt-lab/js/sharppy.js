@@ -41,6 +41,30 @@ var Sharppy = (function () {
     return lines.join('\n');
   }
 
+  // a wind that is not there: -999, -9999, or 999 / 9999
+  function noWind(d, s) { return !(d > -999 && d < 999 && s > -999 && s < 999); }
+
+  /* Levels (sorted from the ground up) without a wind (dir null) get one between their neighbours', u and v apart, along
+     log pressure (about height); below the lowest and above the highest known, that one's.  None known: calm. */
+  function fillWinds(levels) {
+    var R = Math.PI / 180;
+    var known = levels.filter(function (l) { return l.dir !== null; }).map(function (l) {
+      return { x: -Math.log(l.p), u: -l.spd * Math.sin(l.dir * R), v: -l.spd * Math.cos(l.dir * R) };
+    });
+    levels.forEach(function (l) {
+      if (l.dir !== null) return;
+      if (!known.length) { l.dir = 0; l.spd = 0; return; }
+      var x = -Math.log(l.p), k = 0;
+      while (k < known.length && known[k].x < x) k++;
+      var a = known[Math.max(k - 1, 0)], b = known[Math.min(k, known.length - 1)];
+      var f = b.x > a.x ? (x - a.x) / (b.x - a.x) : 0;
+      var u = a.u + f * (b.u - a.u), v = a.v + f * (b.v - a.v);
+      l.spd = Math.hypot(u, v);
+      l.dir = (Math.atan2(-u, -v) / R + 360) % 360;
+    });
+    return levels;
+  }
+
   /* Parse the same format back.  Tolerant of whitespace-separated files and of
      a missing %RAW% block (falls back to any 6-number rows it can find). */
   function fromText(text) {
@@ -67,10 +91,10 @@ var Sharppy = (function () {
       if (p <= 0 || p > 1100) return;
       if (t <= MISSING + 1) return;
       if (td <= MISSING + 1) td = t - 30;
-      if (d <= MISSING + 1) d = 0;
-      if (s <= MISSING + 1) s = 0;
+      var gap = noWind(d, s);
       if (firstZ === null && z > MISSING + 1) firstZ = z;
-      levels.push({ p: p, t: t, td: Math.min(td, t), dir: (d % 360 + 360) % 360, spd: Math.abs(s) });
+      levels.push({ p: p, t: t, td: Math.min(td, t), 
+                    dir: gap ? null : (d % 360 + 360) % 360, spd: gap ? 0 : Math.abs(s) });
     });
     if (firstZ !== null) meta.elev = firstZ;
     if (levels.length < 3) throw new Error('Could not find at least 3 usable levels in that text.');
@@ -80,7 +104,7 @@ var Sharppy = (function () {
     for (var i = 1; i < levels.length; i++) {
       if (Math.abs(levels[i].p - out[out.length - 1].p) > 0.05) out.push(levels[i]);
     }
-    return { levels: out, meta: meta };
+    return { levels: fillWinds(out), meta: meta };
   }
 
   /* A SHARPpy-style text summary of the derived parameters, handy for pasting
@@ -119,5 +143,6 @@ var Sharppy = (function () {
     return L.join('\n');
   }
 
-  return { toText: toText, fromText: fromText, summaryText: summaryText, MISSING: MISSING };
+  return { toText: toText, fromText: fromText, summaryText: summaryText, noWind: noWind, fillWinds: fillWinds,
+           MISSING: MISSING };
 })();

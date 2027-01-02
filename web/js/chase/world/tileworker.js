@@ -451,7 +451,7 @@ function gatherRoadLines(vts, S, W) {
       if (q === undefined || ends[q].pair === undefined) break;
       const o = ends[ends[q].pair]; ci = o.i; ce = o.e;
     }
-    const w = lines[si].props.brunnel === 'bridge' ? S : W;   // (a deck's height hangs on both its ends: levelBridges)
+    const w = lines[si].props.brunnel === 'bridge' || lines[si].props.brunnel === 'tunnel' ? S : W;   // (a deck's or a bore's height hangs on both its ends: levelBridges, levelTunnels)
     for (const l of clipLine(pts, -w, -w, S + w, S + w)) out.push({ props: lines[si].props, parts: [l] });
   }
   return out;
@@ -3004,7 +3004,7 @@ onmessage = async e => {
     const allRoads = layers && layers.transportation ? extractRoads(gatherRoadLines(nbs || [null, null, null, null, vt, null, null, null, null], tileSize, W), tileSize, groundSampler(HE, await neighbourDems(tx, ty), c), lms, W) : [];
     const conn0 = allRoads.length ? connectRoads(allRoads) : { junctions: [], stops: [], rings: [] };
     gradeSeparate(allRoads, layers ? wideWater(nbs || [null, null, null, null, vt, null, null, null, null], HE, c, tileSize) : null, c);
-    levelTunnels(allRoads, tileSize, W);
+    levelTunnels(allRoads, tileSize, nbs ? tileSize : W);        // (tunnels are read a whole tile out: gatherRoadLines)
     if (lms) alignBridgeLandmarks(lms, allRoads);
     // keep what this tile needs (its own area plus the usual margin)
     const olo = -M * c, ohi = tileSize + M * c, inOut = (x, z) => x >= olo && x <= ohi && z >= olo && z <= ohi;

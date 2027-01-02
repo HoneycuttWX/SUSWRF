@@ -19,6 +19,7 @@ import mimetypes
 import os
 import re
 import socket
+import sys
 import threading
 import time
 import urllib.parse
@@ -32,7 +33,7 @@ import numpy as np
 
 from . import (PROJECT, boundaries, geo, palettes, placefile, polling, products, radar as rd, setups,
                sounding as snd, synoptic)
-from .environment import GRID_PRESETS, MICROPHYSICS, MICROPHYSICS_MENU, physics_suites
+from .environment import GRID_PRESETS, microphysics_menu, physics_suites
 from .library import LIBRARY, pick_folder
 
 log = logging.getLogger(__name__)
@@ -109,6 +110,12 @@ def _lan_addresses() -> list[str]:
         out += [i[4][0] for i in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)]
     except OSError:
         pass
+    if sys.platform == "darwin":                  # (a Mac's name leads to only some of them: not to the one Parallels' machines see)
+        import subprocess
+        try:
+            out += re.findall(r"^\s+inet (\d+\.\d+\.\d+\.\d+)", subprocess.run(["/sbin/ifconfig", "-u"], capture_output=True, text=True, timeout=5).stdout, re.M)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
     keep = []
     for a in out:
         ip = ipaddress.ip_address(a)
@@ -121,7 +128,33 @@ def _poll_links() -> dict:
     """The polling URLs to give GR2Analyst: on this PC, and from other computers (--lan)."""
     port = _NET["port"]
     return {"local": f"http://127.0.0.1:{port}/poll/",
-            "lan": [f"http://{a}:{port}/poll/" for a in _NET["lan"]]}
+            "lan": [f"http://{a}:{port}/poll/" for a in _NET["lan"]], "share": SHARING.state()}
+
+
+def _poll_frames(sim, lat, lon) -> list:
+    """[(the time a listed volume has in GR2Analyst, the model time it ends at)] of the run's radar nearest to a point (metars' placefile)."""
+    from . import polling
+    radars = [r for r in list(getattr(sim, "radars", ())) if r.export]
+    if not radars or getattr(sim, "run_dir", None) is None:
+        return []
+    r = radars[0]
+    if lat is not None and lon is not None:
+        r = min(radars, key=lambda q: (q.lat - lat) ** 2 + (q.lon - lon) ** 2)
+    out, now, last = [], time.time(), 0
+    vols = polling.volumes(sim.run_dir, r.icao, sim.dow_since.get(r.icao, 0.0))
+    for k, (p, t) in enumerate(vols):
+        m = polling._ARCHIVE.match(p.name)
+        if t <= now:
+            begin = _dt_utc(m[2] + m[3]).timestamp() - sim.start_ms / 1000.0
+            out.append((polling.begins(vols, k, r.volume_seconds), begin + r.volume_seconds))
+            last = t
+    # and the next volume, which GR2Analyst may get before it reads the plots again: the newest until then
+    return out[-polling.LISTED:] + ([(last + 1.0, math.inf)] if out else [])
+
+
+def _dt_utc(s: str):
+    import datetime as _dt
+    return _dt.datetime.strptime(s, "%Y%m%d%H%M%S").replace(tzinfo=_dt.timezone.utc)
 
 
 
@@ -282,6 +315,9 @@ def _sounding_payload(s: snd.Sounding, south: bool = False, centre: dict | None 
 
 
 from .chaseperf import players as _players, weather as _weather, quality as _quality, stats as _stats
+from .perfrec import Recorder as _PerfRecorder
+
+_perf = _PerfRecorder(sim=lambda: APP.sim)      # chase mode's performance recorder (perfrec.py): off until asked for
 
 _air_guard = threading.Lock()
 
@@ -322,6 +358,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Encoding", encoding)
         for k, v in (headers or {}).items():
             self.send_header(k, v)
+        if self.close_connection:                  # (the client must not send its next request on this one)
+            self.send_header("Connection", "close")
         if modified is not None:
             self.send_header("Last-Modified", email.utils.formatdate(modified, usegmt=True))
         self.send_header("Cache-Control", cache if isinstance(cache, str) else "max-age=3600" if cache else "no-store")
@@ -358,11 +396,56 @@ class Handler(BaseHTTPRequestHandler):
     def _error(self, code, msg):
         self._json({"error": msg}, code)
 
+    BODY_MAX, BODY_MAX_FAR = 256 << 20, 1 << 20       # bytes: from this PC; from anyone else (a car's decal: 600 KB)
+    BODY_WAIT = 30.0                                  # s without a byte of an announced body
+
+    def _length(self) -> int:
+        """The body's announced length; -1 for one that is no number."""
+        text = (self.headers.get("Content-Length") or "0").strip()
+        return int(text) if text.isascii() and text.isdigit() and len(text) < 16 else -1
+
+    def _refuse_body(self, code: int | None = None, msg: str = "") -> None:
+        """A request answered without its body being used: a small one is read off, so that the answer arrives; after a
+        big one the connection is closed."""
+        n = self._length()
+        if 0 <= n <= 65536 and code != 413:
+            self._read(n)
+        else:
+            self.close_connection = True
+        if code is not None:
+            self._error(code, msg)
+
+    def _read(self, n: int) -> bytes | None:
+        """n bytes of body, or None when they do not come."""
+        was = self.connection.gettimeout()
+        self.connection.settimeout(self.BODY_WAIT)
+        try:
+            raw = self.rfile.read(n)
+        except TimeoutError:
+            raw = b""
+        finally:
+            self.connection.settimeout(was)
+        if len(raw) < n:
+            self.close_connection = True
+            return None
+        return raw
+
     def _body(self):
-        n = int(self.headers.get("Content-Length") or 0)
-        if n <= 0:
+        """The posted JSON.  None: refused, and answered.  Only after the access checks (_post): the memory for it is taken at
+        once, however little of it comes."""
+        n = self._length()
+        if n < 0:
+            self._refuse_body(400, "bad Content-Length")
+            return None
+        if n > (self.BODY_MAX if self._is_local() else self.BODY_MAX_FAR):
+            self._refuse_body(413, "too much data in one request")
+            return None
+        if n == 0:
             return {}
-        raw = self.rfile.read(n)
+        raw = self._read(n)
+        if raw is None:
+            self._error(408, "the request did not arrive whole")
+            return None
         try:
             return json.loads(raw.decode() or "{}")
         except (json.JSONDecodeError, UnicodeDecodeError):
@@ -380,7 +463,14 @@ class Handler(BaseHTTPRequestHandler):
         host = (self.headers.get("Host") or "127.0.0.1").rsplit(":", 1)[0].lower()
         if host.startswith("[") and "]" in (self.headers.get("Host") or ""):
             host = (self.headers.get("Host") or "").split("]")[0].lower() + "]"
-        return not (host in self._LOCAL_HOSTS or host.endswith(".localhost"))
+        if host in self._LOCAL_HOSTS or host.endswith(".localhost"):
+            return False
+        # another computer on the network (--lan) that asked for the very address it reached: no tunnel.  One forwards from this PC itself,
+        # and a website's name that points here is not an address
+        try:
+            return ipaddress.ip_address(self.client_address[0]).is_loopback or host != self.connection.getsockname()[0]
+        except (OSError, ValueError):
+            return True
 
     def _is_local(self) -> bool:
         """This PC's own browser (or program): may use everything."""
@@ -400,7 +490,13 @@ class Handler(BaseHTTPRequestHandler):
         return o.scheme not in ("http", "https") or o.netloc.lower() != (self.headers.get("Host") or "").lower()
 
     def _client_ip(self) -> str:
-        """Who is asking: through a tunnel, the address it forwards for (for the join code's slow-down)."""
+        """Who is asking: through a tunnel on this PC, the address it forwards for (for the join code's slow-down).  Anyone
+        else can write those headers as they like: theirs is the address they come from."""
+        try:
+            if not ipaddress.ip_address(self.client_address[0]).is_loopback:
+                return self.client_address[0]
+        except ValueError:
+            return self.client_address[0]
         for h in ("CF-Connecting-IP", "X-Real-IP"):
             if self.headers.get(h):
                 return self.headers[h].strip()[:64]
@@ -434,6 +530,9 @@ class Handler(BaseHTTPRequestHandler):
 
     # ------------------------------------------------------------ GET
     def do_GET(self):
+        return _perf.timed(self.path, self._get) if _perf.on else self._get()
+
+    def _get(self):
         url = urllib.parse.urlparse(self.path)
         q = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
         path = url.path
@@ -542,16 +641,19 @@ class Handler(BaseHTTPRequestHandler):
                 from .sim import DEFAULT_SETTINGS
                 defaults = DEFAULT_SETTINGS
                 if backend.is_cpu():                # 15-40x slower than an NVIDIA card: start at 3 km, and on the
-                    defaults = {**DEFAULT_SETTINGS, "grid": "3km",          # built-in core (suites untested there)
+                    defaults = {**DEFAULT_SETTINGS, "grid": "3km",          # built-in core (on Windows and Linux suites are untested there)
                                 "physics": {**DEFAULT_SETTINGS["physics"], "suite": ""}}
+                elif backend.on_metal():            # (a suite costs speed: it is the player's choice)
+                    defaults = {**DEFAULT_SETTINGS, "physics": {**DEFAULT_SETTINGS["physics"], "suite": ""}}
+                mp_menu, mp_old = microphysics_menu(sys.platform == "darwin")
                 return self._json({"settings": defaults, "cell_bytes": CELL_BYTES,
                                    "backend": backend.describe(), "cpu": backend.is_cpu(),
                                    "grids": {k: {"label": g.label, "dx": g.dx, "nz": g.nz, "dt": g.dt}
                                              for k, g in GRID_PRESETS.items()},
                                    "vcps": rd.VCP_INFO, "products": {k: v[3] for k, v in products.CODECS.items()},
                                    "boundary_kinds": boundaries.KINDS,
-                                   "microphysics": [{"id": k, "label": MICROPHYSICS[k]} for k in MICROPHYSICS_MENU],
-                                   "suites": _suites(), "poll": _poll_links()})
+                                   "microphysics": mp_menu, "microphysics_old": mp_old,
+                                   "suites": _suites(), "speeds": _speeds(), "poll": _poll_links()})
             if path.startswith("/tiles/"):
                 # a map tile (tiles.py): fetched from its provider once, then from the cache
                 from . import tiles
@@ -668,6 +770,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(LIBRARY.soundings())
             if path == "/api/library":
                 return self._json(LIBRARY.summary())
+            if path == "/api/sounding/stations":
+                from . import soundfetch
+                return self._json(soundfetch.stations(q.get("source", "raob"), float(q.get("lat", 35.0)), float(q.get("lon", -97.0))))
             if path == "/api/sounding":
                 p = Path(q.get("path", ""))
                 if not LIBRARY.allowed(p) or not p.is_file():
@@ -706,7 +811,7 @@ class Handler(BaseHTTPRequestHandler):
                 if sim is None:
                     return self._json([])
                 fr = _shown_frames(sim)
-                return self._json([{"i": i, "t": f.t, "ms": f.epoch_ms, "patches": f.patches,
+                return self._json([{"i": i, "t": f.t, "ms": f.epoch_ms, "patches": f.patches, "nests": f.nests, "zooms": f.zooms,
                                     "radars": list(f.radars)} for i, f in enumerate(fr)])
             if path == "/api/frame":
                 return self._frame(q)
@@ -825,6 +930,21 @@ class Handler(BaseHTTPRequestHandler):
         threading.Timer(0.4, os._exit, args=(UPDATE_CODE,)).start()
         return self._json({"ok": True})
 
+    def _perf_post(self, what: str, body):
+        """Chase mode's performance recorder (perfrec.py), for this PC's own page only: it writes files here."""
+        from . import perfrec
+        if not self._is_local():
+            return self._error(403, "only this PC's page records")
+        if not isinstance(body, dict) or int(self.headers.get("Content-Length") or 0) > perfrec.BATCH_MAX:
+            return self._error(400, "too much at once")
+        if what == "start":
+            return self._json(_perf.start())
+        if what == "add":
+            return self._json(_perf.add(body))
+        if what == "stop":
+            return self._json(_perf.stop() if body.get("id") == _perf.id else _perf.state())
+        return self._error(404, "unknown recorder call")
+
     def _state(self):
         sim = APP.sim
         if sim is None:
@@ -833,7 +953,10 @@ class Handler(BaseHTTPRequestHandler):
         cached = getattr(sim, "_cached_info", None)
         if sim.stopping and cached:
             return self._json(dict(cached, status="stopping", speed=0))
+        asked = time.perf_counter()
         got = sim.lock.acquire(timeout=0.05)
+        if _perf.on:
+            _perf.lock_wait("state", time.perf_counter() - asked)
         try:
             info = sim.info()
         except RuntimeError:
@@ -963,6 +1086,8 @@ class Handler(BaseHTTPRequestHandler):
             if sim is None:
                 return self._error(404, "no run")
             act = body.get("action")
+            if body.get("run_id") != sim.run_id:          # (the phone still shows the run before this one)
+                return self._error(409, "Another run is on now. Look at it, then try again.")
             if act == "pause":
                 sim.pause()
             elif act == "resume":
@@ -1061,7 +1186,8 @@ class Handler(BaseHTTPRequestHandler):
         """Saved setups (setups.py): save, import a file someone sent, delete, show in Explorer."""
         try:
             if action == "save":
-                return self._json(setups.save(str(body.get("name", "")), body.get("settings"), str(body.get("note", ""))))
+                return self._json(setups.save(str(body.get("name", "")), body.get("settings"), str(body.get("note", "")),
+                                             replace=body.get("replace") is True))
             if action == "import":
                 return self._json(setups.import_text(str(body.get("name", "")), str(body.get("text", ""))))
             if action == "delete":
@@ -1072,6 +1198,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"ok": True})
         except LookupError:
             return self._error(404, "no such setup")
+        except FileExistsError as exc:                  # (the page asks, then sends it again with replace)
+            return self._json({"error": f'"{exc.args[0]}" is saved already', "exists": exc.args[0]}, 409)
         except ValueError as exc:
             return self._error(400, str(exc))
         return self._error(404, "not found")
@@ -1236,6 +1364,8 @@ class Handler(BaseHTTPRequestHandler):
                 if frozen is None:
                     blob = encode((current, patches))
             released = time.perf_counter()
+            if _perf.on:
+                _perf.lock_wait("volume far" if far else "volume", acquired - start, released - acquired)
             if frozen is not None:
                 blob = encode(frozen)
             encoded = time.perf_counter()
@@ -1642,7 +1772,21 @@ class Handler(BaseHTTPRequestHandler):
             host = self.headers.get("Host") or f"127.0.0.1:{_NET['port']}"
             icon = f"http://{host}/poll/metar-barbs.png"
             net = getattr(sim, "metars", None)
-            body = net.placefile(icon) if net is not None else metars.empty_placefile(icon)
+            # GR2Analyst names its screen's dots an inch and its radar's place in the request
+            q = {k: v[0] for k, v in urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).items()}
+
+            def number(name, default=None):
+                try:
+                    v = float(q[name])
+                    return v if math.isfinite(v) else default
+                except (KeyError, ValueError):
+                    return default
+            dpi = number("dpi", 96.0)
+            size = metars.icon_size(dpi)
+            if size != metars.ICON:
+                icon = icon.replace(".png", f"-{size}.png")
+            body = net.placefile(icon, dpi=dpi, frames=_poll_frames(sim, number("lat"), number("lon"))) if net is not None \
+                else metars.empty_placefile(icon, dpi=dpi)
             return self._send(200, body.encode(), "text/plain")
         if parts[0].lower() == "survey.txt" and len(parts) == 1:
             # the damage survey (survey.py) of the run on the map, or the newest one: EF-coloured tracks, labels
@@ -1651,10 +1795,14 @@ class Handler(BaseHTTPRequestHandler):
             except Exception:
                 body = "Title: Atmos-WRF damage survey\nRefreshSeconds: 60\n"
             return self._send(200, body.encode(), "text/plain")
-        if parts[0].lower() == "metar-barbs.png" and len(parts) == 1:
+        m = re.fullmatch(r"metar-barbs(?:-(\d{2,3}))?\.png", parts[0].lower())
+        if m and len(parts) == 1:
             from . import metars
-            return self._send(200, metars.barb_sheet(), "image/png", cache=True)
-        m = re.fullmatch(r"(uhtrack|windtrack)(?:\.txt|-(\d{8}-\d{6})-(\d+)\.png)", parts[0].lower())
+            size = int(m[1] or metars.ICON)
+            if metars.icon_size(size * 96.0 / metars.ICON) != size:
+                return self._error(404, "no icons of that size")
+            return self._send(200, metars.barb_sheet(size), "image/png", cache=True)
+        m = re.fullmatch(r"(uhtrack|windtrack|vorttrack|wtrack|ptrack)(?:\.txt|-(\d{8}-\d{6})-(\d+)\.png)", parts[0].lower())
         if m and len(parts) == 1:
             return self._placefile(m[1]) if m[2] is None else self._swath_png(m[1], m[2], int(m[3]))
         site = parts[0].upper()
@@ -1689,19 +1837,19 @@ class Handler(BaseHTTPRequestHandler):
         return self._send_range(data, modified)
 
     def _placefile(self, name: str):
-        """/poll/uhtrack.txt, /poll/windtrack.txt: the run's run-max swath as a GR2Analyst /
+        """/poll/uhtrack.txt, windtrack.txt, vorttrack.txt, wtrack.txt, ptrack.txt: that swath of the run as a GR2Analyst /
         Supercell-Wx placefile (placefile.py), its image at a URL of its own for each update."""
         sim = APP.sim
         env = getattr(sim, "env", None)
         box = url = peak = None
         label = ""
         if sim is not None and env is not None:
-            ver = sim.swath_version
+            ver, tiles = sim.swath_tiles
             key = (sim.run_id, name, ver)
             with _SWATHS_LOCK:
                 got = _SWATHS.get(key)
                 if got is None:
-                    got = placefile.image(sim.tracks, name, env.grid.dx)
+                    got = placefile.image(tiles.get(name) or [], name)
                     if got is not None:
                         _SWATHS[key] = got
                         old = [k for k in _SWATHS if k[0] != sim.run_id]
@@ -1719,7 +1867,7 @@ class Handler(BaseHTTPRequestHandler):
                 when = level2.utc(sim.start_ms + p["t"] * 1000.0).strftime("%H:%M:%S")     # before 1970 too
                 label = (f"Run-max 2-5 km UH {p['value']:.0f} m2/s2 at +{int(p['t'] // 3600)}:"
                          f"{int(p['t'] // 60) % 60:02d} ({when}Z model time)")
-        title = f"Atmos-WRF {'storm tracks (run-max UH)' if name == 'uhtrack' else 'wind swaths (run-max)'}" + (
+        title = f"Atmos-WRF {placefile.NAMES[name]}" + (
             f" {sim.run_id}" if sim is not None else "")
         body = placefile.text(name, box, sim.proj if sim is not None else None, url, title, peak=peak, label=label)
         return self._send(200, body.encode(), "text/plain")
@@ -1776,16 +1924,26 @@ class Handler(BaseHTTPRequestHandler):
         self.do_GET()               # _send leaves the body out
 
     def do_POST(self):
+        return _perf.timed(self.path, self._post) if _perf.on else self._post()
+
+    def _post(self):
         url = urllib.parse.urlparse(self.path)
         path = url.path
-        body = self._body()
         if self._foreign_page():
-            return self._error(403, "sent by another website's page")
+            return self._refuse_body(403, "sent by another website's page")
+        closing = self.close_connection
+        self.close_connection = closing or not 0 <= self._length() <= 65536       # (a refusal says so: _refuse_body)
         if self._remote_refused(path):
+            return self._refuse_body()
+        self.close_connection = closing
+        body = self._body()
+        if body is None:
             return None
         try:
             if path == "/api/update/restart":
                 return self._update_restart(body)
+            if path.startswith("/api/perf/"):
+                return self._perf_post(path[len("/api/perf/"):], body)
             if path == "/api/sounding/load":
                 from .sim import load_sounding, made_sounding
                 spec = body.get("spec", {})
@@ -1795,11 +1953,24 @@ class Handler(BaseHTTPRequestHandler):
                         p = PROJECT / p
                     if not LIBRARY.allowed(p) or not p.is_file():
                         return self._error(404, "sounding not found")
-                return self._json(_sounding_payload(load_sounding(spec), south=bool(body.get("south")), centre=body,
-                                                    made=made_sounding(spec)))
+                out = _sounding_payload(load_sounding(spec), south=bool(body.get("south")), centre=body,
+                                       made=made_sounding(spec))
+                text = p.read_text(errors="replace") if spec.get("file") else spec.get("text")
+                if text and (why := snd.misread(text)):
+                    out["warning"] = why
+                return self._json(out)
             if path == "/api/sounding/parse":
                 s = snd.parse_any(body.get("text", ""), body.get("title"))
                 return self._json(_sounding_payload(s, centre=body))
+            if path == "/api/sounding/fetch":
+                # a balloon's or a forecast's sounding, kept with the imported ones (soundfetch.py)
+                from . import soundfetch
+                try:
+                    out = soundfetch.fetch(body)
+                    text = out.pop("text")
+                    return self._json(dict(out, **LIBRARY.import_file("sounding", out["title"] + ".txt", text)))
+                except (LookupError, ValueError) as exc:
+                    return self._error(400, str(exc))
             if path == "/api/sounding/analytic":
                 s = snd.weisman_klemp(theta_sfc=float(body.get("theta_sfc", 300)), qv0=float(body.get("qv0", 14)),
                                       shear_ms=float(body.get("shear", 35)),
@@ -1816,6 +1987,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(dict(_sounding_payload(s.ice_capped(), south=w.proj.lat0 < 0.0, made=True), **extra))
             if path == "/api/hurricane/sst":
                 return self._sst_preview(body)
+            if path == "/api/share":
+                # the feeds for other computers (share.py), as --lan
+                SHARING.switch(bool(body.get("on")))
+                return self._json(_poll_links())
             if path == "/api/gr2/sites":
                 from . import gr2sites
                 return self._json(gr2sites.install() if body.get("install") else gr2sites.status())
@@ -1942,6 +2117,8 @@ class Handler(BaseHTTPRequestHandler):
                 sim.command("auto_zoom", **body)
             elif path == "/api/run/storm_patches":
                 sim.command("storm_patches", on=bool(body.get("on")))
+            elif path == "/api/run/push_tornadoes":
+                sim.command("push_tornadoes", **body)
             elif path == "/api/run/overlap":
                 sim.command("overlap_nests", **body)
             elif path == "/api/run/speed_target":
@@ -2007,6 +2184,17 @@ def _suites():
     return _SUITES
 
 
+def _speeds() -> dict | None:
+    """How fast each scheme and suite ran on a Mac's GPU (environment.mac_speeds); None where that is not what runs the model."""
+    from . import backend
+    from .environment import mac_speeds
+    try:
+        return mac_speeds() if backend.on_metal() else None
+    except (OSError, ValueError, KeyError) as e:
+        log.warning("no speeds for the physics menus: %s", e)
+        return None
+
+
 def _gpu_notice() -> dict:
     """The GPU fault that made the server restart, if it was recent."""
     import time as _time
@@ -2017,8 +2205,9 @@ def _gpu_notice() -> dict:
         return {}
     if _time.time() - float(d.get("time", 0)) > 900:
         return {}
+    now = " The model runs on the processor until the next start." if os.environ.get("ARHTMODELVIEWER_GPU_FAILED") == "1" else ""
     return {"notice": f"The viewer restarted after a GPU error ({d.get('error', '')}); "
-                      f"run {d.get('run_id', '')} stopped at +{float(d.get('model_t', 0)) / 60:.0f} min."}
+                      f"run {d.get('run_id', '')} stopped at +{float(d.get('model_t', 0)) / 60:.0f} min." + now}
 
 
 def _parent_alive(pid: int) -> bool:
@@ -2109,12 +2298,16 @@ def _watchdog() -> None:
     is stuck inside the GPU; restart the server process."""
     import time as _time
     from .sim import GPU_FAULT_FILE, RESTART_CODE
+    looks, last = 0, None                 # looks in a row that found the same old heartbeat: one alone is a computer back from sleep
     while True:
         _time.sleep(30.0)
         sim = APP.sim
-        if sim is None or sim.status != "running":
+        beat = None if sim is None or sim.status != "running" else getattr(sim, "heartbeat", None)
+        if beat is None or _time.time() - beat < 300.0:
+            looks = 0
             continue
-        if _time.time() - getattr(sim, "heartbeat", _time.time()) < 300.0:
+        looks, last = looks + 1 if beat == last else 1, beat
+        if looks < 3:
             continue
         log.error("run %s has not advanced for 5 minutes: restarting the server", sim.run_id)
         try:
@@ -2147,7 +2340,8 @@ def _library_post(action: str, body: dict):
         return LIBRARY.summary()
     if action == "import":
         kind = body.get("kind", "")
-        out = LIBRARY.import_file(kind, str(body.get("name", "imported")), str(body.get("text", "")))
+        out = LIBRARY.import_file(kind, str(body.get("name", "imported")), str(body.get("text", "")),
+                                  replace=body.get("replace") is True)
         if kind == "palette":
             out["palette"] = palettes.parse_pal(str(body.get("text", "")))
         return out
@@ -2229,6 +2423,38 @@ class _Server(ThreadingHTTPServer):
         super().server_bind()
 
 
+class _SharedServer(_Server):
+    """Listens for other computers: closing it also ends the connections they have open."""
+
+    def __init__(self, *args):
+        self._live, self._live_lock = set(), threading.Lock()
+        super().__init__(*args)
+
+    def process_request(self, request, client_address):
+        with self._live_lock:
+            self._live.add(request)
+        super().process_request(request, client_address)
+
+    def shutdown_request(self, request):
+        with self._live_lock:
+            self._live.discard(request)
+        super().shutdown_request(request)
+
+    def server_close(self):
+        import socket
+        super().server_close()
+        with self._live_lock:
+            for r in self._live:
+                try:
+                    r.shutdown(socket.SHUT_RDWR)
+                except OSError:                           # (it ended meanwhile)
+                    pass
+
+
+from .share import Sharing
+SHARING = Sharing(_lan_addresses, lambda a: _SharedServer((a, _NET["port"]), Handler), lambda got: _NET.update(lan=got))
+
+
 def serve(port: int = 8830, open_browser: bool = True, lan: bool = False):
     """``lan``: listen on every network interface, so that other computers can poll the radars
     (only /poll/ answers them; Windows asks once whether Python may use the network)."""
@@ -2245,6 +2471,7 @@ def serve(port: int = 8830, open_browser: bool = True, lan: bool = False):
     _players.start()
     _NET["port"] = port
     _NET["lan"] = _lan_addresses() if lan else []
+    SHARING.start(forced=lan)
     threading.Thread(target=_synoptic_bank_warmup, name="synoptic-bank", daemon=True).start()
     links = _poll_links()
     print(f"Atmos-WRF on {url}  (GR2Analyst polling: {links['local']})", flush=True)
@@ -2263,6 +2490,7 @@ def serve(port: int = 8830, open_browser: bool = True, lan: bool = False):
     except KeyboardInterrupt:
         pass
     finally:
+        _perf.stop("server closed")
         _players.close()
         if APP.sim is not None:
             APP.sim.stop()

@@ -16,6 +16,7 @@
 """
 from __future__ import annotations
 
+import logging
 import math
 import re
 import threading
@@ -25,6 +26,8 @@ from dataclasses import dataclass, field, replace
 import numpy as np
 
 from . import geo
+
+log = logging.getLogger(__name__)
 
 KE_RE = 4.0 / 3.0 * 6371000.0
 BEAMWIDTH = 0.95                     # deg (WSR-88D)
@@ -815,10 +818,31 @@ def _wrf_refl(st, cfg):
     for a scheme it has no between-steps operator for."""
     import cupy as cp
     try:
-        from gpuwm.da.obsop import simulated_reflectivity
-        return cp.ascontiguousarray(simulated_reflectivity(st, cfg), dtype=cp.float32).copy()
-    except Exception:
+        from gpuwm.core import refl
+        from gpuwm.da import obsop
+        for mod in (obsop, refl):
+            if not getattr(mod._array_module, "own_arrays", False):
+                mod._array_module = _own_arrays(mod._array_module, cp)
+        return cp.ascontiguousarray(obsop.simulated_reflectivity(st, cfg), dtype=cp.float32).copy()
+    except Exception as exc:
+        mp = int(cfg.mp_physics)
+        if mp not in _NO_REFL:                    # said once a scheme: the estimate caps hail at 70 dBZ
+            _NO_REFL.add(mp)
+            log.warning("mp_physics %d: no reflectivity of the scheme's own, estimated from its water and ice (%s: %s)",
+                        mp, type(exc).__name__, exc)
         return None
+
+
+_NO_REFL: set = set()
+
+
+def _own_arrays(which, cp):
+    """gpuwm's array test, with the Metal and processor backends' arrays taken as the device's: they are NumPy
+    subclasses, so it called them host arrays, and only three schemes have a host reflectivity."""
+    def module(value):
+        return cp if isinstance(value, cp.ndarray) else which(value)
+    module.own_arrays = True
+    return module
 
 
 Z_FLOOR = 1.0e-4                  # mm6/m3 (-40 dBZ): the log fields' value where there is no echo
@@ -1018,9 +1042,13 @@ def build_fields(patches, env, tracker=None, refine: bool = False, nests=(), hol
     found = _merge_tornadoes([d for f in fields.values() for d in f.found])
     tors = (tracker.update(float(getattr(env, "clock", 0.0)), found) if tracker is not None
             else [Tornado.grown(d) for d in found])
+    # (a patch's box as a hole: whole to its edges, its share handed on to a patch it overlaps over PATCH_SEAM cells)
+    boxes = list(holes) + [(f.x0, f.y0, f.x0 + f.nx * f.dx, f.y0 + f.ny * f.dx, 0, pid, 0.0, PATCH_SEAM * f.dx)
+                           for pid, f in fields.items() if level[pid] == 0]
     for pid, f in fields.items():
         f.finish(env, tors)
-        _crossfade(f, [h for h in holes if h[4] > level[pid]], next((h for h in holes if h[5] == pid), None))
+        own = next((h for h in boxes if h[5] == pid), None)
+        _crossfade(f, [h for h in holes if h[4] > level[pid]], own if level[pid] else None, _beside(own, boxes))
     return fields
 
 
@@ -1028,34 +1056,79 @@ def _in_holes(x: float, y: float, holes) -> bool:
     return any(h[0] <= x < h[2] and h[1] <= y < h[3] for h in holes)
 
 
-def _hole_weight(f: "PatchRadarFields", hole):
-    """0..1 on the field's columns: how much the nest of ``hole`` takes over there (0 outside it and in its
-    boundary zone, 1 from d0 + ramp inside its edge), or None where the field and the nest do not meet."""
+PATCH_SEAM = 6.0         # cells over which one patch's echo passes into another's where they overlap
+
+
+def _beside(own, boxes) -> list:
+    """``own`` and the other grids of its level over some of the same ground, or [] if there are none."""
+    if own is None:
+        return []
+    near = [h for h in boxes if h[4] == own[4] and h[5] != own[5]
+            and h[0] < own[2] and h[2] > own[0] and h[1] < own[3] and h[3] > own[1]]
+    return [own] + near if near else []
+
+
+def _own_share(f: "PatchRadarFields", grids):
+    """0..1 on the field's columns: what the first of ``grids`` (_beside) shows of the ground it shares with the
+    others.  The sweep adds every grid's echo up, so two over the same ground read 3 dB too high.  Each point is the
+    grid's it is deepest inside (as overlap.py's ownership), over a ramp where that changes: the shares add to 1."""
+    import cupy as cp
+    q = [_hole_depth(f, h) for h in grids]
+    part = []
+    for k, a in enumerate(q):
+        g = cp.clip(a, 0.0, 1.0)
+        for j, b in enumerate(q):
+            if j != k:
+                g = g * cp.clip(0.5 + 0.5 * (a - b), 0.0, 1.0)
+        part.append(g)
+    total = sum(part)
+    return cp.where(total > 0.0, part[0] / cp.maximum(total, 1.0e-12), 0.0)
+
+
+def _hole_depth(f: "PatchRadarFields", hole):
+    """How far inside ``hole``'s taking over the field's columns are: 0 where it starts, 1 where it is whole."""
     import cupy as cp
     x0, y0, x1, y1, _, _, d0, ramp = hole
-    if x1 <= f.x0 or x0 >= f.x0 + f.nx * f.dx or y1 <= f.y0 or y0 >= f.y0 + f.ny * f.dx:
-        return None
     X = f.x0 + (cp.arange(f.nx, dtype=cp.float32) + 0.5) * f.dx
     Y = f.y0 + (cp.arange(f.ny, dtype=cp.float32) + 0.5) * f.dx
     dx_in = cp.minimum(X - x0, x1 - X)[None, :]
     dy_in = cp.minimum(Y - y0, y1 - Y)[:, None]
     d = cp.minimum(dx_in, dy_in)                     # m inside the nest's edge (negative outside)
-    return cp.clip((d - d0) / ramp, 0.0, 1.0)
+    return (d - d0) / ramp
 
 
-def _crossfade(f: "PatchRadarFields", over, own) -> None:
+def _hole_weight(f: "PatchRadarFields", hole):
+    """0..1 on the field's columns: how much the nest of ``hole`` takes over there (0 outside it and in its
+    boundary zone, 1 from d0 + ramp inside its edge), or None where the field and the nest do not meet."""
+    import cupy as cp
+    x0, y0, x1, y1 = hole[:4]
+    if x1 <= f.x0 or x0 >= f.x0 + f.nx * f.dx or y1 <= f.y0 or y0 >= f.y0 + f.ny * f.dx:
+        return None
+    return cp.clip(_hole_depth(f, hole), 0.0, 1.0)
+
+
+def _crossfade(f: "PatchRadarFields", over, own, beside=()) -> None:
     """Each grid's share of the echo where nests overlap it: a coarser grid fades out across a ramp just inside
     each finer nest (``over``) as that nest (``own``, for a nest's own field) fades in, so the shares add to 1
     and reflectivity, velocity and dual-pol run on across the edge.  A hard cut left a low-echo line there:
     the sampler interpolates log Z, and the masked cells pulled the coarse grid's values down for a cell
-    outside the nest.  Applied as log(weight) on the log fields (Z, Zv and rho's Z scale with it) and to KDP."""
+    outside the nest.  Where grids of one level overlap (``beside``: _beside), what they take over together is shared
+    out between them (_own_share).  Applied as log(weight) on the log fields (Z, Zv and rho's Z scale with it) and to KDP."""
     import cupy as cp
     w = None
     for h in over:
         a = _hole_weight(f, h)
         if a is not None:
             w = (1.0 - a) if w is None else w * (1.0 - a)
-    if own is not None:
+    if beside:
+        a = _own_share(f, beside)
+        if own is not None:                          # (a nest: of what the nests there take over from the coarser grid)
+            rest = 1.0
+            for h in beside:
+                rest = rest * (1.0 - cp.clip(_hole_depth(f, h), 0.0, 1.0))
+            a = a * (1.0 - rest)
+        w = a if w is None else w * a
+    elif own is not None:
         a = _hole_weight(f, own)
         if a is not None:
             w = a if w is None else w * a
@@ -1342,7 +1415,7 @@ TVS_UPDRAFT = 4.0             # m/s at ~1 km within TVS_RADIUS: the circulation 
 # RFD's outflow wrapped round the low-level mesocyclone.  A circulation is a tornado only with
 # outflow air (theta' TORNADO_COLD or colder) within TORNADO_COLD_KM of it and, in a run, under a storm
 # whose deep updraft has been followed for TORNADO_MIN_AGE and that no storm-start push is still
-# forcing (env.tornado_ok, set by the simulation); and TornadoTracker gives it winds and debris only
+# forcing, where that is asked for (env.tornado_ok, set by the simulation: "push_tornadoes" off); and TornadoTracker gives it winds and debris only
 # once it has been found for TORNADO_CONFIRM, so a one-refresh spin-up never drops one.
 # A strong circulation needs less: the RFDs of strongly tornadic supercells are often only slightly cold
 # (Markowski et al. 2002: theta deficits of ~1 K or less), and a strong storm's RFD here read -0.6 to -0.8 K
@@ -1357,18 +1430,20 @@ TORNADO_COLD = -1.0           # K
 TORNADO_COLD_KM = 5.0
 TORNADO_MIN_AGE = 1500.0      # s
 TORNADO_CONFIRM = 120.0       # s
-# On a grid that resolves the tornado itself (VORTEX_DX or finer: the nests, the tornado zoom, a sub-200 m run) a
+# On a grid that resolves the tornado itself (VORTEX_DX or finer: the nests, the tornado zoom, a 300 m run) a
 # tornado is the vortex's own strength (find_vortex_tornadoes), not the storm-scale gates above: the updraft
 # tracker's age (TORNADO_MIN_AGE) and the outflow test kept turning real, resolved tornadoes away -- or split them
 # -- whenever the storm's tracking re-linked its updrafts (the user, 2026-11-10: "unreliable mesocyclone
 # tracking").  A vortex there is a tornado when, at the lowest level, its azimuthal-mean tangential wind reaches
 # VORTEX_VT (it turns: no straight-line RFD gust passes) at a radius of at most VORTEX_RMAX (tornado-scale, not the
 # mesocyclone), and its strongest ground-relative wind within VORTEX_REACH_X of that radius reaches EF0 (EF_WIND[0]).
-# Only storm-start and nudger pushes and hurricane eyewalls still rule one out (Simulation._tornado_ok(forced_only)).
-VORTEX_DX = 200.0             # m: grids this fine or finer
+# Only hurricane eyewalls still rule one out, and storm-start and nudger pushes with "push_tornadoes" off
+# (Simulation._tornado_forced).
+VORTEX_DX = 300.0             # m: grids this fine or finer (a storm's 250 m nest too: at 200 m, an EF2 anticyclonic
+                              # tornado there went uncounted until a tornado zoom's box reached it)
 VORTEX_ZETA = 0.03            # 1/s at the lowest level: a candidate's core
 VORTEX_VT = 18.0              # m/s of azimuthal-mean tangential wind (grids of 100 m or finer) ...
-VORTEX_VT_COARSE = 12.0       # ... easing to this at VORTEX_DX: a 200 m grid smooths a tornado's core over two or three
+VORTEX_VT_COARSE = 12.0       # ... easing to this at 200 m and coarser: a 200 m grid smooths a tornado's core over two or three
                               # cells, its tangential wind reads ~zeta r / 2 (a 0.14/s vortex with 33 m/s ground winds
                               # read 14 m/s at 200 m and was missed, test run 2026-11-10)
 VORTEX_RMAX = 1000.0          # m
@@ -1403,6 +1478,13 @@ def ef_estimate(wind: float | None, vrot: float | None, cc: float | None, resolv
     else:
         est = min(est, 3)
     return min(est, 5)
+
+
+def _gpu_kernels() -> bool:
+    """Whether the array operations of the FAST_ switches run as single GPU kernels: with CUDA, and on Metal, where
+    tests/test_metal_radar.py compares the two; the CPU backend takes the array operations."""
+    import cupy as cp
+    return not getattr(cp, "__cpu_backend__", False) or getattr(cp, "__metal_backend__", False)
 
 
 FAST_VROT = True                 # lowlevel_vrot in two GPU kernels (False: the array operations they stand for)
@@ -1492,7 +1574,7 @@ def lowlevel_vrot(uc, vc, z_h, dx: float, cyc: float = 1.0):
         d = ((i * i + j * j) * dx * dx <= rad * rad * (1.0 + 1e-6)).astype(np.float32)
         discs.append((rad, d / d.sum()))
     top = max(int(np.searchsorted(np.asarray(z_h), 1000.0)), 1)
-    if (FAST_VROT and not getattr(cp, "__cpu_backend__", False) and uc.dtype == vc.dtype == np.float32
+    if (FAST_VROT and _gpu_kernels() and uc.dtype == vc.dtype == np.float32
             and uc.shape == vc.shape and min(uc.shape) > 0 and min(uc.shape[1:]) > 1):
         return _fast_vrot(uc, vc, float(dx), float(cyc), discs, min(top, uc.shape[0]))
     discs = [(rad, cp.asarray(d)) for rad, d in discs]
@@ -1624,31 +1706,43 @@ def find_vortex_tornadoes(f: "PatchRadarFields", env) -> list:
     maxima (VORTEX_ZETA), each a tornado when its azimuthal-mean tangential wind peaks at VORTEX_VT or more within
     VORTEX_RMAX of it and its strongest ground-relative wind inside VORTEX_REACH_X of that radius is EF0 or more.
     Only pushes and eyewalls still rule one out (no updraft-age or outflow gates).  As find_tornadoes returns them,
-    with "vt" (peak tangential wind) and "rmax" (its radius, m) too."""
+    with "vt" (peak tangential wind) and "rmax" (its radius, m) too.
+    Both spins: one turning against the hemisphere's storms (anticyclonic) has "anti" True and its "vt" and "vrot"
+    along its own spin.  Its wind is not read where a cyclonic tornado beside it is the nearer in core radii: the
+    weak twin of a strong one would have its rating."""
     import cupy as cp
     from . import filters
     dx = f.dx
     u0, v0 = f.uc[0], f.vc[0]
     zeta = f.cyc * (cp.gradient(v0, dx, axis=1) - cp.gradient(u0, dx, axis=0))      # cyclonic positive
     n = min(max(1, int(round(500.0 / dx))), FEATURE_CELLS)
-    peak = (zeta >= VORTEX_ZETA) & (zeta == filters.maximum_filter(zeta, size=2 * n + 1))
-    if not bool(peak.any()):
-        return []
     spd = cp.hypot(u0, v0)
-    vt_need = VORTEX_VT + (VORTEX_VT_COARSE - VORTEX_VT) * min(max((dx - 100.0) / (VORTEX_DX - 100.0), 0.0), 1.0)
-    jj, ii = cp.nonzero(peak)
-    order = cp.argsort(-zeta[jj, ii])[:8]
+    vt_need = VORTEX_VT + (VORTEX_VT_COARSE - VORTEX_VT) * min(max((dx - 100.0) / 100.0, 0.0), 1.0)
+    cands = []
+    for anti, z in ((False, zeta), (True, -zeta)):       # (the cyclonic ones first: the others look where they are)
+        peak = (z >= VORTEX_ZETA) & (z == filters.maximum_filter(z, size=2 * n + 1))
+        if bool(peak.any()):
+            jj, ii = cp.nonzero(peak)
+            order = cp.argsort(-z[jj, ii])[:8]
+            cands += [(anti, z, j, i) for j, i in zip(cp.asnumpy(jj[order]).tolist(), cp.asnumpy(ii[order]).tolist())]
     found = []
-    for j, i in zip(cp.asnumpy(jj[order]).tolist(), cp.asnumpy(ii[order]).tolist()):
-        x, y = _peak_xy(zeta, j, i, f)
+    for anti, z, j, i in cands:
+        x, y = _peak_xy(z, j, i, f)
         rr, vt = vortex_profile(u0, v0, x, y, f)
-        vt = f.cyc * vt                                  # cyclonic positive
+        vt = (-f.cyc if anti else f.cyc) * vt            # along its own spin positive
         k = int(np.argmax(vt))
         m = max(1, int(math.ceil(VORTEX_REACH_X * rr[k] / dx)))
         blk = spd[max(j - m, 0):j + m + 1, max(i - m, 0):i + m + 1]
-        wmax = float(blk.max()) if blk.size else 0.0
         if vt[k] < vt_need or rr[k] > VORTEX_RMAX:
             continue
+        others = [d for d in found if not d["anti"]] if anti else []
+        if others:
+            X = f.x0 + (max(i - m, 0) + 0.5 + cp.arange(blk.shape[1], dtype=cp.float32)[None, :]) * dx
+            Y = f.y0 + (max(j - m, 0) + 0.5 + cp.arange(blk.shape[0], dtype=cp.float32)[:, None]) * dx
+            own = cp.hypot(X - x, Y - y) / float(rr[k])
+            for d in others:
+                blk = cp.where(cp.hypot(X - d["x"], Y - d["y"]) / d["rmax"] < own, 0.0, blk)
+        wmax = float(blk.max()) if blk.size else 0.0
         if wmax < EF_WIND[0]:
             continue
         # EF0 (29 m/s) damage path width from the resolved ground-relative wind footprint and RMW profile
@@ -1658,8 +1752,8 @@ def find_vortex_tornadoes(f: "PatchRadarFields", env) -> list:
         width_m = min(max(max(d_area, d_prof), max(35.0, 1.5 * dx)), 4200.0)
         found.append({"x": x, "y": y, "s": min(max((wmax - DEBRIS_V0) / (DEBRIS_V1 - DEBRIS_V0), 0.02), 1.0),
                       "ve": None, "vrot": float(vt[k]), "vt": float(vt[k]), "rmax": float(rr[k]), "wmax": wmax,
-                      "width": round(width_m, 1)})
-    ok = getattr(env, "tornado_forced", None)       # storm-start / nudger pushes, hurricane eyewalls
+                      "width": round(width_m, 1), "anti": anti})
+    ok = getattr(env, "tornado_forced", None)       # hurricane eyewalls (and storm-start pushes, if asked for)
     return [d for d in _merge_tornadoes(found, within=max(4.0 * dx, 400.0)) if ok is None or not ok(d["x"], d["y"])]
 
 
@@ -1682,10 +1776,11 @@ def _tornado_allowed(f: "PatchRadarFields", env, d: dict) -> bool:
 
 def _merge_tornadoes(found: list, within: float = 2000.0) -> list:
     """One tornado per circulation: those within ``within`` m of a stronger one join it (a resolved
-    vortex and the TVS of the same circulation; neighbouring patches)."""
+    vortex and the TVS of the same circulation; neighbouring patches).  Two of opposite spins are two."""
     out = []
     for d in sorted(found, key=lambda d: -d["s"]):
-        near = next((o for o in out if math.hypot(o["x"] - d["x"], o["y"] - d["y"]) < within), None)
+        near = next((o for o in out if bool(o.get("anti")) == bool(d.get("anti"))
+                     and math.hypot(o["x"] - d["x"], o["y"] - d["y"]) < within), None)
         if near is None:
             out.append(dict(d))
         elif d["ve"] is not None:
@@ -1739,12 +1834,14 @@ class Tornado:
     wm: float | None = None       # m/s: a resolved one's (find_vortex_tornadoes) peak ground-relative wind now
     width: float = 0.0            # m: current EF0+ damage path width
     pp: float | None = None       # hPa: the lowest surface pressure perturbation at it now (_pp_min)
+    anti: bool = False            # it spins the other way: anticyclonic (find_vortex_tornadoes)
 
     @classmethod
     def grown(cls, d: dict) -> "Tornado":
         """A tornado found once, its debris and winds fully grown (fields built alone)."""
         return cls(d["x"], d["y"], s=d["s"], ve=d["ve"], a=d["s"], g=1.0, aw=1.0, seen=TORNADO_CONFIRM,
-                   vrot=d.get("vrot") or 0.0, wm=d.get("wmax"), width=float(d.get("width") or 0.0), pp=d.get("pp"))
+                   vrot=d.get("vrot") or 0.0, wm=d.get("wmax"), width=float(d.get("width") or 0.0), pp=d.get("pp"),
+                   anti=bool(d.get("anti")))
 
 
 class TornadoTracker:
@@ -1768,7 +1865,8 @@ class TornadoTracker:
             c.x += c.vx * dt
             c.y += c.vy * dt
         pairs = sorted((math.hypot(c.x - d["x"], c.y - d["y"]), ci, di)
-                       for ci, c in enumerate(self.items) for di, d in enumerate(found))
+                       for ci, c in enumerate(self.items) for di, d in enumerate(found)
+                       if c.anti == bool(d.get("anti")))         # (a tornado never turns round)
         reach = TRACK_REACH + 30.0 * dt
         used_c, used_d = set(), set()
         for dist, ci, di in pairs:
@@ -1816,7 +1914,7 @@ class TornadoTracker:
             if di not in used_d:
                 self.items.append(Tornado(d["x"], d["y"], s=d["s"], ve=d["ve"], a=d["s"], vrot=d.get("vrot") or 0.0,
                                           id=self._next, wm=d.get("wmax"), width=float(d.get("width") or 0.0),
-                                          pp=d.get("pp")))
+                                          pp=d.get("pp"), anti=bool(d.get("anti"))))
                 self._next += 1
         self.items = [c for c in self.items if c.found or c.g > 0.0 or c.aw > 0.01 or c.ej > 0.01]
         # what the radar sees: confirmed tornadoes, and the debris and winds of lost ones dying away
@@ -2335,8 +2433,7 @@ def _finish_kernel():
 
 
 def _fast_sample() -> bool:
-    import cupy as cp
-    return FAST_SAMPLE and not getattr(cp, "__cpu_backend__", False)
+    return FAST_SAMPLE and _gpu_kernels()
 
 
 def _clear_air_outside(acc, radar: Radar, cut: Cut, proj, az0_deg: float, wind) -> None:
@@ -2474,6 +2571,15 @@ _CONTAM_K = None
 FAST_CONTAM = True               # add_contamination's layer in one GPU kernel (False: the array operations it stands for)
 
 
+def _contam_fixed() -> str:
+    """Two of _contam_kernel's numbers, the same in every sweep, as text for Metal's CuPy stand-in: it takes 32 parameters
+    and the kernel has 34.  CUDA gets them as parameters ("" here)."""
+    import cupy as cp
+    if not getattr(cp, "__metal_backend__", False):
+        return ""
+    return f"#define blend {float(CONTAM['blend'])!r}f\n#define filt {float(CLUTTER_FILTERED)!r}f\n"
+
+
 def _contam_kernel():
     """add_contamination's per-gate arithmetic in one GPU kernel.  As array operations it was a few hundred launches a
     sweep, and queuing them took far longer than the GPU's work: the same operations in the same order, each rounded
@@ -2481,11 +2587,12 @@ def _contam_kernel():
     global _CONTAM_K
     import cupy as cp
     if _CONTAM_K is None:
+        fixed = _contam_fixed()
         _CONTAM_K = cp.ElementwiseKernel(
             "float32 r, float32 lk, float32 env, float32 th, float32 rc, float32 sa, float32 ca, float32 bird, "
             "float32 cross, int64 gi, int64 gj, float32 air, float32 tdb, bool tin, int64 scan, int64 base, "
-            "float32 rad, float32 core, float32 cden, float32 cscale, float32 blend, float32 cmin, float32 cspan, "
-            "float32 ndb, float32 gcoff, bool low, float32 filt",
+            "float32 rad, float32 core, float32 cden, float32 cscale, " + ("" if fixed else "float32 blend, ") +
+            "float32 cmin, float32 cspan, float32 ndb, float32 gcoff, bool low" + ("" if fixed else ", float32 filt"),
             "float32 ref, bool has, float32 vel, float32 sw, float32 zdr, float32 rho, bool contam",
             """
             const float x = M(r, sa), y = M(r, ca);
@@ -2533,7 +2640,7 @@ def _contam_kernel():
                 has = true;
             }
             """,
-            "arht_contam", preamble="""
+            "arht_contam", preamble=fixed + """
             #define A(a, b) __fadd_rn((a), (b))
             #define S(a, b) __fsub_rn((a), (b))
             #define M(a, b) __fmul_rn((a), (b))
@@ -2651,13 +2758,14 @@ def add_contamination(radar: Radar, cut: Cut, data: dict, t: float, drift=(0.0, 
     cross = cp.sin(az - wdir) ** 2
     rc = cp.clip(r / core, 0.0, 1.0)
     moments = [ref, data["VEL"], data["SW"], data["ZDR"], data["RHO"], air]
-    if FAST_CONTAM and not getattr(cp, "__cpu_backend__", False) and all(a.dtype == cp.float32 for a in moments):
+    if FAST_CONTAM and _gpu_kernels() and all(a.dtype == cp.float32 for a in moments):
         contam = cp.zeros(has.shape, dtype=bool)
         tdb, tin = town if town is not None else (cp.float32(-99.0), False)
         cut_ = [a[:, :keep] for a in moments[:5]]
+        text = bool(_contam_fixed())
         _contam_kernel()(r, lk, env, th, rc, cp.sin(az), cp.cos(az), bird, cross, gi, gj, air, tdb, tin, scan, base,
-                         rad, core, c["core_den"], c["scale"], c["blend"], c["min"], c["max"] - c["min"],
-                         5.0 * night, (1.0 - cw) * 30.0, cw > 0, CLUTTER_FILTERED,
+                         rad, core, c["core_den"], c["scale"], *(() if text else (c["blend"],)), c["min"], c["max"] - c["min"],
+                         5.0 * night, (1.0 - cw) * 30.0, cw > 0, *(() if text else (CLUTTER_FILTERED,)),
                          cut_[0], has[:, :keep], *cut_[1:], contam[:, :keep])
         data["_has"] = has
         data["_contam"] = contam
@@ -3003,8 +3111,7 @@ def _noise_kernels():
 
 
 def _fast_moments(data: dict) -> bool:
-    import cupy as cp
-    return (FAST_NOISE and not getattr(cp, "__cpu_backend__", False)
+    return (FAST_NOISE and _gpu_kernels()
             and all(data[m].dtype == np.float32 for m in ("REF", "VEL", "SW", "ZDR", "RHO", "PHI")))
 
 
@@ -3027,7 +3134,7 @@ def _fast_noise(radar: Radar, cut: Cut, data: dict, seed: int) -> None:
     sens, near = floor
     k = min(max(radar.dwell_factor, 0.5), 9.0) ** 0.25 * (1.0 if cut.super_res else 1.0 / math.sqrt(2.0))
     # uniform numbers without the pass that turns 1 into 0 (the kernels do it)
-    uniform = getattr(rs, "_random_sample_raw", rs.random_sample)
+    uniform = getattr(rs, "_random_sample_raw", None) or (lambda n, dtype: rs.random_sample(n, dtype=dtype))
     draw = lambda kinds: [rs.standard_normal(shape, dtype=cp.float32) if c == "n" else uniform(shape, cp.float32)
                           for c in kinds]
     s, vn = NOISE_HIGH_SNR, cut.nyquist

@@ -246,6 +246,14 @@ def _smooth_coarse(a, sigma, k=4):
     return _sample(c, FX, FY)
 
 
+def _like(a, x):
+    """``x`` (numpy) where ``a`` lives: on the device for a cupy array."""
+    if isinstance(a, np.ndarray):
+        return x
+    import cupy as cp
+    return cp.asarray(x)
+
+
 class _Bilinear:
     """Bilinear interpolation at fixed fractional indices, precomputed (periodic or clamped)."""
 
@@ -495,14 +503,9 @@ class SynopticWorld:
         self._place(b)
 
     # ------------------------------------------------------------ geometry
-    def _grids(self):
-        q = self.q
-        # the QG domain: the jet axis through the season's jet latitude at the map's longitude
-        xj, yj = self.proj.fwd(self.jet_lat, self.proj.lon0)
-        xc, _ = self.proj.fwd(38.0, -96.0)
-        self.qx0 = float(xc) - 0.5 * q.Lx
-        self.qy0 = float(yj) - 0.5 * q.Ly
-        # the surface grid: the contiguous US with the Gulf, Mexico's plateau and the coastal waters
+    def _surface_box(self) -> tuple:
+        """(x0, x1, y0, y1) m of the surface grid: the contiguous US with the Gulf, Mexico's plateau and the coastal
+        waters, and 1500 km round the map."""
         lat_b = np.concatenate([np.linspace(20.5, 54.0, 60), np.full(60, 54.0), np.linspace(54.0, 20.5, 60),
                                 np.full(60, 20.5)])
         lon_b = np.concatenate([np.full(60, -128.0), np.linspace(-128.0, -63.0, 60), np.full(60, -63.0),
@@ -512,6 +515,16 @@ class SynopticWorld:
         y0, y1 = float(np.min(by)), float(np.max(by))
         x0, y0 = min(x0, -1500e3), min(y0, -1500e3)
         x1, y1 = max(x1, 1500e3), max(y1, 1500e3)
+        return x0, x1, y0, y1
+
+    def _grids(self):
+        q = self.q
+        # the QG domain: the jet axis through the season's jet latitude at the map's longitude
+        xj, yj = self.proj.fwd(self.jet_lat, self.proj.lon0)
+        xc, _ = self.proj.fwd(38.0, -96.0)
+        self.qx0 = float(xc) - 0.5 * q.Lx
+        self.qy0 = float(yj) - 0.5 * q.Ly
+        x0, x1, y0, y1 = self._surface_box()
         self.nx = int(math.ceil((x1 - x0) / DX)) + 1
         self.ny = int(math.ceil((y1 - y0) / DX)) + 1
         self.x0, self.y0 = x0, y0
@@ -1688,7 +1701,20 @@ class SynopticAirMass:
                 "hold": 0.0 * one, "pin": 0.0 * one, "pin_lo": 0.0 * one, "_3d": (thp, qfac, du, dv)}
 
     def fields_3d(self, m: dict, z=None):
-        return m["_3d"]
+        """(theta', vapour factor, du, dv) on levels ``z``: the run's own as they are; another grid's (a tornado zoom's
+        finest nest, nest.VFineEnv) interpolated in height, held beyond the run's lowest and highest level."""
+        zr = np.asarray(self.env.z_h, np.float64)
+        zn = zr if z is None else np.asarray(z, np.float64)
+        if zn.shape == zr.shape and np.allclose(zn, zr):
+            return m["_3d"]
+        k = np.clip(np.searchsorted(zr, zn, side="right") - 1, 0, len(zr) - 2)
+        f = np.clip((zn - zr[k]) / (zr[k + 1] - zr[k]), 0.0, 1.0)
+        out = []
+        for a in m["_3d"]:
+            w = _like(a, f).reshape((-1,) + (1,) * (a.ndim - 1))
+            i = _like(a, k)
+            out.append(a[i] * (1.0 - w) + a[i + 1] * w)
+        return tuple(out)
 
     @staticmethod
     def to_device(m: dict) -> dict:

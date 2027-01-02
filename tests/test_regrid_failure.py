@@ -21,7 +21,7 @@ class Grid:
 
 class FakeNests:
     def __init__(self, eng, *a, parent=None):
-        self.eng, self.parent, self.inner, self.items = eng, parent, None, []
+        self.eng, self.parent, self.inner, self.items, self.owner = eng, parent, None, [], None
 
     def clear(self, why):
         self.items = []
@@ -33,7 +33,7 @@ class FakeNests:
         return (x, y)
 
     def place(self, rect, track):
-        n = N(pin=None, track_id=track, patch=N(to_json=lambda: {"x0": rect[0], "x1": rect[0], "y0": rect[1], "y1": rect[1]},
+        n = N(pin=None, hand=False, track_id=track, patch=N(to_json=lambda: {"x0": rect[0], "x1": rect[0], "y0": rect[1], "y1": rect[1]},
                                                 rect=E.Rect(0, 0, 96, 96), env=N(z_h=[0] * 50)))
         self.items.append(n)
         return n
@@ -63,24 +63,26 @@ class FailedRegrid(unittest.TestCase):
         e.__dict__.update(env=N(grid=Grid()), opt=E.EngineOptions(refine_ratio=3), t=600.0, dt=6.0, patches=[self.patch],
                           events=[], zooms=[], cyc_nests=None, _cell_bytes=1000.0, _nest_mem=1.0, _checkpoint=("kept",))
         e.nests = FakeNests(e)
-        e.nests.place((5e3, 6e3), 3)
+        e.nests.place((5e3, 6e3), 3).hand = True
         e._snapshot_zoom_nests = lambda: [{"dx": 55.0}]
         self.seeds = []
 
-        def zoom(x, y, size, detail, core=False, add=False, snap_km=None, seeds=None):
+        def zoom(x, y, size, detail, core=False, core_dx=10.0, core_km=1.0, add=False, snap_km=None, seeds=None):
             self.seeds = seeds
-            z = N(id=len(e.zooms) + 40, x=x, y=y, detail=detail, core=core or None, size_km=size, out=2.0, clear=lambda: None)
+            z = N(id=len(e.zooms) + 40, x=x, y=y, detail=detail, core=core or None, core_dx=core_dx, core_km=core_km,
+                  size_km=size, out=2.0, clear=lambda: None)
             e.zooms.append(z)
             return z
         e.tornado_box = zoom
-        zoom(1e3, 2e3, 6.0, "ultra")
+        zoom(1e3, 2e3, 6.0, "ultra", core_dx=25.0, core_km=0.8)
         zoom(9e3, 2e3, 6.0, "ultra")
         e.zooms[0].id, e.zooms[1].id = 1, 2
 
     def check_kept(self):
         e = self.e
-        self.assertEqual([(z.id, z.x, z.y) for z in e.zooms], [(1, 1e3, 2e3), (2, 9e3, 2e3)])
-        self.assertEqual([n.track_id for n in e.nests.items], [3])
+        self.assertEqual([(z.id, z.x, z.y, z.core_dx, z.core_km) for z in e.zooms],
+                         [(1, 1e3, 2e3, 25.0, 0.8), (2, 9e3, 2e3, 10.0, 1.0)])
+        self.assertEqual([(n.track_id, n.hand) for n in e.nests.items], [(3, True)])
         self.assertEqual((e.env.grid.dx, e.dt, e.patches, self.patch.state), (1000.0, 6.0, [self.patch], "the run"))
         self.assertEqual(e._checkpoint, ("kept",))
 
@@ -89,6 +91,14 @@ class FailedRegrid(unittest.TestCase):
             self.e.regrid(-2)
         self.assertIsNone(self.half_built[0].state)              # (given back before the nests take their room)
         self.assertEqual(self.seeds, [{"dx": 55.0}])
+        self.check_kept()
+
+    def test_a_hand_nest_beside_a_zooms_own_level(self):
+        zoom = FakeNests(self.e)
+        zoom.owner = self.e.zooms[0]
+        self.e.nests = nest.Siblings([zoom, self.e.nests])
+        with self.assertRaises(MemoryError):
+            self.e.regrid(-2)
         self.check_kept()
 
     def test_refused_before_anything_is_taken_off(self):

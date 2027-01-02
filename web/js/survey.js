@@ -58,7 +58,7 @@ const Survey = (() => {
     $('svTitle').textContent = 'run ' + d.run_id;
     $('svSummary').textContent = d.summary;
     body.innerHTML = d.rows.map(r => `<tr data-i="${r.rank - 1}">
-      <td>${r.rank}</td><td class="l"><b>${esc(r.name)}</b>${r.active ? ' <span class="sv-live">on the ground</span>' : ''}</td>
+      <td>${r.rank}</td><td class="l"><b>${esc(r.name)}</b>${r.spin === 'anticyclonic' ? ' (anticyclonic)' : ''}${r.active ? ' <span class="sv-live">on the ground</span>' : ''}</td>
       <td><span class="sv-ef" style="background:${EF_RGB[r.ef]}">EF${r.ef}</span></td><td>${r.wind_mph} mph</td>
       <td>${r.vrot_kt} kt</td><td>${r.cc == null ? '—' : r.cc.toFixed(2) + (r.tds ? ' TDS' : '')}</td>
       <td class="l">${esc(r.where)}</td><td>${esc(r.start_utc)}</td><td>${r.minutes}</td><td>${r.miles}</td><td>${r.width_yd ? r.width_yd + ' yd' : '—'}</td></tr>`).join('')

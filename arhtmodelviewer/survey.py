@@ -144,7 +144,7 @@ class Survey:
                      if k is not None else "")
             w_yd = width_yards(tor, ef, peak)
             rows.append({
-                "id": tor["id"], "town": town, "where": where, "ef": ef, "wind_mph": wind_mph(ef, peak),
+                "id": tor["id"], "spin": "anticyclonic" if tor.get("anti") else "cyclonic", "town": town, "where": where, "ef": ef, "wind_mph": wind_mph(ef, peak),
                 "vrot_kt": round(kt), "cc": tor.get("cc"), "tds": tds, "model_ef": tor.get("ef"),
                 "model_wind_mph": round(peak * 2.23694),
                 "width_yd": w_yd, "width_m": round(w_yd / 1.0936133),
@@ -192,7 +192,9 @@ class Survey:
     def summary(self) -> str:
         from collections import Counter
         n = Counter(r["ef"] for r in self.rows)
+        anti = sum(r["spin"] == "anticyclonic" for r in self.rows)
         return (f"{len(self.rows)} tornadoes: " + ", ".join(f"{n.get(e, 0)} EF{e}" for e in range(6))
+                + (f" ({anti} anticyclonic)" if anti else "")
                 + (f". Longest track {max(r['miles'] for r in self.rows):.1f} mi, widest {max(r['width_yd'] for r in self.rows)} yd." if self.rows else "."))
 
     def table(self) -> list:
@@ -206,7 +208,7 @@ class Survey:
 
     def csv(self) -> str:
         cols = ["rank", "name", "ef", "wind_mph", "vrot_kt", "cc", "tds", "width_yd", "where", "start_utc", "end_utc", "minutes",
-                "miles", "start_latlon", "end_latlon", "model_ef", "model_wind_mph", "id"]
+                "miles", "start_latlon", "end_latlon", "model_ef", "model_wind_mph", "id", "spin"]
         f = io.StringIO()
         w = csv.DictWriter(f, fieldnames=cols, extrasaction="ignore")
         w.writeheader()
@@ -227,7 +229,7 @@ class Survey:
 
         def desc(r):
             cc = "—" if r["cc"] is None else f"{r['cc']:.2f}" + (" (debris signature)" if r["tds"] else "")
-            items = [("Rank", f"{r['rank']} of {len(self.rows)}"), ("Rating", f"EF{r['ef']}"),
+            items = [("Rank", f"{r['rank']} of {len(self.rows)}"), ("Rating", f"EF{r['ef']}"), ("Spin", r["spin"]),
                      ("Estimated peak wind", f"{r['wind_mph']} mph"), ("Peak Vrot (0.5°)", f"{r['vrot_kt']} kt"),
                      ("Lowest CC", cc), ("Where", r["where"]), ("Start", r["start_utc"]), ("End", r["end_utc"]),
                      ("Duration", f"{r['minutes']:g} min"), ("Path length", f"{r['miles']:g} mi"),
@@ -288,7 +290,7 @@ class Survey:
                "|---|---|---|---|---|---|---|---|---|---|---|"]
         for r in self.rows:
             cc = "—" if r["cc"] is None else f"{r['cc']:.2f}" + (" TDS" if r["tds"] else "")
-            out.append(f"| {r['rank']} | {r['name']} | EF{r['ef']} | {r['wind_mph']} mph | {r['vrot_kt']} kt | {cc} | "
+            out.append(f"| {r['rank']} | {r['name']}{' (anticyclonic)' if r['spin'] == 'anticyclonic' else ''} | EF{r['ef']} | {r['wind_mph']} mph | {r['vrot_kt']} kt | {cc} | "
                        f"{r['where']} | {r['start_utc']} | {r['minutes']:g} | {r['miles']:g} | {r['width_yd']} yd |")
         return "\n".join(out) + "\n"
 

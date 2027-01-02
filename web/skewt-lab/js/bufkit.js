@@ -166,13 +166,13 @@ var Bufkit = (function () {
         var t = a[1], td = a[3], dir = a[5], spd = a[6];
         if (t <= MISSING + 1) continue;
         if (td <= MISSING + 1) td = t - 30;
-        if (dir <= MISSING + 1) dir = 0;
-        if (spd <= MISSING + 1) spd = 0;
+        var gap = Sharppy.noWind(dir, spd);
         levels.push({ p: a[0], t: t, td: Math.min(td, t),
-                      dir: ((dir % 360) + 360) % 360, spd: Math.abs(spd), z: hght });
+                      dir: gap ? null : ((dir % 360) + 360) % 360, spd: gap ? 0 : Math.abs(spd), z: hght });
       }
       if (levels.length < 3) continue;
       levels.sort(function (x, y) { return y.p - x.p; });
+      Sharppy.fillWinds(levels);
       times.push({ time: info.time, levels: levels,
                    elev: isFinite(info.elev) ? info.elev : levels[0].z });
     }

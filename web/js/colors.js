@@ -52,6 +52,12 @@ const DEFAULT_PALETTES = {
     { v: 10, c: [40, 200, 120, 255] }, { v: 20, c: [240, 230, 40, 255] }, { v: 30, c: [245, 140, 30, 255] },
     { v: 45, c: [230, 30, 30, 255] }, { v: 60, c: [250, 120, 240, 255] }, { v: 80, c: [255, 255, 255, 255] },
   ] },
+  // the pressure swath: how low it has been, down to a violent tornado's core
+  pmin: { units: 'hPa', stops: [
+    { v: -130, c: [110, 255, 255, 255] }, { v: -80, c: [110, 255, 255, 255] }, { v: -40, c: [255, 255, 255, 255] },
+    { v: -20, c: [250, 110, 240, 255] }, { v: -10, c: [230, 30, 30, 255] }, { v: -5, c: [245, 140, 30, 255] },
+    { v: -2, c: [240, 220, 60, 220] }, { v: -1, c: [240, 235, 190, 0] },
+  ] },
   uh: { units: 'm2/s2', stops: [
     { v: 0, c: [0, 0, 0, 0] }, { v: 25, c: [90, 90, 120, 140] }, { v: 75, c: [60, 150, 230, 255] },
     { v: 150, c: [60, 220, 90, 255] }, { v: 300, c: [245, 230, 40, 255] }, { v: 500, c: [245, 130, 30, 255] },
@@ -66,6 +72,12 @@ const DEFAULT_PALETTES = {
     { v: -0.03, c: [40, 40, 220, 255] }, { v: -0.01, c: [90, 150, 240, 255] }, { v: -0.002, c: [160, 200, 240, 0] },
     { v: 0.002, c: [240, 200, 160, 0] }, { v: 0.01, c: [245, 150, 60, 255] }, { v: 0.03, c: [230, 30, 30, 255] },
     { v: 0.06, c: [255, 120, 255, 255] }, { v: 0.1, c: [255, 255, 255, 255] }, { v: 0.25, c: [110, 255, 255, 255] },
+  ] },
+  // the vorticity swath (products.VORT_S): evenly in asinh(value / stretch), so a mesocyclone and a tornado both show
+  vortmax: { units: '1/s', stretch: 0.005, marks: [0, 0.01, 0.03, 0.1, 0.3, 1], stops: [
+    { v: 0.002, c: [240, 200, 160, 0] }, { v: 0.005, c: [240, 190, 90, 170] }, { v: 0.01, c: [245, 150, 60, 255] },
+    { v: 0.03, c: [230, 30, 30, 255] }, { v: 0.1, c: [255, 120, 255, 255] }, { v: 0.3, c: [255, 255, 255, 255] },
+    { v: 1, c: [110, 255, 255, 255] },
   ] },
   conv: { units: '1/s', stops: [
     { v: -0.04, c: [30, 90, 220, 230] }, { v: -0.01, c: [80, 170, 245, 160] }, { v: -0.0015, c: [180, 220, 250, 0] },
@@ -172,7 +184,7 @@ function setOwCustom(hi) {
 // which default palette each product uses
 const PRODUCT_PALETTE = {
   cref: 'dbz', ref1km: 'dbz', reflow: 'dbz', REF: 'dbz', VEL: 'vel', SRV: 'vel', SW: 'sw', ZDR: 'zdr', RHO: 'cc',
-  thp: 'thp', pprime: 'pprime', wmax: 'w', uh25: 'uh', wspd: 'wspd', vort: 'vort', conv: 'conv', rain: 'rain', uhtrack: 'uh', windtrack: 'wspd',
+  thp: 'thp', pprime: 'pprime', wmax: 'w', uh25: 'uh', wspd: 'wspd', vort: 'vort', conv: 'conv', rain: 'rain', uhtrack: 'uh', windtrack: 'wspd', vorttrack: 'vortmax', wtrack: 'w', ptrack: 'pmin',
   ir: 'ir', sst: 'sst', slp: 'slp', vis: 'vis', snow: 'snow', wind10: 'hwind', efswath: 'ef',
   ow: 'ow', ow01: 'ow', ow03: 'ow', ow1km: 'ow', ow3km: 'ow', ow5km: 'ow', owtrack: 'owmin',
 };

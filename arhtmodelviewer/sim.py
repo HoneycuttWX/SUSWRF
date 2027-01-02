@@ -14,6 +14,7 @@ import math
 import os
 import queue
 import random
+import sys
 import threading
 import time
 import traceback
@@ -44,13 +45,14 @@ DEFAULT_SETTINGS = {
     "sounding": {"file": "data/soundings/OUN 1999-05-03 2350Z classic Plains outbreak.txt"},
     "grid": "1km",
     # real ground friction: bulk drag on the lowest level over the land cover's own roughness (forest,
-    # towns, crops, grass, water: landcover.Z0; "roughness": "uniform" uses z0 everywhere); no Coriolis
+    # towns, crops, grass, water: friction.Z0, averaged over each cell from a 10 m map; "roughness": "landcover1km" the
+    # nearest pixel of the 1 km map, as before (landcover.Z0), "uniform" z0 everywhere); no Coriolis
     # ArWen's best suite, Thompson + YSU + MM5 + Noah + RRTMG (the user's default, 2026-11-01; was the built-in core
     # with Thompson aerosol-aware); without its Thompson tables or on the CPU backend a run takes the built-in core
     # Coriolis on and the steady environment on (the user's defaults, 2026-11-03)
     "physics": {"coriolis": True, "surface_drag": True, "roughness": "landcover", "z0": 0.1, "mp_physics": 28,
                 "suite": "thompson-mp8-ysu-mm5-noah-rrtmg-legacy-v1", "les": False, "weno_scalars": False, "soil_moisture": 0.25,
-                "vegetation": 50.0},
+                "vegetation": 50.0, "rain_evap": microtweaks.RAIN_EVAP},   # x Thompson's rain evaporation (1 = WRF's own)
     "map": {"lat0": 35.2, "lon0": -97.6},
     "start_time": "1999-05-03T21:30:00Z",
     "speed_limit": 0.0,
@@ -66,7 +68,7 @@ DEFAULT_SETTINGS = {
     # storm-following refinement nests (nest.py): up to "max" grids "ratio" x finer (2-4; 0 = none), "size_km"
     # a side, each on one of the strongest storms, two-way (the parent carries what the nest resolves)
     # "inner_ratio": a second level inside each nest, "inner_km" a side, on its low-level mesocyclone (UH03)
-    "refine": {"ratio": 0, "size_km": 40.0, "max": 2, "inner_ratio": 0, "inner_km": 16.0},
+    "refine": {"ratio": 0, "size_km": 40.0, "max": 1, "inner_ratio": 0, "inner_km": 16.0},
     # large-scale ascent during the run (largescale.py): peak w_cms cm/s at half of top_km, 0 = none; single-sounding
     # runs only (the synoptic / ERA5 / HRRR weather brings its own)
     "large_scale": {"w_cms": 0.0, "top_km": 10.0},
@@ -87,7 +89,7 @@ DEFAULT_SETTINGS = {
     # rates -- each started as a cluster of updraft pushes; ArWen, with the microphysics and
     # physics chosen in Setup, decides what becomes of them
     # every storm that starts on its own (warm sector, fronts, initiation areas) gets its own size,
-    # push and motion, satellite towers ("towers") and 0-3 later cells sent into it ("mergers");
+    # push and motion; with the outbreak on, also satellite towers ("towers") and 0-3 later cells sent into it ("mergers");
     # "texture" scales the open warm sector's small variations (boundaries.WarmSectorTexture, 0 = none)
     "auto_storms": {"on": False, "rate": 1.2, "area_km": 400.0, "start_min": 15.0, "end_min": 270.0,
                     "push": 10.0, "radius_km": 12.0, "towers": True, "mergers": True, "texture": 1.0},
@@ -116,7 +118,8 @@ DEFAULT_SETTINGS = {
     # everywhere, or 0 for the land cover's
     "fire": {"on": False, "curing": 95.0, "heat": True, "spotting": True, "crown": False, "fuel": 0, "ignitions": []},
     # overlap_nests: a level's nests stepped together on the GPU, each on its own CUDA stream (nest.py, experimental)
-    "engine": {"steady_environment": True, "overlap_nests": False},
+    # push_tornadoes: tornadoes are counted in the air a storm start still pushes too (False: only once it has ended)
+    "engine": {"steady_environment": True, "overlap_nests": False, "push_tornadoes": True},
     # auto tornado zoom (_auto_zoom_step): off; when on, a tornado zoom of ``detail`` (a box size_km a side, or the
     # detail's usual box; the vortex core as core / core_dx / core_km) goes by itself onto a storm whose tornadogenesis
     # looks imminent, and is taken off again once its rotation has been gone release_min minutes
@@ -140,7 +143,9 @@ DEFAULT_SETTINGS = {
     # instead of 72 % (75 %) -- but only while this PC's own chase page is not open; with it open, balanced as before
     "gpu": {"max": True},
     "auto_zoom": {"on": False, "detail": "ultra", "size_km": None, "core": False, "core_dx": None, "core_km": 0.8,
-                  "sensitivity": "normal", "release_min": 8.0, "max": 1, "build": True, "build_from": "medium"},
+                  "sensitivity": "normal", "release_min": 8.0, "max": 1, "build": True, "build_from": "medium",
+                  # every tornado zoom: may it lock onto anticyclonic tornadoes too; the most vortex cores in one (1-3)
+                  "anti": False, "core_max": 1},
     # a chase replay (chaserec.py): the run saved for chase mode as it goes -- every grid every ``every`` s of model
     # time, the tornado zoom's every ``fine_every`` s -- to be driven afterwards at any speed with no model running.
     # The run itself is then never paced to the wall clock (no real-time chase, no speed cap): it takes as long as
@@ -173,6 +178,9 @@ _DEBUG_OOM_AT = (sorted(float(v) for v in __import__("os").environ["ARHTMODELVIE
 
 
 def _debug_gpu_fault():
+    if "arhtmodelviewer.metal.rt" in sys.modules:           # (a Mac: as if the GPU had given up, told to another thread)
+        sys.modules["arhtmodelviewer.metal.rt"].GAVE_UP = "the GPU gave up on a batch of kernels: a test"
+        return
     import cupy as cp
     k = cp.RawKernel('extern "C" __global__ void bad(float* p) { p[(long long)1 << 40] = 1.0f; }', "bad")
     a = cp.zeros(1, cp.float32)
@@ -264,6 +272,15 @@ AZ_MIN_FRAC = 0.7
 AZ_LEVEL = 0.4             # the parabola's rate now at least this x the line's (not levelling off)
 AZ_FAIL = 900.0            # s: a zoom of its own on a storm that has made no tornado by then comes off
 AZ_ONTO = 3000.0           # m: a zoom of its own without a vortex this far off its storm's rotation is put back on it
+# ... and one following a vortex of its own only when that is very weak and going nowhere (Simulation._az_weak): on every
+# search for AZ_WEAK_FOR s in a row under AZ_WEAK_WIND near it, under AZ_WEAK_DP down and not strengthening (its last half
+# no more than AZ_WEAK_RISE x its first), no tornado by it, and its storm's own rotation AZ_ONTO or more off and at least
+# AZ_WEAK_BETTER x as strong on the same grid.  One look otherwise starts the time again
+AZ_WEAK_FOR = 300.0
+AZ_WEAK_WIND = 20.0        # m/s (EF0 starts at 29)
+AZ_WEAK_DP = 1.0           # hPa
+AZ_WEAK_RISE = 1.1
+AZ_WEAK_BETTER = 1.5
 AZ_KEEP_NEAR = 10000.0     # m: its storm's rotation within this of it keeps it (it was any storm's within 18 km)
 AZ_GONE = 180.0            # s: its storm gone from the warnings' looks this long (and no storm track near), it comes off
 AZ_TOR_NEAR = 8000.0       # m: a tornado the radar finds this near a zoom is in it (Simulation._zoom_tornado)
@@ -277,6 +294,7 @@ AZ_TWIN_REACH = 12000.0
 AZ_TWIN_BOX = 1.75
 AZ_TWIN_MARGIN = 1500.0
 AZ_TWIN_MATCH = 3000.0     # m a vortex may move between looks and still be the same one
+AZ_ANTI_AGE = (30.0, 150.0)  # s ago an anticyclonic vortex must have been seen before (_az_anti)
 AZ_TOR_HOLD = 240.0        # s a zoom still counts as on a tornado after one was last seen in it
 AZ_OWN_DP = 3.0            # hPa its vortex must be down, with EF0 winds and the vortex core's spin, on its own grid
 AZ_LEAD = {"low": 120.0, "normal": 240.0, "high": 420.0}   # s before genesis
@@ -394,6 +412,8 @@ def gpu_fault(exc: BaseException) -> bool:
     address, launch failure, ...), as opposed to running out of memory."""
     name = type(exc).__name__
     text = str(exc)
+    if name == "MetalError":                # (a Mac's GPU: whatever stopped it, the processor can go on)
+        return True
     if (name not in ("CUDARuntimeError", "CUDADriverError") and "cudaError" not in text
             and "CUDA_ERROR" not in text):
         return False
@@ -412,12 +432,14 @@ def restart_after_gpu_fault(sim, exc: BaseException) -> None:
     except OSError:
         pass
     if os.environ.get("ARHTMODELVIEWER_SUPERVISED") == "1":
-        sim.error = (f"GPU error: {text}. The GPU engine is restarting (a few seconds); "
+        how = ("SUS-WRF is restarting with the model on the processor, which is slower" if type(exc).__name__ == "MetalError"
+               else "The GPU engine is restarting")
+        sim.error = (f"GPU error: {text}. {how} (a few seconds); "
                      f"start the run again. Level II files written so far are kept.\n" + (sim.error or ""))
         threading.Timer(3.0, os._exit, args=(RESTART_CODE,)).start()
     else:
         sim.error = (f"GPU error: {text}. Restart SUS-WRF to use the GPU again "
-                     f"(close the window and start Atmos-WRF.cmd).\n" + (sim.error or ""))
+                     f"(close the window and start {'Atmos-WRF-Mac.command' if sys.platform == 'darwin' else 'Atmos-WRF.cmd'}).\n" + (sim.error or ""))
 
 
 def free_gpu() -> None:
@@ -609,6 +631,8 @@ class Frame:
     products: dict               # name -> compressed payload
     radars: dict = field(default_factory=dict)   # icao -> {moment: compressed payload}
     size: int = 0
+    nests: list = field(default_factory=list)    # where they were (Nests.to_json), for the page's outlines
+    zooms: list = field(default_factory=list)    # and the tornado zooms (_frame_zooms)
 
 
 class _RunStopped(Exception):
@@ -643,12 +667,16 @@ class Simulation:
         self.boundaries: list[Boundary] = []
         self.pockets = None                     # pockets.SoundingPockets: more soundings eased into the run's
         self.lows = []
-        self.tracks = products.TrackStore()
         from .efswath import EFSwath
         self.efswath = EFSwath()                 # the tornadoes' EF swath on the fine grids (efswath.py)
         from . import okubo
         self.owswath = okubo.MinSwath()         # the run-min Okubo-Weiss of every grid (okubo.py)
-        self.swath_version = 0                  # swath updates so far (the placefile's image URL)
+        from .rain import RainTotal
+        self.rain = RainTotal()                 # the rain fallen on the ground, whichever grids were there (rain.py)
+        from . import swaths
+        self.tracks = {name: swaths.MaxSwath(name) for name in swaths.NAMES}    # the run-max swaths (swaths.py)
+        self.tracks["ptrack"].quiet = lambda: swaths.pulses(self.engine.starts, self.engine.t, self.engine.dt)
+        self.swath_tiles = (0, {})              # (version, {name: tiles}) of the newest map frame, for the placefiles
         self._next_swath = 0.0
         self.uh_peaks: list[dict] = []          # each new run-max 2-5 km UH: value, t, x, y
         if s.get("seed") is None:
@@ -694,6 +722,7 @@ class Simulation:
         self._model0 = 0.0              # the run loop's pacing clock: model0 + wall seconds x the speed cap
         self._disp = None               # (wall, model t) last shown: the display clock never runs past the speed cap
         self._disp_lock = threading.Lock()
+        self._held = None               # the model time shown while the run is paused (_run), None otherwise
         self.wall_start = time.perf_counter()
         self._az_seen = None            # the warnings' look last read
         self._az_status = ""
@@ -798,8 +827,7 @@ class Simulation:
         from . import backend as _backend
         if _backend.note():
             self.notes.append(_backend.note())
-        if microtweaks.describe():
-            self.notes.append(microtweaks.describe())
+        microtweaks.set_scale(ph.get("rain_evap"))
         if self._heating_skipped:
             self.notes.append("the sounding's Surface heating is not used: the physics suite's land surface heats the "
                               "ground itself as the run goes (turn on the steady environment to keep the pre-heating "
@@ -842,11 +870,13 @@ class Simulation:
             follow, motion = False, (0.0, 0.0)
         self.ground_fixed = False                # a physics suite holds the grid to the ground
         self._domain_motion = None
+        mp = phys.mp_physics
         if phys.suite:
             from .environment import physics_suites
             suite = next((x for x in physics_suites() if x["id"] == phys.suite), None)
             if suite is None:
                 raise ValueError(f"unknown ArWen physics suite {phys.suite!r}")
+            mp = suite["mp_physics"]
             if suite["surface"] and (motion[0] or motion[1]):
                 # the domain moves with it instead (Engine.domain_motion), or follows its storms (None)
                 self._domain_motion = None if follow else motion
@@ -856,6 +886,8 @@ class Simulation:
                 follow = False
                 self.ground_fixed = True
                 self.notes.append("the grid is fixed to the ground: the suite's surface layer needs ground-relative winds")
+        if microtweaks.describe(mp):
+            self.notes.append(microtweaks.describe(mp))
         tr = s.get("terrain") or {}
         self.terrain_on = bool(tr.get("on"))
         if self.terrain_on and (hc.get("on") or self._syn_cfg().get("on")):
@@ -946,7 +978,7 @@ class Simulation:
             persistence=float(s.get("persistence", 0.0)), fixed_km=fixed_km, fixed_km_y=fixed_km_y, max_km=max_km,
             domain_shape=None if hc.get("on") else shape,
             refine_ratio=self._refine_ratio(grid), refine_km=float((s.get("refine") or {}).get("size_km") or 40.0),
-            refine_max=max(1, int((s.get("refine") or {}).get("max") or 2)),
+            refine_max=max(1, int((s.get("refine") or {}).get("max") or 1)),
             storm_patches=bool(dom.get("storm_patches", True)),
             # (a hurricane's domain keeps its one patch on its cyclone)
             fixed_window=not (hc.get("on") or wc.get("on") or lone_fire),
@@ -957,6 +989,9 @@ class Simulation:
         self.engine.substep_cb = self._ow_add        # the nests' winds into the Okubo-Weiss swath, every sub-step
         self.engine.yield_cb = self._yield_lock      # the page's requests in between the nests' sub-steps
         self.engine.yield_wanted = self._yield_wanted  # (and whether there are any: the overlapped zooms wait for it)
+        self.engine.zoom_tornadoes = self._zoom_tornadoes
+        self.engine.core_most = lambda: int((self.settings.get("auto_zoom") or {}).get("core_max") or 1)
+        self.engine.auto_zooms = lambda: self._az_zooms   # (which zooms are the auto zoom's: Engine._merge_zooms)
         self.engine.overlap_nests = bool((s.get("engine") or {}).get("overlap_nests", False))
         if auto_note:
             self.engine.note("speed", auto_note)
@@ -1055,45 +1090,91 @@ class Simulation:
     MP_FALLBACK = 9
 
     def _suite(self, ph: dict):
-        """The physics suite to run, or None for the built-in core: a suite with Thompson needs its tables, and
-        suites are untested on the CPU backend -- without either, the run takes the built-in core (the
-        land-cover friction and Thompson-aerosol, or Milbrandt-Yau without tables) and says so."""
+        """The physics suite to run, or None for the built-in core: a suite with Thompson needs its tables, one with
+        CAM radiation those of CAM, and suites are untested on the CPU backend of Windows and Linux -- without either,
+        the run takes the built-in core (the land-cover friction and Thompson-aerosol, or Milbrandt-Yau without tables)
+        and says so.  A Mac runs them all but TEMPO's.  ``ARHTMODELVIEWER_TEST_SUITES=1`` lets every one through, to test it."""
         sid = ph.get("suite") or None
         if not sid:
             return None
         from . import backend
-        from .environment import physics_suites
+        from .environment import MP_NOT_ON_MAC, physics_suites
         suite = next((x for x in physics_suites() if x["id"] == sid), None)
         why = None
-        if backend.is_cpu():
+        mac = sys.platform == "darwin"
+        if backend.is_cpu() and not mac and not self._test_suites():
             why = "physics suites are not tested on the CPU backend"
+        elif mac and suite is not None and suite["mp_physics"] in MP_NOT_ON_MAC and not self._test_suites():
+            why = "its microphysics is not available on a Mac"
+        elif mac and "cam3" in sid and not self._cam_tables():
+            why = "the tables of CAM radiation are not installed (python -m arhtmodelviewer.cam3_mac gets them)"
         elif suite is not None and suite["mp_physics"] in (8, 28) and not self._thompson_tables():
-            why = "its Thompson lookup tables are not installed (run Setup.cmd again)"
+            why = f"its Thompson lookup tables are not installed ({self._get_tables()})"
         if why:
             self.notes.append(f"physics suite {suite['label'] if suite else sid} not used: {why}; "
                               "this run uses the built-in core")
             return None
+        if backend.plain_paths():
+            from .cpu import hostlib
+            hostlib.whole_fields()
         return sid
+
+    @staticmethod
+    def _test_suites() -> bool:
+        return os.environ.get("ARHTMODELVIEWER_TEST_SUITES", "") not in ("", "0")
+
+    @staticmethod
+    def _get_tables() -> str:
+        return ("python -m arhtmodelviewer.maketables makes them" if sys.platform == "darwin" else "run Setup.cmd again")
 
     @staticmethod
     def _thompson_tables() -> bool:
         root = Path(os.environ.get("GPUWM_THOMPSON_TABLE_ROOT", ""))
         return root.is_dir() and any(root.iterdir())
 
+    @staticmethod
+    def _cam_tables() -> bool:
+        from .cam3_mac import missing
+        return not missing()
+
     def _microphysics(self, ph: dict) -> int:
         mp = int(ph.get("mp_physics", 28) or 28)
         if mp in (8, 28):
             if not self._thompson_tables():
-                self.notes.append("Thompson's lookup tables are not installed (run Setup.cmd again): "
-                                  "this run uses Milbrandt-Yau 2-moment instead")
+                self.notes.append(f"Thompson's lookup tables are not installed ({self._get_tables()}): "
+                                  "this run uses Milbrandt-Yau Double-moment 7-class instead")
                 return self.MP_FALLBACK
+        from . import backend
+        from .environment import MICROPHYSICS, MP_NOT_ON_METAL, mp_not_on_this_mac
+        if mp in MP_NOT_ON_METAL and backend.on_metal():
+            self.notes.append(f"{MICROPHYSICS[mp]} microphysics cannot run on a Mac's GPU: its main part runs on the processor")
+        if sys.platform == "darwin" and mp in mp_not_on_this_mac() and not self._test_suites():
+            self.notes.append(f"{MICROPHYSICS[mp]} microphysics is not available on a Mac: "
+                              "this run uses Milbrandt-Yau Double-moment 7-class instead")
+            return self.MP_FALLBACK
+        if mp == 38 and sys.platform == "darwin" and not self._hail_tables():
+            self.notes.append("the lookup tables of Thompson Hail/Graupel/Aerosol could not be made (python -m arhtmodelviewer.maketables --hail "
+                              "says why): this run uses Milbrandt-Yau Double-moment 7-class instead")
+            return self.MP_FALLBACK
         return mp
+
+    def _hail_tables(self) -> bool:
+        """Whether a Mac has the tables of mp_physics 38, made here the first time: a minute, 675 MB beside the classic set, which it needs too."""
+        import subprocess
+        hail = Path(os.environ.get("GPUWM_THOMPSON_HAIL_TABLE_ROOT", "")) / "qr_acr_qg_mp38V1.dat"
+        for there, how in ((self._thompson_tables, []), (hail.is_file, ["--hail"])):
+            if not there():
+                log.info("making the lookup tables of Thompson's microphysics %s: about a minute, once", " ".join(how))
+                done = subprocess.run([sys.executable, "-m", "arhtmodelviewer.maketables", *how], cwd=PROJECT, env={**os.environ, "ARHTMODELVIEWER_BACKEND": "cpu"})
+                if done.returncode or not there():
+                    return False
+        return True
 
     def _tornado_near(self, x: float, y: float) -> bool:
         """Is a tornado followed at the last radar refresh (and found then) within reach of (x, y): its
         circulation found again keeps being a tornado though its outflow dips under radar.TORNADO_COLD."""
         reach = rd.TRACK_REACH + 2000.0
-        return any(c.found and math.hypot(c.x - x, c.y - y) <= reach for c in self.tornadoes.items)
+        return any(c.found and not c.anti and math.hypot(c.x - x, c.y - y) <= reach for c in self.tornadoes.items)
 
     def _refine_ratio(self, grid) -> int:
         """The nests' ratio (0: none): 2-4, and no nest finer than 100 m (the finest grid the model is set up for)."""
@@ -1176,7 +1257,8 @@ class Simulation:
         return min(max(w, STORM_W_FLOOR), 12.0) / 12.0
 
     def _tornado_forced(self, x: float, y: float) -> bool:
-        """Is the air at (x, y) not the model's own: a storm-start push still forcing it, or a hurricane's eyewall
+        """Is the air at (x, y) not the model's own: a hurricane's eyewall, or (with the engine setting
+        "push_tornadoes" off; it is on by default) a storm-start push still forcing it
         (its spin and small vortices read as tornadoes but are the hurricane's winds; rainband tornadoes farther out
         stay possible).  The only test a grid that resolves its tornadoes keeps (radar.find_vortex_tornadoes)."""
         eng = self.engine
@@ -1186,6 +1268,8 @@ class Simulation:
             if c["active"] and math.hypot(x - c["x"], y - c["y"]) < max(EYEWALL_NO_TORNADO,
                                                                        4.0 * min(c.get("rmw") or 0.0, 60000.0)):
                 return True
+        if (self.settings.get("engine") or {}).get("push_tornadoes", True):
+            return False
         t = eng.t
         for s in eng.starts:
             if s.kind in ("nudge", "tendency") and s.t0 <= t <= s.t1:
@@ -1221,7 +1305,19 @@ class Simulation:
         """Ground friction over the land cover: each column's roughness from what is under it, and the
         reference column's drag from the region's (200 km around the map centre) mean coefficient."""
         env, lc = self.env, self.env.landcover
-        if not env.cd or lc is None or (ph.get("roughness") or "landcover") != "landcover":
+        kind = ph.get("roughness") or "landcover"
+        if not env.cd or kind not in ("landcover", "landcover1km"):
+            return
+        if kind == "landcover":
+            # the 10 m land cover, each cell the mean drag of what is in it (friction.py); the 1 km map where it cannot be had
+            from .friction import Ground
+            g = Ground(self.proj.inv)
+            if g.open():
+                env.roughness, self._ground = g, g
+                env.cd = g.region_cd(drag=env.drag_coefficient)
+                return
+            self.notes.append("the 10 m land cover could not be fetched: ground friction from the 1 km map for this run")
+        if lc is None:
             return
         env.roughness = lambda X, Y: lc.roughness(*self.proj.inv(X, Y))
         g = np.linspace(-100e3, 100e3, 41)
@@ -1240,7 +1336,8 @@ class Simulation:
         if not env.cd:
             ground = "free-slip ground"
         elif getattr(env, "roughness", None) is not None:
-            ground = f"ground friction over the land cover (mean Cd {env.cd:.4f})"
+            ground = (f"ground friction over the {'10 m' if getattr(self, '_ground', None) is not None else '1 km'} land cover "
+                      f"(mean Cd {env.cd:.4f})")
         else:
             ground = f"ground friction (z0 {env.physics.z0:g} m, Cd {env.cd:.4f})"
         return f"built-in core: {mp}, 1.5-order TKE, {ground}"
@@ -1263,6 +1360,8 @@ class Simulation:
         elif name == "remove_radar":
             icao = str(kw.get("icao", "")).upper()
             self.radars = [r for r in self.radars if r.icao != icao]
+            if self.display_radar == icao:
+                self.display_radar = self.radars[-1].icao if self.radars else None
             self.settings["radars"] = [r for r in self.settings.get("radars", []) if r.get("icao", "").upper() != icao]
         elif name == "add_zone":
             self._add_zone(kw)
@@ -1327,15 +1426,27 @@ class Simulation:
             self._frame_now = True
             self._time_left = 6
         elif name == "tornado_core":
-            zs = self.engine.zooms
-            z = next((q for q in zs if q.id == int(kw["id"])), None) if kw.get("id") is not None else (zs[0] if zs else None)
-            if z is None:
+            # every zoom's (each goes onto its own zoom's vortex while that is EF0 or stronger), or that of zoom ``id``
+            zs = [q for q in self.engine.zooms if kw.get("id") is None or q.id == int(kw["id"])]
+            if not zs:
                 raise ValueError("no tornado zoom for a vortex core")
-            if kw.get("on"):                  # one vortex core at a time: off the other zooms first
-                for q in zs:
-                    if q is not z and q.core is not None:
-                        q._core_remove("moved to another zoom")
-            z.set_core(bool(kw.get("on")), kw.get("dx"), kw.get("km"))
+            no = []
+            for z in zs:
+                z.core_hand = kw.get("id") is not None      # (one zoom's own: the auto zoom leaves it so)
+                if z.core_hand and kw.get("max") is not None:
+                    z.core_max = min(3, max(1, int(kw["max"])))
+                elif not z.core_hand:
+                    z.core_max = None
+                if kw.get("on") is None:                     # (only how many)
+                    continue
+                try:
+                    z.set_core(bool(kw.get("on")), kw.get("dx"), kw.get("km"))
+                except ValueError as exc:     # (too coarse for this zoom, or no room: the others still have theirs)
+                    no.append((z, exc))
+            if len(no) == len(zs):
+                raise no[0][1]
+            for z, exc in no:
+                self.engine.note("nest", f"tornado zoom #{z.id}: vortex core not changed: {exc}")
             self._frame_now = True
         elif name == "cyclone_nest":
             self._cyclone_nests_set(kw)
@@ -1426,6 +1537,8 @@ class Simulation:
             self.settings.setdefault("domain", {})["storm_patches"] = on
             self.engine.note("patch", "storm-sized patches " + ("on: only living storms hold space, patches split "
                                       "when their storms part, trimmed sooner" if on else "off: patches as before"))
+        elif name == "push_tornadoes":
+            self.settings["engine"] = dict(self.settings.get("engine") or {}, push_tornadoes=bool(kw.get("on")))
         elif name == "overlap_nests":
             on = bool(kw.get("on"))
             self.engine.overlap_nests = on
@@ -1434,8 +1547,12 @@ class Simulation:
                                      f"{'stepped together, each on its own CUDA stream' if on else 'stepped one after another'}")
         elif name == "auto_zoom":
             az = dict(self.settings.get("auto_zoom") or DEFAULT_SETTINGS["auto_zoom"])
+            was_most = int(az.get("core_max") or 1)
             az.update({k: v for k, v in kw.items() if k in DEFAULT_SETTINGS["auto_zoom"]})
             self.settings["auto_zoom"] = az
+            if kw.get("core_max") is not None and int(kw["core_max"]) != was_most:
+                for z in self.engine.zooms:       # (changed for all of them: no zoom's own number any more)
+                    z.core_max = None
             if kw.get("max") is not None:
                 self._az_user_max = int(kw["max"] or 1)
             self.engine.note("nest", f"auto tornado zoom {'on' if az.get('on') else 'off'}"
@@ -1682,8 +1799,7 @@ class Simulation:
         lon = float(kw.get("lon", site["lon"] if site else self.proj.lon0))
         # the old "alias" key (folded velocities, on by default) is ignored: dealiased is the
         # default now, and 2.5-minute volumes
-        # a TDWR (site type 3): C band, its own scans; its velocities folded at its low Nyquist by default,
-        # as real TDWR data comes
+        # a TDWR (site type 3): C band, its own scans; dealiased too, unless asked for as it really comes
         tdwr = (site is not None and site.get("type") == 3) or kw.get("kind") == "tdwr"
         # an international site (data/radars.csv type 4 = S band, run as a WSR-88D; 5 = C band)
         cband = not tdwr and ((site is not None and site.get("type") == 5) or kw.get("kind") == "cband")
@@ -1693,7 +1809,7 @@ class Simulation:
                      elev_m=float(self.sounding.zsfc) + 20.0,
                      kind="tdwr" if tdwr else "cband" if cband else "legacy" if legacy else "wsr88d",
                      vcp=int(kw.get("vcp", 11 if legacy else 212)), sails=int(kw.get("sails", 1)),
-                     alias=not bool(kw.get("dealias", not tdwr)), volume_s=60.0 * float(kw.get("volume_min", 2.5)),
+                     alias=not bool(kw.get("dealias", True)), volume_s=60.0 * float(kw.get("volume_min", 2.5)),
                      floor_dbz=float(kw.get("floor", -5.0)), noise=bool(kw.get("noise", True)),
                      clear_air=max(0.0, min(3.0, float(kw.get("clear_air", 1.0)))),
                      export=bool(kw.get("export", True)))
@@ -2202,6 +2318,7 @@ class Simulation:
             held = bool(getattr(z, "twin", None)) or rec.get("companion") is not None
             if held:
                 # (a twin box or a companion: _az_twins keeps it on its vortices -- not moved onto the storm's rotation)
+                rec.pop("weak", None)
                 if st is not None:
                     rec["seen"] = t
                     alive = alive or st["tornado"] or st["vrot"] >= AZ_KEEP_VROT
@@ -2218,13 +2335,19 @@ class Simulation:
                 gx, gy = (st["tx"], st["ty"]) if st["tornado"] else (st.get("rx", st["x"]), st.get("ry", st["y"]))
                 off = math.hypot(gx - z.x, gy - z.y)
                 own = z.found is not None and z.found[2] >= tz.FOLLOW_ZETA and getattr(z, "lost_since", None) is None
-                if off > AZ_ONTO and not own:
+                weak = self._az_weak(rec, z, st, gx, gy, t) if own and off > AZ_ONTO else False
+                if not weak and (not own or off <= AZ_ONTO):
+                    rec.pop("weak", None)
+                if off > AZ_ONTO and (not own or weak):
                     z.recentre(gx, gy)
+                    rec.pop("weak", None)
                     self._frame_now = True
                     if t - rec.get("onto_note", -1e9) > 600.0:
                         rec["onto_note"] = t
                         eng.note("nest", f"auto tornado zoom #{zid} back onto storm #{st['storm']}'s rotation "
-                                         f"({off / 1000:.1f} km off it, no vortex of its own)")
+                                         f"({off / 1000:.1f} km off it, "
+                                         + (f"on a very weak spin for {AZ_WEAK_FOR / 60:.0f} min)" if weak else
+                                            "no vortex of its own)"))
                     off = 0.0
                 alive = alive or ((st["tornado"] or st["vrot"] >= AZ_KEEP_VROT) and off <= AZ_KEEP_NEAR)
             if alive or t - rec["born"] < AZ_SETTLE:
@@ -2326,6 +2449,11 @@ class Simulation:
         except Exception:                     # (the zoom aligns itself anyway, within tornado.SNAP_KM)
             got = None
         px, py = (got[0], got[1]) if got is not None else (x0, y0)
+        spot = self._az_spot(float(px), float(py), bool(s["tornado"]))
+        if spot is None:                      # (its rotation is one a zoom is on: another storm first)
+            self._az_skip[s["storm"]] = t + AZ_COOLDOWN
+            self._az_status = f"on storm{'s' if mine > 1 else ''} {on}" if mine else "watching the storms"
+            return
         detail = str(az.get("detail") or "ultra")
         if detail not in tz.DETAIL or detail in ("pc10", "pc1"):
             detail = "ultra"                 # (the PC explosion grids only by hand)
@@ -2340,7 +2468,7 @@ class Simulation:
         if start:
             size *= tz.DETAIL[start][2] / tz.DETAIL[detail][2]
         try:
-            z = eng.tornado_box(px, py, size, put, core=bool(az.get("core")) and not eng.zooms and not start,
+            z = eng.tornado_box(spot[0], spot[1], size, put, snap_km=spot[2], core=bool(az.get("core")) and not start,
                                 core_dx=az.get("core_dx"), core_km=az.get("core_km"), add=bool(eng.zooms))
         except ValueError as exc:
             eng.note("nest", f"auto tornado zoom could not go on storm #{s['storm']}: {exc}")
@@ -2408,6 +2536,7 @@ class Simulation:
         if cur not in sg.LADDER or sg.LADDER.index(cur) >= sg.LADDER.index(want):
             rec.pop("build", None)                # (there already: the speed target took it there, or it was asked
             z.build_cap = None                    # for coarser meanwhile)
+            self._az_core(z, az)
             return
         tvs = float(rd.TVS_VROT)
         vr = float(st["vrot"]) / tvs if st is not None else 0.0
@@ -2422,6 +2551,7 @@ class Simulation:
         if not rungs:
             rec.pop("build", None)
             z.build_cap = None
+            self._az_core(z, az)
             return
         if tor or (st is not None and st.get("tornado")):
             to, why = want, "a tornado is on the ground"
@@ -2452,6 +2582,7 @@ class Simulation:
                     eng.tornado_resize(box, z.id)
                 except (ValueError, AttributeError) as exc:
                     eng.note("nest", f"auto tornado zoom #{zid}: its box not back to {box:g} km: {exc}")
+            self._az_core(z, az)
         else:
             rec["build"]["mid"] = True
             z.build_cap = to
@@ -2460,6 +2591,15 @@ class Simulation:
         self._frame_now = True
         eng.note("nest", f"auto tornado zoom #{zid} built up {cur} -> {to}"
                          f"{'' if to == want else ' (on its way to ' + want + ')'}: {why}")
+
+    def _az_core(self, z, az: dict) -> None:
+        """The vortex core of an auto zoom that has built up (it went on without one)."""
+        if not az.get("core") or z.core is not None or getattr(z, "core_hand", False):
+            return
+        try:
+            z.set_core(True, az.get("core_dx"), az.get("core_km"))
+        except ValueError as exc:
+            self.engine.note("nest", f"auto tornado zoom #{z.id}: no vortex core: {exc}")
 
     def _az_build_mid(self, rungs: list, want: str):
         """The build-up's step part way: of ``rungs`` (coarser than ``want``), the finest whose finest spacing is a
@@ -2517,10 +2657,15 @@ class Simulation:
         (strength: their Vrot), then its storm's rotation peaks (``st``: the warnings' storm), each AZ_TWIN_SEP from
         the ones before."""
         out = []
+        both = self._zoom_anti()
         for c in getattr(self.tornadoes, "items", None) or []:
-            if getattr(c, "found", False) and getattr(c, "seen", 0.0) >= AZ_TOR_SEEN \
+            if getattr(c, "found", False) and (both or not getattr(c, "anti", False)) and getattr(c, "seen", 0.0) >= AZ_TOR_SEEN \
                     and math.hypot(c.x - z.x, c.y - z.y) <= AZ_TWIN_REACH:
                 out.append((float(c.x), float(c.y), "tornado", 100.0 + float(getattr(c, "vrot", 0.0) or 0.0)))
+        if both:                                  # (and the winds' own: none is on the radar's list in a start's push)
+            for a in self._az_anti(z):
+                if not any(math.hypot(a[0] - o[0], a[1] - o[1]) < AZ_TWIN_SEP for o in out):
+                    out.append((a[0], a[1], "tornado", 100.0 + a[2]))
         if st is not None:
             from . import tornado as tz
             tvs = float(rd.TVS_VROT)
@@ -2539,6 +2684,17 @@ class Simulation:
                         not any(math.hypot(r[0] - o[0], r[1] - o[1]) < AZ_TWIN_SEP for o in out):
                     out.append(r)
         return out
+
+    def _az_anti(self, z) -> list:
+        """The anticyclonic vortices of tornado strength near zoom ``z`` (tornado.anti_vortices) that were there at an
+        earlier look too (AZ_ANTI_AGE): [(x, y, m/s)]."""
+        from . import tornado as tz
+        t = float(self.engine.t)
+        was = [q for q in getattr(self, "_az_anti_seen", ()) if 0.0 <= t - q[0] <= AZ_ANTI_AGE[1]]
+        now = tz.anti_vortices(self.engine, z.x, z.y, AZ_TWIN_REACH)
+        self._az_anti_seen = was + [(t, a[0], a[1]) for a in now]
+        return [a for a in now if any(t - q[0] >= AZ_ANTI_AGE[0] and math.hypot(a[0] - q[1], a[1] - q[2]) <= AZ_TWIN_MATCH
+                                      for q in was)]
 
     def _az_twins(self, storms, t: float, az: dict) -> None:
         """Twin tornadoes and cyclic supercells: each auto zoom's storm with a second vortex outside its box (a
@@ -2680,11 +2836,40 @@ class Simulation:
                 self._az_companion(z.id, rec, (far[0], far[1], tw.get("kind", "meso"), 0.0), st, t,
                                    self.settings.get("auto_zoom") or {}, "twin")
 
+    def _az_spot(self, x: float, y: float, tornado: bool):
+        """Where one more zoom on ground point (x, y) goes, (x, y, its own snap in km or None: as usual) -- None when it
+        would land on a vortex a zoom is on already.  It goes onto the rotation nearest the point: the strongest
+        within reach is often the neighbour's, and a companion put on a storm's second mesocyclone went 3 km over onto
+        the vortex of the companion beside it, two zooms on one spot.  ``tornado``: a tornado is at (x, y), so a
+        rotation over 1 km off is another one, and it goes where it was asked to."""
+        from . import tornado as tz
+        eng = self.engine
+        if not eng.zooms:
+            return x, y, None
+        a = eng.tornado_aim(x, y, tz.SNAP_KM, both=tornado)
+        if a["kind"] is None:
+            return x, y, 0.0
+        for z in eng.zooms:
+            f = getattr(z, "found", None)
+            if self._az_in_box(z, a["x"], a["y"], AZ_TWIN_MARGIN) or (
+                    f is not None and math.hypot(f[3] - a["x"], f[4] - a["y"]) < AZ_TWIN_SEP):
+                return (x, y, 0.0) if tornado and math.hypot(a["x"] - x, a["y"] - y) > 1000.0 else None
+        return a["x"], a["y"], 0.0
+
     def _az_companion(self, zid: int, rec: dict, v, st, t: float, az: dict, what: str) -> None:
         """A companion zoom on vortex ``v`` (x, y, kind, strength) of zoom ``zid``'s storm: built up from the auto
         zoom's first detail on a mesocyclone, at the detail on a tornado; not counted against "storms at once"."""
         from . import tornado as tz
         eng = self.engine
+        if any(d[3] == rec["storm"] and d[2] > t for d in self._az_declined):
+            return                                # (you took a zoom off this storm: not put on again at the next look)
+        # one more zoom a storm, for its second mesocyclone: a storm's peaks come and go, and each new one got a zoom of
+        # its own (three at once on one storm, the run at half speed).  A tornado always gets one
+        if v[2] != "tornado" and any(r.get("companion") == zid for r in self._az_zooms.values()):
+            return
+        spot = self._az_spot(float(v[0]), float(v[1]), v[2] == "tornado")
+        if spot is None:                          # (a zoom is on that vortex already: looked at again at the next look)
+            return
         detail = str(az.get("detail") or "ultra")
         if detail not in tz.DETAIL or detail in ("pc10", "pc1"):
             detail = "ultra"
@@ -2693,7 +2878,7 @@ class Simulation:
         put = start or detail
         size = float(az.get("size_km") or tz.DETAIL[detail][2]) * (tz.DETAIL[put][2] / tz.DETAIL[detail][2])
         try:
-            z2 = eng.tornado_box(float(v[0]), float(v[1]), size, put, add=True)
+            z2 = eng.tornado_box(spot[0], spot[1], size, put, snap_km=spot[2], add=True)
         except ValueError as exc:
             eng.note("nest", f"auto tornado zoom: no companion on storm #{rec['storm']}'s {what}: {exc}")
             return
@@ -2735,8 +2920,9 @@ class Simulation:
         self._az_declined = [d for d in self._az_declined if d[2] > t]
         declined = lambda x, y: any(math.hypot(x - dx_, y - dy_) < 15000.0 for dx_, dy_, _, _ in self._az_declined)
         cands = []
+        both = self._zoom_anti()
         for c in getattr(self.tornadoes, "items", None) or []:
-            if not getattr(c, "found", False) or getattr(c, "seen", 0.0) < AZ_TOR_SEEN:
+            if not getattr(c, "found", False) or (getattr(c, "anti", False) and not both) or getattr(c, "seen", 0.0) < AZ_TOR_SEEN:
                 continue
             if any(self._az_in_box(z, c.x, c.y) for z in eng.zooms) or declined(c.x, c.y):
                 continue
@@ -2779,8 +2965,9 @@ class Simulation:
             detail = "ultra"
         detail = self._az_affordable(detail)
         size = float(az.get("size_km") or tz.DETAIL[detail][2])
+        spot = self._az_spot(float(c.x), float(c.y), True) or (float(c.x), float(c.y), None)
         try:
-            z = eng.tornado_box(float(c.x), float(c.y), size, detail, core=bool(az.get("core")) and not eng.zooms,
+            z = eng.tornado_box(spot[0], spot[1], size, detail, snap_km=spot[2], core=bool(az.get("core")),
                                 core_dx=az.get("core_dx"), core_km=az.get("core_km"), add=bool(eng.zooms))
         except ValueError as exc:
             eng.note("nest", f"auto tornado zoom could not go on the tornado at {c.x / 1000:.0f}, {c.y / 1000:.0f} km: "
@@ -2808,17 +2995,54 @@ class Simulation:
 
     def _regrid(self, factor: int) -> dict:
         """The run's grid ``factor`` (2) times coarser or (-2) twice finer (Engine.regrid), with what the run keeps on
-        it: the swaths' tiles, the auto zoom's own zooms (their new ids), the next frame."""
+        it: the auto zoom's own zooms (their new ids), the next frame."""
         out = self.engine.regrid(factor)
-        try:
-            self.tracks.rescale(factor)
-        except Exception as exc:                  # noqa: BLE001 - the swaths only
-            self.engine.note("patch", f"the run-max swaths could not follow the regrid: {exc}")
         ids = out.get("zooms") or {}
         self._az_zooms = {ids[k]: v for k, v in self._az_zooms.items() if k in ids}
         self.settings["grid_now"] = out["dx"]
         self._frame_now = True
         return out
+
+    def _az_weak(self, rec: dict, z, st: dict, gx: float, gy: float, t: float) -> bool:
+        """Has auto zoom ``z`` been on a very weak spin (AZ_WEAK_*) all of AZ_WEAK_FOR s, with its storm ``st``'s own
+        rotation, at (gx, gy), clearly stronger?  Called on every look with no tornado in it; any doubt is a no."""
+        from . import tornado as tz
+        since = rec.get("weak")
+        if since is not None and since > t:            # (the run went back)
+            since = None
+        pts = [p for p in z.track if len(p) > 5 and t - AZ_WEAK_FOR <= p[0] <= t
+               and p[0] >= (t - 5.0 * tz.FOLLOW_EVERY if since is None else since)]
+        ok = (bool(pts) and t - pts[-1][0] <= 5.0 * tz.FOLLOW_EVERY
+              and (st["tornado"] or st["vrot"] >= AZ_KEEP_VROT)
+              and t - (getattr(z, "_tor_t", None) or -math.inf) > AZ_WEAK_FOR
+              and all(p[5] < AZ_WEAK_WIND and p[3] > -AZ_WEAK_DP for p in pts))
+        if ok:
+            now, spin = tz.compare_spin(z.patches(), (gx, gy), (z.x, z.y))
+            ok = now is not None and now >= AZ_WEAK_BETTER * spin
+        if not ok or since is None:
+            rec["weak"] = t if ok else None
+            return False
+        if t - since < AZ_WEAK_FOR:
+            return False
+        mid = t - 0.5 * AZ_WEAK_FOR
+        a, b = [p for p in pts if p[0] < mid], [p for p in pts if p[0] >= mid]
+        if len(a) < 5 or len(b) < 5:
+            return False
+        if any(sum(p[k] for p in b) / len(b) > AZ_WEAK_RISE * sum(p[k] for p in a) / len(a) for k in (4, 5)):
+            rec["weak"] = t                            # (getting stronger: it may yet become a tornado)
+            return False
+        return True
+
+    def _zoom_anti(self) -> bool:
+        """May the tornado zooms, auto or put on by hand, lock onto anticyclonic tornadoes too (the auto zoom's "anti")?"""
+        return bool((self.settings.get("auto_zoom") or {}).get("anti"))
+
+    def _zoom_tornadoes(self):
+        """The tornadoes for zooms of either spin (tornado.followed); None with the option off: cyclonic ones only."""
+        if not self._zoom_anti():
+            return None
+        return [(float(c.x), float(c.y), bool(c.anti)) for c in self.tornadoes.items
+                if c.found and c.seen >= rd.TORNADO_CONFIRM]
 
     def _own_tornado(self, z, t: float):
         """A tornado on zoom ``z``'s own finest grid: its vortex at EF0 near the ground (tornado.CORE_ON_WIND), as
@@ -2837,8 +3061,9 @@ class Simulation:
         AZ_TOR_NEAR of it, or (unless ``radar_only``) one on its own finest grid (_own_tornado)?  (yes or no, where
         the tornado is or None)."""
         best = None
+        both = self._zoom_anti()
         for c in getattr(self.tornadoes, "items", None) or []:
-            if getattr(c, "found", False):
+            if getattr(c, "found", False) and (both or not getattr(c, "anti", False)):
                 d = math.hypot(c.x - z.x, c.y - z.y)
                 if d <= AZ_TOR_NEAR and (best is None or d < best[0]):
                     best = (d, (float(c.x), float(c.y)))
@@ -3201,6 +3426,8 @@ class Simulation:
     def request_stop(self):
         """Signal the worker without waiting on its lock, device or file writers."""
         self._stop.set()
+        if getattr(self, "_ground", None) is not None:
+            self._ground.close()
         if self._thread is None and self.status not in ("error", "stopped"):
             self.status = "stopped"
 
@@ -3245,6 +3472,8 @@ class Simulation:
             self._autosave_at = time.time() + AUTOSAVE_EVERY
             while not self._stop.is_set():
                 self.heartbeat = time.time()
+                if "arhtmodelviewer.metal.rt" in sys.modules and sys.modules["arhtmodelviewer.metal.rt"].GAVE_UP:
+                    raise sys.modules["arhtmodelviewer.metal.rt"].MetalError(sys.modules["arhtmodelviewer.metal.rt"].GAVE_UP)      # (told to another thread)
                 if self.heartbeat >= self._autosave_at:
                     self._autosave_at = self.heartbeat + AUTOSAVE_EVERY
                     self._autosave()
@@ -3264,12 +3493,14 @@ class Simulation:
                     log.warning("GPU usage switch: %s", exc)
                 if self._pause.is_set():
                     self.status = "paused"
+                    if self._held is None:            # (what is shown stays put: the buffer is kept)
+                        self._held = self.display_t()
                     if self._stop.wait(0.05):
                         break
-                    hold = self.display_t()          # (what is shown stays put: the buffer is kept)
+                    self._model0 = self.display_t()
                     self.wall_start = time.perf_counter()
-                    self._model0 = hold
                     continue
+                self._held = None
                 eng = self.engine
                 if not eng.patches and not self._work_ahead():
                     # no storm and nothing scheduled: hold the clock instead of racing through
@@ -3545,9 +3776,10 @@ class Simulation:
             if type(exc).__name__ in ("MissingTableAssets", "TableAssetError"):
                 # gpuwm names its own `gpuwm fetch-tables`, which (run outside the viewer) stages
                 # into the user profile, not runtime\tables where the viewer reads them
-                self.error = ("This microphysics needs lookup tables that are not installed: run Setup.cmd "
-                              "again (TEMPO: \"Setup.cmd tempo\" from a command prompt in the folder), then "
-                              f"start the run again.\n{self.error}")
+                how = (self._get_tables() if sys.platform == "darwin" else "run Setup.cmd again (TEMPO: "
+                       "\"Setup.cmd tempo\" from a command prompt in the folder)")
+                self.error = ("This microphysics needs lookup tables that are not installed: "
+                              f"{how}, then start the run again.\n{self.error}")
             log.exception("simulation failed")
             faulted = gpu_fault(exc)
             if faulted:
@@ -3873,7 +4105,7 @@ class Simulation:
                                             zc=r.uniform(1000, 1500), depth=r.uniform(1000, 1400), duration=dur,
                                             ramp=ramp, vx=vx, vy=vy, why=why,
                                             **dict(self._shape(axis, noise=(0.3, 0.6)), tau=10.0)))
-        lift = eng.add_start(StormStart(x=float(x), y=float(y), t0=now, kind="nudge", radius=rh, strength=LIFT_W * wt,
+        lift = eng.add_start(StormStart(x=float(x), y=float(y), t0=now, kind="nudge", radius=rh, strength=LIFT_W * wt, asked=wt,
                                         zc=r.uniform(800, 1100), depth=r.uniform(700, 900), duration=dur,
                                         ramp=ramp, vx=vx, vy=vy, why=why, **dict(self._shape(axis), tau=LIFT_TAU)))
         if lift is None:
@@ -3915,7 +4147,7 @@ class Simulation:
         """A storm start at (x, y) now, each with its own character so no two grow alike: a main
         push of its own size (x0.6-1.4), strength (x0.8-1.25), height and timing, moving at about
         the Bunkers right-mover motion (+-20 %, +-15 deg).  In OutbreakLab mode it grows for 7-20 min
-        and lasts 17-42 min, else 4-10 min and 10-20 min.  Then 0-5 smaller satellite towers that go
+        and lasts 17-42 min, else 4-10 min and 10-20 min.  In OutbreakLab mode only: 0-5 smaller satellite towers that go
         up at different times and merge into it, scattered over an ellipse (round cluster .. line of
         towers; lined up along ``axis`` (rad) on a boundary), and 0-3 separate cells sent into it
         later on their own motion (_plan_mergers).  Returns the main start, or None if a fixed-size
@@ -3949,9 +4181,10 @@ class Simulation:
             return None
         # synoptic storms (outbreak): no merger cells or satellite towers -- those are OutbreakLab's forcing; storms
         # that grow out of the simulated weather meet and merge on their own
-        if ao.get("mergers", True) and not outbreak:
+        extras = bool(ao.get("on")) and not outbreak         # (a front's or an initiation area's storms alone get neither)
+        if ao.get("mergers", True) and extras:
             self._plan_mergers(main)
-        if not ao.get("towers", True) or outbreak or (self.env.grid.dx <= CLUSTER_DX and not CLASSIC_STARTS):
+        if not ao.get("towers", True) or not extras or (self.env.grid.dx <= CLUSTER_DX and not CLASSIC_STARTS):
             return main                             # (a thermal cluster has its own towers)
         zc, dp = ((1200, 1600), (1100, 1400)) if CLASSIC_STARTS else ((1000, 1500), (1000, 1300))
         n = r.choices(range(6), weights=[0.08, 0.17, 0.25, 0.25, 0.15, 0.10])[0]
@@ -4415,7 +4648,7 @@ class Simulation:
             pp = getattr(c, "pp", None)
             pts.append((t, float(c.x), float(c.y), round(float(wind), 1), round(float(c.vrot), 1),
                         None if vr is None else round(vr, 1), None if cc is None else round(cc, 2), ef, round(w_m, 1),
-                        None if pp is None else round(float(pp), 1), 1 if resolved else 0))
+                        None if pp is None else round(float(pp), 1), 1 if resolved else 0, 1 if c.anti else 0))
 
     def _sample_tornadoes(self, r, cut, data) -> None:
         """The radar's view of each confirmed tornado on its lowest tilt: Vrot from the strongest inbound and
@@ -4482,7 +4715,7 @@ class Simulation:
                 sc = min(max((pk_w - rd.DEBRIS_V0) / (rd.DEBRIS_V1 - rd.DEBRIS_V0), 0.04), 1.0)
                 max_w_m = 2.0 * (80.0 + 330.0 * (sc ** 1.15)) * min(max(pk_w / rd.EF_WIND[0], 0.8), 2.1)
             w_yd = int(10 * round(max_w_m * 1.0936133 / 10.0)) if max_w_m * 1.0936133 >= 100 else int(5 * round(max_w_m * 1.0936133 / 5.0))
-            out.append({"id": tid, "active": tid in live,
+            out.append({"id": tid, "active": tid in live, "anti": bool(len(pts[0]) > 11 and pts[0][11]),
                         # t, x, y, EF, the model's peak wind (m/s), the Vrot rated on (m/s), CC, width (m), the
                         # lowest surface p' (hPa; chase mode's tornado graph), 1 when the grid resolves the tornado
                         "pts": [[round(p[0]), round(float(a), 1), round(float(b), 1), max(p[7], 0), round(float(p[3]), 1),
@@ -4599,24 +4832,32 @@ class Simulation:
         self._frame_now, self._frame_wall = False, time.time()
         per = {}
         metas = []
-        dx = self.env.grid.dx
         made = {}                                   # patch id -> its products, for the nests' parents
         for p in eng.patches:
             self._checkpoint()
             prods = made[p.id] = products.patch_products(p, fields_cache.get(p.id))
+            self._frame_owned(p, prods)
             meta = p.to_json()
             metas.append(meta)
             for name, arr in prods.items():
                 per.setdefault(name, []).append((meta, arr))
         self._frame_nests(fields_cache, made, per)
         epoch = self.start_ms + int(round(eng.t * 1000))
-        fr = Frame(t=eng.t, epoch_ms=epoch, patches=metas, products={})
+        fr = Frame(t=eng.t, epoch_ms=epoch, patches=metas, products={}, nests=eng.nests.to_json() if eng.nests else [],
+                   zooms=self._frame_zooms())
         # storm-track swaths live on world tiles, so they stay after a patch moves on (_update_swaths)
-        blobs = {dst: self.tracks.pack(eng.t, dst, dx) for dst in ("uhtrack", "windtrack")}
+        blobs = {}
         try:
             blobs["owtrack"] = self.owswath.snapshot()       # (packed with the frame, _add_frame)
         except Exception as exc:
-            self._ow_note(exc)
+            self._swath_note("owtrack", exc)
+        for name, store in [*self.tracks.items(), *self._fallen()]:
+            try:
+                blobs[name] = store.snapshot()
+                if name == "snow":                       # (with the ground it covers; that of a later step is another dict)
+                    blobs[name] = (store, blobs[name], {dx: dict(q) for dx, q in store.seen.items()})
+            except Exception as exc:
+                self._swath_note(name, exc)
         # the EF swath: packed again only when it has changed (frames share the bytes)
         ef = None
         if self._ef_packed != self.efswath.version:
@@ -4627,6 +4868,16 @@ class Simulation:
         while self._frame_jobs and (self._frame_jobs[0].done() or len(self._frame_jobs) >= 4):
             self._frame_jobs.popleft().result()       # (never more than a few behind)
         self._frame_jobs.append(self._frame_pool.submit(self._pack_frame, fr, per, blobs, ef, radars))
+
+    def _frame_zooms(self) -> list:
+        """The tornado zooms now, as a map frame keeps them: the box, the vortex and the grid, without the track (the page
+        makes it from the running zoom's, or from the frames')."""
+        keys = ("x", "y", "size_km", "dx", "dz0", "box", "found", "waiting")
+        out = []
+        for z in self.engine.zooms:
+            d = z.to_json()
+            out.append({"id": z.id, **{k: d[k] for k in keys}})
+        return out
 
     def _pack_frame(self, fr, per, blobs, ef, radars) -> None:
         """_make_frame's frame packed, compressed and added to the run's (its own thread, one frame at a time).
@@ -4654,12 +4905,21 @@ class Simulation:
         for name, lst in per.items():
             sm = self._storm_motion_json() if name == "wspdsr" else None
             fr.products[name] = products.compress(products.pack_frame_product(fr.t, name, lst, sm))
-        for dst, blob in blobs.items():
+        from . import okubo, rain, swaths
+        tracks = {}
+        for dst, layers in blobs.items():
             if dst == "owtrack":
-                from . import okubo
-                blob = okubo.pack(fr.t, blob)
+                blob = okubo.pack(fr.t, layers)
+            elif dst == "rain":
+                blob = rain.pack(fr.t, layers)
+            elif dst == "snow":
+                blob = layers[0].pack(fr.t, *layers[1:])
+            else:
+                tracks[dst] = tiles = swaths.map_tiles(layers, dst)
+                blob = products.pack_frame_product(fr.t, dst, tiles) if tiles else None
             if blob is not None:
                 fr.products[dst] = products.compress(blob)
+        self.swath_tiles = (self.swath_tiles[0] + 1, tracks)
         if ef is not None:
             self._ef_blob = None if ef[0] is None else products.compress(ef[0])
         if self._ef_blob is not None:
@@ -4681,13 +4941,28 @@ class Simulation:
                 keep.append(f)
             self.frames = keep
 
+    def _frame_owned(self, p, prods) -> None:
+        """Where patches overlap, the map shows each cell once, from the patch that owns it (overlap.py): drawn from
+        both, a half see-through colour came out twice as strong, and the other patch's cells showed under a nest."""
+        eng = self.engine
+        own = eng._ovl.owned_mask(p) if eng._overlaps_now() else None
+        if own is None:
+            return
+        import cupy as cp
+        other = ~cp.asnumpy(own)
+        for arr in prods.values():
+            if arr.shape == other.shape:
+                arr[other] = 0
+
     def _frame_nests(self, fields_cache, made, per):
         """The refinement nests' products on their own (finer) cells, after their parents' so the page draws them
         on top: each nest without its boundary frame (driven by the parent), trimmed to whole parent cells, and
-        those parent cells blanked so the coarse grid doesn't show through where the nest has no echo.  Outer
-        levels first, so an inner nest blanks its outer nest's codes before they are packed."""
+        those cells blanked, in its parent and in any other grid of that level over the same ground, so no coarse
+        grid shows through where the nest has no echo.  Outer levels first, so an inner nest blanks its outer
+        nest's codes before they are packed.  Nests over the same ground: _nests_once."""
         from . import okubo
         from .nest import iter_levels
+        drawn = {}
         for lv in iter_levels(self.engine.nests):           # (outer levels first)
             for n in lv.items:
                 pr, r = n.parent_rect(), n.ratio
@@ -4708,6 +4983,7 @@ class Simulation:
                 made[n.patch.id] = prods
                 dxn = n.patch.env.grid.dx
                 pa = made[par.id]
+                under = [g for g in lv._parents() if g.id in made]
                 metas = {}
                 for name, arr in prods.items():
                     if name not in pa:
@@ -4723,9 +4999,39 @@ class Simulation:
                         meta.update(x0=meta["x0"] + f * dxn, y0=meta["y0"] + f * dxn, x1=meta["x1"] - f * dxn,
                                     y1=meta["y1"] - f * dxn, nx=meta["nx"] - 2 * f, ny=meta["ny"] - 2 * f,
                                     nest=getattr(n.patch, "nest_level", 1), dx=dxn)
-                    a0, b0 = pr.i0 + q - par.rect.i0, pr.j0 + q - par.rect.j0
-                    pa[name][b0:b0 + pr.ny - 2 * q, a0:a0 + pr.nx - 2 * q] = 0
-                    per.setdefault(name, []).append((metas[q], arr[f:arr.shape[0] - f, f:arr.shape[1] - f]))
+                    for g in under:
+                        a0, b0 = pr.i0 + q - g.rect.i0, pr.j0 + q - g.rect.j0
+                        if name in made[g.id]:
+                            made[g.id][name][max(b0, 0):max(b0 + pr.ny - 2 * q, 0), max(a0, 0):max(a0 + pr.nx - 2 * q, 0)] = 0
+                    shown = arr[f:arr.shape[0] - f, f:arr.shape[1] - f]
+                    per.setdefault(name, []).append((metas[q], shown))
+                    drawn.setdefault(name, []).append((metas[q], shown, r))
+        for grids in drawn.values():
+            if len(grids) > 1:
+                self._nests_once(grids)
+
+    @staticmethod
+    def _nests_once(grids) -> None:
+        """One product of the nests [(meta, codes, ratio)], each spot left in one of them: the innermost level there,
+        and of that level the nest it is deepest inside, as on the radar (radar._own_share)."""
+        for k, (m, codes, _) in enumerate(grids):
+            x = m["x0"] + (np.arange(codes.shape[1]) + 0.5) * m["dx"]
+            y = m["y0"] + (np.arange(codes.shape[0]) + 0.5) * m["dx"]
+
+            def depth(g):
+                q, _, r = g
+                side = min(q["x1"] - q["x0"], q["y1"] - q["y0"])
+                ramp = max(min(3.0 * q["dx"] * r, 0.2 * side), q["dx"] * r)
+                return np.minimum(np.minimum(x - q["x0"], q["x1"] - x)[None, :],
+                                  np.minimum(y - q["y0"], q["y1"] - y)[:, None]) / ramp
+            mine = depth(grids[k])
+            for j, g in enumerate(grids):
+                q = g[0]
+                if (j == k or q["nest"] < m["nest"] or q["x0"] >= m["x1"] or q["x1"] <= m["x0"]
+                        or q["y0"] >= m["y1"] or q["y1"] <= m["y0"]):
+                    continue
+                d = depth(g)
+                codes[(d > 0) & ((q["nest"] > m["nest"]) | (d > mine) | ((d == mine) & (j < k)))] = 0
 
     def _yield_wanted(self) -> bool:
         """Whether _yield_lock would let the page's requests in now (some waiting, not let in too recently)."""
@@ -4778,44 +5084,79 @@ class Simulation:
                 log.warning("EF swath: %s", exc)
 
     def _ow_add(self, patch) -> None:
-        """A grid's winds into the run-min Okubo-Weiss swath (okubo.MinSwath); never the run's end."""
+        """A nest's winds into the swaths kept at every step (okubo.MinSwath, swaths.MaxSwath); never the run's end."""
+        eng = self.engine
+        nests = eng.nest_patches()
+        made = eng._checkpoint[0] if eng._checkpoint is not None else None
+        for name, store in self._step_swaths():
+            try:
+                store.sub_step(patch, nests, made)
+            except Exception as exc:          # (out of memory included)
+                self._swath_note(name, exc)
+        for name, store in self._fallen():
+            try:
+                store.sub_step(patch, eng.nests, made)
+            except Exception as exc:
+                self._swath_note(name, exc)
+
+    def _fallen(self) -> list:
+        """What is added up on the ground: the rain, and winter mode's snow."""
+        return [("rain", self.rain)] + ([("snow", self.winter.depth)] if self.winter is not None else [])
+
+    def _step_swaths(self) -> tuple:
+        from . import swaths
+        return (("owtrack", self.owswath), *((name, self.tracks[name]) for name in swaths.EVERY_STEP))
+
+    def _swath_step(self, name, store, own, nests) -> None:
+        eng = self.engine
+        cp_ = eng._checkpoint
         try:
-            self.owswath.add(patch)
-        except Exception as exc:              # (out of memory included)
-            self._ow_note(exc)
+            store.step(eng.t, own, {p.id for p in eng.patches + eng.nest_patches()}, cp_[0] if cp_ is not None else None,
+                       nests)
+        except Exception as exc:
+            self._swath_note(name, exc)
 
     def _ow_step(self) -> None:
-        """The Okubo-Weiss swath after each model step: the run's own patches (the nests come by sub-step)."""
+        """Those swaths after each model step: the run's own patches (the nests come by sub-step)."""
+        for name, store in self._step_swaths():
+            self._swath_step(name, store, self.engine.patches, self.engine.nest_patches())
         eng = self.engine
-        try:
-            cp_ = eng._checkpoint
-            self.owswath.step(eng.t, eng.patches, {p.id for p in eng.patches + eng.nest_patches()},
-                              cp_[0] if cp_ is not None else None)
-        except Exception as exc:
-            self._ow_note(exc)
+        for name, store in self._fallen():
+            try:
+                store.step(eng.t, eng.patches, {p.id for p in eng.patches + eng.nest_patches()},
+                           eng._checkpoint[0] if eng._checkpoint is not None else None,
+                           eng._ovl.owned_mask if eng._overlaps_now() else None)
+            except Exception as exc:
+                self._swath_note(name, exc)
 
-    def _ow_note(self, exc) -> None:
-        if not getattr(self, "_ow_failed", False):
-            self._ow_failed = True
-            log.warning("Okubo-Weiss swath: %s", exc)
+    def _swath_note(self, name, exc) -> None:
+        failed = self.__dict__.setdefault("_swath_failed", set())
+        if name not in failed:
+            failed.add(name)
+            log.warning("swath %s: %s", name, exc)
 
     def _update_swaths(self):
-        """The run-max swaths, every SWATH_EVERY s of model time: storm tracks (2-5 km UH) and wind
-        swaths on world tiles that outlive the patches, and the run's strongest UH (when and where)
-        for the page, the placefile and the Log."""
+        """Every SWATH_EVERY s of model time: the storm tracks (run-max 2-5 km UH) of the run's grid and its nests, and
+        the strongest UH on the run's own grid (when and where) for the page, the placefile and the Log."""
         import cupy as cp
         eng, dx = self.engine, self.env.grid.dx
         t = eng.t
         while self.uh_peaks and self.uh_peaks[-1]["t"] > t:      # from a run a rollback discarded
             self.uh_peaks.pop()
-        ox = int(round(self.env.offset[0] / dx))
-        oy = int(round(self.env.offset[1] / dx))
         best = None
+        store = self.tracks["uhtrack"]
+        nests = [q for q in eng.nest_patches() if float(q.env.z_w[-1]) >= 5000.0]     # (a lower one has no such helicity)
+        self._swath_step("uhtrack", store, eng.patches, nests)
+        for p in nests:
+            try:
+                store.add(p, nests=nests)
+            except Exception as exc:
+                self._swath_note("uhtrack", exc)
+        fields, store.fields = store.fields, {}
         for p in eng.patches:
-            r = p.rect
-            codes, uh = products.swath_codes(p)
-            for name, arr in codes.items():
-                self.tracks.update(name, Rect(r.i0 + ox, r.j0 + oy, r.nx, r.ny), arr)
+            r, uh = p.rect, fields.get(p.id)
+            if uh is None:
+                continue
             k = int(cp.argmax(uh))
             v = float(uh.ravel()[k])
             if math.isfinite(v) and (best is None or v > best[0]):
@@ -4825,7 +5166,6 @@ class Simulation:
             self.efswath.flush()
         except Exception:                     # the EF swath must never stop the run
             log.exception("EF swath flush failed")
-        self.swath_version += 1
         self._next_swath = t + SWATH_EVERY
         prev = self.uh_peaks[-1]["value"] if self.uh_peaks else 0.0
         if best is None or best[0] <= prev:
@@ -4936,7 +5276,11 @@ class Simulation:
         if lim <= 0.0:
             self._disp = None
             return t
-        now = time.perf_counter()
+        now, held = time.perf_counter(), self._held
+        if held is not None and self._pause.is_set() and not self._stop.is_set():
+            with self._disp_lock:
+                self._disp = (now, min(held, t))
+            return min(held, t)
         d = min(self._model0 + (now - self.wall_start) * lim, t)
         # (never faster than the speed cap: behind, the model races to catch up -- the pacer's RT_CATCHUP -- and what
         # was shown raced with it, over real time now and then; the race goes into the buffer instead)

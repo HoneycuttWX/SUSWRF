@@ -14,6 +14,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 from . import PROJECT, __version__
@@ -156,23 +157,35 @@ def entries() -> list[dict]:
         d = _read(f)
         if d is None:
             continue
+        try:
+            about = summary(d["settings"])
+        except (TypeError, ValueError, AttributeError, KeyError, IndexError):
+            about = None                          # (a damaged one is listed as such, so that it can be deleted)
         out.append({"name": f.stem, "saved": d.get("saved") or "", "note": d.get("note") or "",
-                    "summary": summary(d["settings"]), "bytes": f.stat().st_size})
+                    "summary": about, "bytes": f.stat().st_size})
     return out
 
 
-def save(name: str, settings: dict, note: str = "") -> dict:
+def save(name: str, settings: dict, note: str = "", replace: bool = False) -> dict:
+    """Save a setup.  The name as a file name may be another setup's although the typed one was not ("May:3", "May 3"):
+    FileExistsError with that name unless ``replace``."""
     if not isinstance(settings, dict):
         raise ValueError("no settings to save")
-    s, warnings = portable(settings)
-    SETUPS.mkdir(parents=True, exist_ok=True)
     f = _path(name)
+    if f.exists() and not replace:
+        raise FileExistsError(f.stem)
+    try:
+        s, warnings = portable(settings)
+        about = summary(s)
+    except (TypeError, AttributeError, KeyError, IndexError) as exc:
+        raise ValueError("this setup is damaged: one of its settings is not what it should be") from exc
+    SETUPS.mkdir(parents=True, exist_ok=True)
     doc = {"format": FORMAT, "version": 1, "name": f.stem, "note": str(note or ""),
            "saved": dt.datetime.now().isoformat(timespec="seconds"), "viewer": __version__, "settings": s}
     part = f.with_name(f.name + ".part")
     part.write_text(json.dumps(doc, indent=1), encoding="utf-8")
     os.replace(part, f)
-    return {"name": f.stem, "warnings": warnings, "summary": summary(s)}
+    return {"name": f.stem, "warnings": warnings, "summary": about}
 
 
 def load(name: str) -> dict:
@@ -236,4 +249,4 @@ def reveal(name: str | None = None) -> None:
         else:
             os.startfile(SETUPS)                     # noqa: S606 - our own folder
     else:
-        subprocess.Popen(["xdg-open", str(SETUPS)])
+        subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", str(SETUPS)])

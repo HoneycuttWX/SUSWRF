@@ -361,26 +361,29 @@ const GROUND_FRAG_HEAD = /* glsl */`
   vec3 gTri;   // triplanar weights from the surface normal (x: east-facing, y: up, z: south-facing)
 
   // one projection: two rotated scales to hide tiling
-  vec3 planar(int i, vec2 p) {
-    float s = uScale[i];
-    vec3 a = texture(uDetail, vec3(p / s, float(i))).rgb;
-    vec3 b = texture(uDetail, vec3(ROT * p / (s * 3.3) + 0.37, float(i))).rgb;
+  // (gDx, gDy: how far a pixel reaches on the ground, taken before the loops over the classes.  Inside a loop that
+  // continues or breaks, Direct3D has no derivatives: every read took the sharpest level and the ground sparkled)
+  vec3 gDx, gDy;
+  vec3 planar(int i, vec2 p, vec2 dx, vec2 dy) {
+    float s = uScale[i], s2 = s * 3.3;
+    vec3 a = textureGrad(uDetail, vec3(p / s, float(i)), dx / s, dy / s).rgb;
+    vec3 b = textureGrad(uDetail, vec3(ROT * p / s2 + 0.37, float(i)), ROT * dx / s2, ROT * dy / s2).rgb;
     return mix(a, b, 0.35);
   }
   // triplanar on slopes so hillsides get the same sharp detail instead of stretched smears
   vec3 detailTex(int i) {
-    if (gTri.y > 0.97) return planar(i, vWorldP.xz);
+    if (gTri.y > 0.97) return planar(i, vWorldP.xz, gDx.xz, gDy.xz);
     vec3 c = vec3(0.0);
-    if (gTri.y > 0.01) c += gTri.y * planar(i, vWorldP.xz);
-    if (gTri.x > 0.01) c += gTri.x * planar(i, vWorldP.zy);
-    if (gTri.z > 0.01) c += gTri.z * planar(i, vWorldP.xy);
+    if (gTri.y > 0.01) c += gTri.y * planar(i, vWorldP.xz, gDx.xz, gDy.xz);
+    if (gTri.x > 0.01) c += gTri.x * planar(i, vWorldP.zy, gDx.zy, gDy.zy);
+    if (gTri.z > 0.01) c += gTri.z * planar(i, vWorldP.xy, gDx.xy, gDy.xy);
     return c;
   }
   // tangent-space normal (x = east, y = south) from the top-down projection
-  vec3 detailNor(int i, vec2 p) {
-    float s = uScale[i];
-    vec3 a = texture(uDetailN, vec3(p / s, float(i))).xyz * 2.0 - 1.0;
-    vec3 b = texture(uDetailN, vec3(ROT * p / (s * 3.3) + 0.37, float(i))).xyz * 2.0 - 1.0;
+  vec3 detailNor(int i, vec2 p, vec2 dx, vec2 dy) {
+    float s = uScale[i], s2 = s * 3.3;
+    vec3 a = textureGrad(uDetailN, vec3(p / s, float(i)), dx / s, dy / s).xyz * 2.0 - 1.0;
+    vec3 b = textureGrad(uDetailN, vec3(ROT * p / s2 + 0.37, float(i)), ROT * dx / s2, ROT * dy / s2).xyz * 2.0 - 1.0;
     b.xy = transpose(ROT) * b.xy;
     return normalize(vec3(a.xy + b.xy * 0.5, a.z));
   }
@@ -390,23 +393,24 @@ const GROUND_FRAG_HEAD = /* glsl */`
   vec3 cropRatio(float ndviByte) {
     float ndvi = ndviByte * 2.0 - 1.0;
     float amt = clamp((ndvi - 0.15) / 0.5, 0.0, 1.0);
-    vec2 p = gAlongX ? vWorldP.xz : vWorldP.zx;
+    vec2 p = gAlongX ? vWorldP.xz : vWorldP.zx, dx = gAlongX ? gDx.xz : gDx.zx, dy = gAlongX ? gDy.xz : gDy.zx;
     float rc = p.y / 0.76, ph = fract(rc);
-    float fw = fwidth(rc);
+    float fw = (abs(dx.y) + abs(dy.y)) / 0.76;
     float fadeR = clamp(fw * 2.5 - 0.25, 0.0, 1.0);                 // ridges smaller than a pixel fade out (no moire)
     float ridge = mix(0.5 + 0.5 * cos((ph - 0.5) * 6.2831853), 0.5, fadeR);
     gFurrow = -sin((ph - 0.5) * 6.2831853) * (1.0 - fadeR);
     float hw = mix(0.05, 0.5, amt), on = step(0.02, amt);
     float aa = fw + 0.02;
     float mask = (1.0 - smoothstep(hw - aa, hw + aa, abs(ph - 0.5))) * on;
-    vec3 soil = planar(2, p) * (0.78 + 0.4 * ridge);
-    vec3 plant = planar(1, p * 1.3);
+    vec3 soil = planar(2, p, dx, dy) * (0.78 + 0.4 * ridge);
+    vec3 plant = planar(1, p * 1.3, dx * 1.3, dy * 1.3);
     vec3 c = mix(soil, plant, mask);
     vec3 cm = mix(uMean[2] * 0.98, uMean[1], min(1.0, 2.0 * hw) * on);
     return c / max(cm, vec3(0.01));
   }
 `;
 const GROUND_FRAG_MAIN = /* glsl */`
+  gDx = dFdx(vWorldP); gDy = dFdy(vWorldP);
   float camDist = distance(vWorldP, cameraPosition);
   // near the camera the tint comes from a blurred photo, so its ~2 m pixels never show; the CC0 texture
   // provides all the fine detail there. Further away the sharp photo takes over.
@@ -457,7 +461,7 @@ const GROUND_FRAG_MAIN = /* glsl */`
       if (i != 7) {
         acc += w * r[i];
         if (i == 1 && gTri.y > 0.8) nacc += w * normalize(gAlongX ? vec3(0.0, -0.45 * gFurrow, 1.0) : vec3(-0.45 * gFurrow, 0.0, 1.0));
-        else if (uDetailNOn > 0.5) nacc += w * detailNor(i == 8 ? 7 : i > 8 ? i - 1 : i, vWorldP.xz);
+        else if (uDetailNOn > 0.5) nacc += w * detailNor(i == 8 ? 7 : i > 8 ? i - 1 : i, vWorldP.xz, gDx.xz, gDy.xz);
       } else {
         acc += w * vec3(1.0);
         nacc += w * vec3(0.0, 0.0, 1.0);
@@ -559,7 +563,8 @@ const ROAD_FRAG_HEAD = /* glsl */`
   varying vec3 vWorldP;
   varying vec2 vTileUv;
 
-  float lineAA(float d, float hw) { float aa = fwidth(d) * 0.8 + 0.003; return 1.0 - smoothstep(hw - aa, hw + aa, abs(d)); }
+  // fw: across's own fwidth, taken outside the loops (inside one that breaks Direct3D has none, and the dashes blinked)
+  float lineAA(float d, float hw, float fw) { float aa = fw * 0.8 + 0.003; return 1.0 - smoothstep(hw - aa, hw + aa, abs(d)); }
   float dashed(float along) { return step(fract(along / 12.0), 0.25); }   // 3 m paint, 9 m gap
 `;
 const ROAD_FRAG_MAIN = /* glsl */`
@@ -591,6 +596,7 @@ const ROAD_FRAG_MAIN = /* glsl */`
   }
   // lane markings
   float across = vRd.x, W = vRd.z, fade = vRd.w, along = vRd.y;
+  float aw = fwidth(across);
   float lanes = max(vRs.y, 1.0), sh = vRs.z, style = vRs.w;
   float centre = mod(style, 4.0);
   bool edges = mod(floor(style / 4.0), 2.0) > 0.5;
@@ -599,24 +605,24 @@ const ROAD_FRAG_MAIN = /* glsl */`
   if (s == 0 && fade > 0.01) {
     float lw = (W - 2.0 * sh) / lanes;
     if (edges) {
-      white = max(white, lineAA(across - (sh + 0.1), 0.075));
-      white = max(white, lineAA(across - (W - sh - 0.1), 0.075));
+      white = max(white, lineAA(across - (sh + 0.1), 0.075, aw));
+      white = max(white, lineAA(across - (W - sh - 0.1), 0.075, aw));
     }
     if (oneway) {
       for (int i = 1; i < 4; i++) {
         if (float(i) >= lanes) break;
-        white = max(white, lineAA(across - (sh + float(i) * lw), 0.06) * dashed(along));
+        white = max(white, lineAA(across - (sh + float(i) * lw), 0.06, aw) * dashed(along));
       }
     } else {
       float c = W * 0.5, cm = 0.0;
-      if (centre > 1.5) cm = max(lineAA(across - c - 0.13, 0.055), lineAA(across - c + 0.13, 0.055));
-      else if (centre > 0.5) cm = lineAA(across - c, 0.06) * dashed(along);
+      if (centre > 1.5) cm = max(lineAA(across - c - 0.13, 0.055, aw), lineAA(across - c + 0.13, 0.055, aw));
+      else if (centre > 0.5) cm = lineAA(across - c, 0.06, aw) * dashed(along);
       if (uUS > 0.5) yellow = cm; else white = max(white, cm);
       float perSide = floor(lanes * 0.5);
       for (int i = 1; i < 3; i++) {
         if (float(i) >= perSide) break;
-        white = max(white, lineAA(across - (c - float(i) * lw), 0.06) * dashed(along));
-        white = max(white, lineAA(across - (c + float(i) * lw), 0.06) * dashed(along));
+        white = max(white, lineAA(across - (c - float(i) * lw), 0.06, aw) * dashed(along));
+        white = max(white, lineAA(across - (c + float(i) * lw), 0.06, aw) * dashed(along));
       }
     }
     float wear = 0.8 + 0.2 * smoothstep(0.2, 0.6, texture(uRoadTex, vec3(vWorldP.xz / 0.7, 0.0)).g * 4.0);
@@ -714,7 +720,24 @@ function roadMaterials(own) {
 
 const worker = new Worker(CW.workerUrl);
 let tileUrl = null;
-const tileJsonP = fetch('https://tiles.openfreemap.org/planet').then(r => r.json()).then(j => j.tiles[0]);
+// (asked again until it answers: one failed request left the basic map for good)
+async function tileAddress() {
+  for (let wait = 5000, told = false; ; wait = Math.min(300000, wait * 2)) {
+    try {
+      const r = await fetch('https://tiles.openfreemap.org/planet');
+      if (!r.ok) throw new Error(r.status);
+      const url = (await r.json()).tiles[0];
+      if (!url) throw new Error('no tiles');
+      return url;
+    } catch (e) {
+      console.warn('detailed map: no answer from its server', e);
+      if (!told && CW.say) CW.say('The detailed map cannot be reached: you see the basic map until it answers');
+      told = true;
+      await new Promise(r => setTimeout(r, wait));
+    }
+  }
+}
+const tileJsonP = tileAddress();
 
 // Register Planetary Computer mosaic searches (photo, NDVI and land-class sources)
 const PC_MOSAIC = 'https://planetarycomputer.microsoft.com/api/data/v1/mosaic/register';
@@ -2964,7 +2987,7 @@ function* propGen(t) {
     const i = Math.floor(x / UG) + 5, j = Math.floor(z / UG) + 5;
     return i >= 0 && j >= 0 && i < UW && j < UW && urb[j * UW + i] === 1;
   };
-  const blocked = (wx, wz, r) => waterLevelAt(wx, wz) !== null || !clear(wx - t.ox, wz - t.oz, r) || !!pushOutOfBuildings(wx, wz, r);
+  const blocked = (wx, wz, r, decks = false) => waterLevelAt(wx, wz) !== null || !clear(wx - t.ox, wz - t.oz, r, -1, decks) || !!pushOutOfBuildings(wx, wz, r);
   const landMatAt = (wx, wz) => { const l = landAt(wx, wz); return l ? l.mat : L_GRASS; };
   // lowest ground under a round footprint, so tanks and silos on slopes don't hang over the downhill side
   const footY = (wx, wz, r) => {
@@ -3021,7 +3044,8 @@ function* propGen(t) {
   // is a circle (tile-local x, z, radius) clear of every ground-level road, railway and roundabout island?
   // `own` skips one road id (for things that deliberately sit on or against their own road)
   const RG = t.rings || [];
-  const clear = (x, z, rad, own = -1) => {
+  // `decks`: of bridges as well (a pole under a deck came up through it)
+  const clear = (x, z, rad, own = -1, decks = false) => {
     if (t.buckets) {
       const bi = Math.floor(x / BCELL), bj = Math.floor(z / BCELL);
       let lastCell = -1;
@@ -3030,7 +3054,7 @@ function* propGen(t) {
         if (cell === lastCell) continue;
         lastCell = cell;
         for (const o of t.buckets[cell]) {
-          if (s[o + 8] || s[o + 12] === own) continue;
+          if ((s[o + 8] && !(decks && s[o + 8] === 1)) || s[o + 12] === own) continue;
           const lim = s[o + 4] + rad, ax = s[o], az = s[o + 1], bx = s[o + 2], bz = s[o + 3];
           if (Math.min(ax, bx) - lim > x || Math.max(ax, bx) + lim < x || Math.min(az, bz) - lim > z || Math.max(az, bz) + lim < z) continue;
           const dx = bx - ax, dz = bz - az, u = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1e-9)));
@@ -3234,7 +3258,7 @@ function* propGen(t) {
         const off = hw + 3.3 + rnd(p.x, p.z, 2) * 1.5, x = p.x + rx * side * off, z = p.z + rz * side * off;
         if (p.br || !inside(x, z) || nearJ(x, z) < 3) { prev = null; continue; }
         const wx = t.ox + x, wz = t.oz + z;
-        if (blocked(wx, wz, 0.6)) { prev = null; continue; }
+        if (blocked(wx, wz, 0.6, true)) { prev = null; continue; }
         const y = terrainHeight(wx, wz) - 0.3, rv = rnd(x, z, 3);
         const variant = rv < 0.62 ? 'poleA' : rv < 0.86 ? 'poleB' : 'poleC', sy = 0.9 + rnd(x, z, 4) * 0.22;
         const yaw = Math.atan2(p.tx, p.tz), tiltX = (rnd(x, z, 5) - 0.5) * 0.06, tiltZ = (rnd(x, z, 6) - 0.5) * 0.06;
@@ -3435,7 +3459,7 @@ function* propGen(t) {
           const x = p.x - p.tz * side * (hw + 0.7), z = p.z + p.tx * side * (hw + 0.7);
           if (!inside(x, z) || nearMouth(x, z, 3)) continue;
           const wx = t.ox + x, wz = t.oz + z, y = terrainHeight(wx, wz);
-          if (y === null || blocked(wx, wz, 0.3)) continue;
+          if (y === null || blocked(wx, wz, 0.3, true)) continue;
           add('lamp', wx, Math.max(y, p.h) - 0.05, wz, yawQ(Math.atan2(p.tz * side, -p.tx * side)), 1, 1, 1);
           col.c.push(wx, wz, 0.2, -1);
         }
@@ -4028,10 +4052,10 @@ function* propGen(t) {
         if (y === null) { att.push(null); continue; }
         const ax = Math.cos(yaw), az = -Math.sin(yaw);
         if (big) {
-          if (inside(x, z) && clear(x, z, 3.5 * sc)) { add('pylon', wx, y - 0.3, wz, yawQ(yaw), sc, sc, sc); col.c.push(wx, wz, 3.3 * sc, -1); }
+          if (inside(x, z) && clear(x, z, 3.5 * sc, -1, true)) { add('pylon', wx, y - 0.3, wz, yawQ(yaw), sc, sc, sc); col.c.push(wx, wz, 3.3 * sc, -1); }
           att.push(PYLON_ATTACH.map(([u, v]) => [wx + ax * u * sc, y + v * sc, wz + az * u * sc]));
         } else {
-          if (inside(x, z) && !blocked(wx, wz, 0.4)) { add('poleA', wx, y - 0.3, wz, yawQ(yaw), 1, 1.05, 1); col.c.push(wx, wz, 0.25, -1); }
+          if (inside(x, z) && !blocked(wx, wz, 0.4, true)) { add('poleA', wx, y - 0.3, wz, yawQ(yaw), 1, 1.05, 1); col.c.push(wx, wz, 0.25, -1); }
           att.push(ATTACH.poleA.map(([u, v]) => [wx + ax * u, y - 0.3 + v * 1.05, wz + az * u]));
         }
       }
@@ -4907,8 +4931,16 @@ const TREE_DMG = `
 // circles along the car (front and back, 1 m), each pushed out of a trunk, a building's footprint, a post or a fence
 // and its speed into it turned back (a little bounce); a knockable prop hit at speed goes flying.  The map's newer
 // data as it is: tunnels (V.inTunnel: nothing up on the surface), footbridge decks, deck-level railings.
+// what is under a point at height y: its road segment (-1: none), in a tunnel, on a footbridge, and `up`, on a deck
+// well above the ground (what stands on the ground below is not in the way)
+function surfaceUnder(x, z, y) {
+  const g = groundAt(x, z, y);
+  if (!g) return { seg: -1, tunnel: false, deck: false, up: false };
+  const bridge = g.seg >= 0 && g.segs[g.seg + 8] === 1;
+  return { seg: g.seg, tunnel: g.tunnel, deck: g.deck, up: (bridge || g.deck) && g.h > terrainHeight(x, z) + 2 };
+}
 function chaseHitTrees() {
-  if (V.inTunnel) return;
+  if (V.inTunnel || V.up) return;
   const fx = Math.sin(V.heading), fz = Math.cos(V.heading);
   for (const along of [1.3, -1.3]) {
     const px = V.x + fx * along, pz = V.z + fz * along;
@@ -4946,7 +4978,7 @@ function chaseHitProps() {
   const fx = Math.sin(V.heading), fz = Math.cos(V.heading), speed = Math.hypot(V.vx, V.vz);
   for (const along of [1.4, -1.4]) {
     const px = V.x + fx * along, pz = V.z + fz * along, R = 1.0;
-    for (let o = 0; o < colCircles.length && !V.inTunnel; o += 4) {
+    for (let o = 0; o < colCircles.length && !V.inTunnel && !V.up; o += 4) {
       const ex = px - colCircles[o], ez = pz - colCircles[o + 1];
       if (Math.abs(ex) > 3 || Math.abs(ez) > 3) continue;
       const d = Math.hypot(ex, ez), min = R + colCircles[o + 2];
@@ -4960,7 +4992,7 @@ function chaseHitProps() {
     for (let o = 0; o < colSegs.length; o += 5) {
       const ax = colSegs[o], az = colSegs[o + 1], bx = colSegs[o + 2], bz = colSegs[o + 3], sy = colSegs[o + 4];
       if (!Number.isNaN(sy) && (V.y < sy - 1.5 || V.y > sy + 2.5)) continue;   // bridge railings only at deck level
-      if (Number.isNaN(sy) && V.inTunnel) continue;
+      if (Number.isNaN(sy) && (V.inTunnel || V.up)) continue;
       if (Math.min(ax, bx) - 3 > px || Math.max(ax, bx) + 3 < px || Math.min(az, bz) - 3 > pz || Math.max(az, bz) + 3 < pz) continue;
       const dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz || 1e-9, u = Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / l2));
       const qx = ax + dx * u, qz = az + dz * u, ex = px - qx, ez = pz - qz, d = Math.hypot(ex, ez);
@@ -4976,20 +5008,20 @@ function chaseHitProps() {
 // a point inside something is pushed out along n by a stiff spring, its speed into it damped): { n: [x, z] outward,
 // d: how deep (m, at most 1.5) } or null.  Buildings (not where a mapped road runs through: arches, gates), tree
 // trunks, posts and poles, fences and deck-level railings; a knockable prop (a sign, a bin, a mailbox) hit faster
-// than 2.5 m/s (vx, vz the car's) goes flying instead.  Nothing up on the surface for a point in a tunnel.
+// than 2.5 m/s (vx, vz the car's) goes flying instead.  Nothing up on the surface for a point in a tunnel, and
+// nothing on the ground below for one on a bridge.
 function chaseSolid(x, z, y, vx, vz) {
   const th = terrainHeight(x, z);
   if (th === null) return null;
   const surf = y > th - 2;                                         // (below: in a tunnel)
+  const under = surf && surfaceUnder(x, z, y + 1), low = surf && !under.up;
   if (surf) {
-    const g = groundAt(x, z, y + 1);
-    const onRoad = g && g.seg >= 0;
-    const p = onRoad ? null : pushOutOfBuildings(x, z, 0.02, false);
+    const p = under.seg >= 0 ? null : pushOutOfBuildings(x, z, 0.02, false);
     if (p) {
       const l = Math.hypot(p[0], p[1]);
       if (l > 1e-6) return { n: [p[0] / l, p[1] / l], d: Math.min(1.5, l) };
     }
-    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+    for (let dz = -1; low && dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
       const list = trunkHash.get(thKey(x + dx * TH_CELL, z + dz * TH_CELL));
       if (!list) continue;
       for (let i = 0; i < list.length; i += 3) {
@@ -5000,7 +5032,7 @@ function chaseSolid(x, z, y, vx, vz) {
     }
   }
   const sp = Math.hypot(vx || 0, vz || 0);
-  for (let o = 0; surf && o < colCircles.length; o += 4) {
+  for (let o = 0; low && o < colCircles.length; o += 4) {
     const ex = x - colCircles[o], ez = z - colCircles[o + 1];
     if (Math.abs(ex) > 3 || Math.abs(ez) > 3) continue;
     const d = Math.hypot(ex, ez), r = colCircles[o + 2] + 0.2;
@@ -5015,7 +5047,7 @@ function chaseSolid(x, z, y, vx, vz) {
   }
   for (let o = 0; o < colSegs.length; o += 5) {
     const ax = colSegs[o], az = colSegs[o + 1], bx = colSegs[o + 2], bz = colSegs[o + 3], sy = colSegs[o + 4];
-    if (Number.isNaN(sy) ? !surf : (y < sy - 1.5 || y > sy + 2.5)) continue;   // fences up top; railings at the deck
+    if (Number.isNaN(sy) ? !low : (y < sy - 1.5 || y > sy + 2.5)) continue;   // fences up top; railings at the deck
     if (Math.min(ax, bx) - 1 > x || Math.max(ax, bx) + 1 < x || Math.min(az, bz) - 1 > z || Math.max(az, bz) + 1 < z) continue;
     const dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz || 1e-9, u = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / l2));
     const ex = x - ax - dx * u, ez = z - az - dz * u, d = Math.hypot(ex, ez), r = 0.3;
@@ -5101,18 +5133,22 @@ const ChaseWorld = {
   collide(p) {
     for (const k of ['len', 'wid', 'kg', 'Iz', 'wheelR']) if (p[k] > 0) CAR[k] = p[k];
     Object.assign(V, p);
+    const u = surfaceUnder(V.x, V.z, V.y);
+    V.segOff = u.seg; V.inTunnel = u.tunnel; V.onDeck = u.deck; V.up = u.up;
     chaseHitTrees();
     chaseHitBuildings();
     chaseHitProps();
     return V;
   },
   // something round (a person on foot: rad m) at x, z pushed out of buildings, landmarks and tree trunks: [dx, dz]
-  // or null
-  pushOut(x, z, rad) {
+  // or null.  y: their height, when known (in a tunnel nothing of it is there, on a bridge no trunk)
+  pushOut(x, z, rad, y) {
     let mx = 0, mz = 0, hit = false;
-    const p = pushOutOfBuildings(x, z, rad, false);
+    const u = y === undefined ? null : surfaceUnder(x, z, y);
+    if (u && u.tunnel) return null;
+    const p = u && u.up ? null : pushOutOfBuildings(x, z, rad, false);
     if (p) { mx += p[0]; mz += p[1]; hit = true; }
-    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+    for (let dz = -1; !(u && u.up) && dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
       const list = trunkHash.get(thKey(x + dx * TH_CELL, z + dz * TH_CELL));
       if (!list) continue;
       for (let i = 0; i < list.length; i += 3) {

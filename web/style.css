@@ -747,6 +747,8 @@ aside#panel { width: 440px; min-width: 440px; flex-direction: row; }
 #tornadoList .zoomItem { display:inline-flex; align-items:center; max-width:100%; flex-wrap:wrap; gap:6px; padding:2px 2px 2px 8px; background:var(--panel2); border:1px solid var(--line); border-radius:var(--r); }
 #tornadoList .zoomField { display:inline-flex; align-items:center; gap:4px; white-space:nowrap; }
 #tornadoList .zoomItem select { min-width:130px; padding:0 24px 0 6px; background-position:right 7px center; height:26px; line-height:24px; }
+#tornadoList .zoomCores { display:inline-flex; align-items:center; gap:4px; flex-wrap:wrap; padding-left:6px; border-left:1px solid var(--line); }
+#tornadoList .zoomItem .zoomCores select { min-width:0; width:auto; }
 #tornadoList .zoomItem input.zoomKm { height:26px; width:48px; padding:0 4px; font-size:12px; text-align:center; font-variant-numeric:tabular-nums; }
 #tornadoList .zoomItem .tool { height:26px; min-width:26px; padding:0; border-color:transparent; background:none; color:var(--bad); }
 #tornadoList .zoomItem .tool:hover { background:var(--hover); }

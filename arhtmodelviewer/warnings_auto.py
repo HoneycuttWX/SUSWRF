@@ -102,7 +102,8 @@ class WarningCenter:
         k2, k7 = 0, int(np.searchsorted(z_h, 3000.0))
         vrots = {}
         out = []
-        tors = [c for c in sim.tornadoes.items if c.found and c.seen >= rd.TORNADO_CONFIRM]
+        # (cyclonic ones: the auto zooms go by these storms' tornado too)
+        tors = [c for c in sim.tornadoes.items if c.found and not c.anti and c.seen >= rd.TORNADO_CONFIRM]
         live = [tr for tr in eng.tracks.live if t - tr.last[0] <= 180.0]
         # each tornado belongs to the nearest storm only
         owner = {}

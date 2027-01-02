@@ -74,6 +74,8 @@
   #start h1 { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; font-size: 20px; line-height: 28px; font-weight: 500; }
   #start p { margin: 0 0 16px; color: var(--dim); }
   #start .seg button { flex: 1; }
+  #start #noTouch { display: none; color: var(--warn); }          /* (shown on a phone or a tablet) */
+  @media (hover: none) and (pointer: coarse) { #start #noTouch { display: block; } }
   #start #roleHint { font-size: 13px; margin: 8px 0 0; }
   #go { margin-top: 24px; width: 100%; height: 40px; }
   #startMsg { color: var(--warn); margin-top: 8px; min-height: 20px; }
@@ -276,6 +278,7 @@
 <div id="start" class="panel">
   <h1><svg class="mark" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 3.2C10.6 1.6 6 1.9 3.8 4.6c-2.3 2.9-1.4 7 1.7 8.6 2.5 1.3 5.5.2 6.1-2.2.5-2-1-3.8-2.9-3.6-1.4.1-2.3 1.3-1.9 2.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>Chase mode</h1>
   <p id="intro">Drive the real roads under the live run's storms. Pick a car: you start on a road ahead of the strongest storm or tornado.</p>
+  <p id="noTouch">Chase mode has no touch controls: it needs a keyboard and mouse, or a game controller.</p>
   <div class="seg" id="roleSeg" role="radiogroup" aria-label="Drive or spectate">
     <button type="button" data-role="drive" class="on" role="radio" aria-checked="true">Drive</button>
     <button type="button" data-role="spectate" role="radio" aria-checked="false">Spectate</button>
@@ -422,7 +425,7 @@
     </table></div></div>
     <div><h3>Camera and view</h3><div class="card"><table>
       <tr><td><kbd data-code="KeyC">C</kbd></td><td>Camera: chase, hood, driver (passenger seat when riding)</td></tr>
-      <tr><td><kbd data-code="KeyZ">Z</kbd> <kbd data-code="KeyZ" data-shift="1">⇧Z</kbd> <kbd>+</kbd> <kbd>−</kbd> <kbd>0</kbd></td><td>Optical zoom: toggle 3.5× (Z), step 1×–8× (Shift+Z), smooth (+ / −, or the wheel in first person), reset (0)</td></tr>
+      <tr><td><kbd data-code="KeyZ">Z</kbd> <kbd data-code="KeyZ" data-shift="1">⇧Z</kbd> <kbd>+</kbd> <kbd>−</kbd> <kbd>0</kbd></td><td>Optical zoom: toggle 3.5× (Z), step 0.7× (wide) to 8× (Shift+Z), smooth (+ / −, or the wheel in first person), reset (0)</td></tr>
       <tr><td>Drag, wheel</td><td>Look around; the wheel zooms the lens in first person (or Shift+wheel) and the distance in the chase view</td></tr>
       <tr><td><kbd data-code="KeyV">V</kbd></td><td>Cinematic view: hides all the GUI. V again, H or Esc: back</td></tr>
       <tr><td><kbd data-code="KeyP">P</kbd> / <kbd data-code="KeyP" data-shift="1">⇧P</kbd></td><td>Photo (PNG, full size) / with the HUD</td></tr>
@@ -433,7 +436,7 @@
       <tr><td>Minimap</td><td>Wheel: zoom where you point · drag: pan · double-click or <svg viewBox="0 0 16 16" role="img" aria-label="the centre button"><circle cx="8" cy="8" r="4.5"/><path d="M8 1.5v5M8 9.5v5M1.5 8h5M9.5 8h5"/></svg>: back to the car</td></tr>
       <tr><td><kbd data-code="KeyK">K</kbd> <kbd>\</kbd> <kbd>[</kbd> <kbd>]</kbd></td><td>Radar product (K) · play / pause the 30-min loop (\) · step frames ([ ])</td></tr>
       <tr><td><kbd data-code="KeyI">I</kbd> <svg viewBox="0 0 16 16" role="img" aria-label="ruler button on the minimap"><path d="M1.5 11L11 1.5 14.5 5 5 14.5zM4.2 8.3l1.6 1.6M6.6 5.9L8.2 7.5M9 3.5l1.6 1.6"/></svg></td><td>Ruler: click to add points (each leg, the total, distance and bearing to the cursor). Start on your car and it follows you; a point on a tornado or a chaser follows it live. ETA at your speed. Backspace: undo · Esc or right-click: clear</td></tr>
-      <tr><td><kbd data-code="KeyG">G</kbd></td><td>Go somewhere else: pick a spot on the big map (or right-click the minimap)</td></tr>
+      <tr><td><kbd data-code="KeyG">G</kbd></td><td>Go somewhere else: pick a spot on the big map (or right-click the minimap). Press again to close the map</td></tr>
       <tr><td><kbd data-code="KeyO">O</kbd></td><td>Route to the nearest gas station by road (O again: off)</td></tr>
       <tr><td><kbd data-code="KeyJ">J</kbd> / <kbd data-code="KeyJ" data-shift="1">⇧J</kbd></td><td>Mesonet probe: graphs of the air where you are / save the log as CSV</td></tr>
       <tr><td><kbd data-code="Digit2">2</kbd> / <kbd data-code="Digit2" data-shift="1">⇧2</kbd></td><td>Field probe: put one down (on foot, or behind the stopped car), or pick up the one next to you; up to 6 / save what they measured as CSV. Only you see them</td></tr>
@@ -467,7 +470,7 @@
       <h3>Screen</h3>
       <div class="card">
         <div class="set"><span class="lbl" title="The whole window for the game, without the browser's bars (F11 does the same; Esc leaves it)">Full screen <kbd class="keyhint">F11</kbd></span><button id="fsMenu" type="button">Enter full screen</button></div>
-        <div class="set"><span class="lbl" title="The picture's size in pixels, before the render scale. Window: the window's own size (sharpest, heaviest on a high-DPI screen); a fixed height draws at that many lines whatever the window and scales it up to fill it">Resolution</span><select data-k="res"><option value="auto">Window size</option><option value="2160">2160p (4K)</option><option value="1440">1440p</option><option value="1080">1080p</option><option value="900">900p</option><option value="720">720p</option></select></div>
+        <div class="set"><span class="lbl" title="The picture's size in pixels, before the render scale. Window: the window's own size (sharpest, heaviest on a high-DPI screen). Automatic (on a Mac): up to 1080p, or 720p if this Mac cannot keep up; a fixed height draws at that many lines whatever the window and scales it up to fill it">Resolution</span><select data-k="res"><option value="auto">Window size</option><option value="2160">2160p (4K)</option><option value="1440">1440p</option><option value="1080">1080p</option><option value="900">900p</option><option value="720">720p</option></select></div>
         <div class="set"><span class="lbl" title="A share of the resolution above to draw at (lighter below 100 %)">Render scale</span><select data-k="scale"><option value="0.5">50 %</option><option value="0.66">66 %</option><option value="0.75">75 %</option><option value="0.9">90 %</option><option value="1">100 %</option></select></div>
         <div class="set"><span class="lbl" title="Drops the render scale to as low as 62.5 % while the GPU falls behind, and brings it back as it catches up. Off: always the scale you set">Dynamic resolution</span><select data-k="dynRes"><option value="on">On</option><option value="off">Off</option></select></div>
         <div class="set"><span class="lbl" title="The most frames a second drawn (less heat and fan noise, more GPU left for the model). Off: as many as the screen shows">Frame rate limit</span><select data-k="fpsCap"><option value="0">Off (the screen's rate)</option><option value="144">144 fps</option><option value="120">120 fps</option><option value="60">60 fps</option><option value="45">45 fps</option><option value="30">30 fps</option></select></div>
@@ -479,7 +482,7 @@
         <div class="set"><span class="lbl" title="Trees where the real land has them, made on this computer">Trees</span><select data-k="trees"><option value="full">Full (70 000)</option><option value="light">Light (25 000)</option><option value="off">Off</option></select></div>
         <div class="set"><span class="lbl" title="How the cloud is sampled between the model's grid points: smooth (tricubic) or fast">Cloud smoothing</span><select data-k="tricubic"><option value="1">Smooth (tricubic)</option><option value="0">Fast</option></select></div>
         <div class="set"><span class="lbl" title="Each frame blended a little with the last: smoother cloud edges and rain, a trace of trail when turning fast">Frame blending</span><select data-k="blend"><option value="0">Off</option><option value="0.3">Light</option><option value="0.55">Strong</option></select></div>
-        <div class="set"><span class="lbl" title="Clouds drawn at a lower internal resolution and rebuilt at full resolution over several frames, moved with the camera and the wind (the ground, cars, rain and lightning stay sharp). Performance: fastest. Balanced: recommended. Quality and Ultra Quality: closer to full resolution. Automatic: follows the GPU time and the simulation priority. Off: native cloud resolution without temporal reconstruction. The first use may take a few seconds to prepare (a one-time pause)">Temporal clouds</span><select data-k="temporal"><option value="off">Off (native clouds)</option><option value="performance">Performance</option><option value="balanced">Balanced (recommended when on)</option><option value="quality">Quality</option><option value="ultra">Ultra Quality</option><option value="auto">Automatic</option></select></div>
+        <div class="set"><span class="lbl" title="Clouds drawn at a lower internal resolution and rebuilt at full resolution over several frames, moved with the camera and the wind (the ground, cars, rain and lightning stay sharp). Performance: fastest. Balanced: a fixed middle way. Quality and Ultra Quality: closer to full resolution. Automatic (the default): follows the GPU time and the simulation priority. Off: native cloud resolution without temporal reconstruction. The first use may take a few seconds to prepare (a one-time pause)">Temporal clouds</span><select data-k="temporal"><option value="off">Off (native clouds)</option><option value="performance">Performance</option><option value="balanced">Balanced</option><option value="quality">Quality</option><option value="ultra">Ultra Quality</option><option value="auto">Automatic (recommended)</option></select></div>
         <div class="set"><span class="lbl" title="With Temporal clouds off: switches them on at Balanced when the graphics card stays too slow for 5 seconds even at the lowest dynamic resolution, and keeps them on until you leave the page. Off: never by itself">Temporal clouds when slow</span><select data-k="temporalAuto"><option value="on">On</option><option value="off">Off</option></select></div>
         <div class="set"><span class="lbl" title="The clouds' own internal resolution, as a share of the picture's. Match mode: the one the Temporal clouds mode picks. Local simulation priority may lower it while the model needs the GPU (not in Graphics Priority)">Cloud resolution</span><select data-k="cloudScale"><option value="mode">Match mode</option><option value="1">100 %</option><option value="0.85">85 %</option><option value="0.75">75 %</option><option value="0.67">67 %</option><option value="0.6">60 %</option><option value="0.5">50 %</option></select></div>
         <div class="set"><span class="lbl" title="Storms past the 100 km box round you, out to as far as the visibility lets you see (coarser the further they are; Off: the box's alone, lighter)">Far clouds</span><select data-k="far"><option value="on">On</option><option value="off">Off</option></select></div>
@@ -496,6 +499,7 @@
       <div class="card">
         <div class="set"><span class="lbl" title="Automatic follows live model speed. Simulation Priority reduces rendering even at full speed. Balanced uses 75% scale and the host frame cap. Graphics Priority uses your display settings.">Local simulation priority</span><select data-k="hostLite"><option value="auto">Automatic</option><option value="sim">Simulation Priority</option><option value="on">Balanced</option><option value="off">Graphics Priority</option></select></div>
         <div class="set"><span class="lbl" title="Upper frame limit for local priority modes except Graphics Priority">Host frame cap</span><select data-k="hostFps"><option value="30">30 fps</option><option value="45">45 fps</option><option value="60">60 fps</option></select></div>
+        <div class="set hidden" id="perfRecRow"><span class="lbl" title="Writes down every frame's time, what the page and the model were doing, memory and heat while you play, to find stutters and slowdowns afterwards. Kept in SUS-WRF's output/perf folder on this PC (at most 100 MB); nothing is sent, and no names or chat are in it. Stays on for this tab until switched off">Performance recording</span><select id="perfRec"><option value="off">Off</option><option value="on">On</option></select></div>
       </div>
     </section>
     <section class="page hidden" data-page="storm" data-title="Storm and clouds">
@@ -589,7 +593,7 @@
       </div>
       <h3>Test drive</h3>
       <div class="card">
-        <div class="set"><span class="lbl" title="The built-in test storm's tornado, when you drive with no run loaded (Chase-Test.cmd). Always: it touches down a minute after you start and stays on the ground. Every 45 minutes: one every 45 minutes, on the ground for 15 (the first 7 minutes in)">Test storm tornado</span><select data-k="tdTor"><option value="always">Always on the ground</option><option value="cycle">Every 45 minutes</option></select></div>
+        <div class="set"><span class="lbl" title="The built-in test storm's tornado, when you drive with no run loaded (Chase-Test.cmd, or --chase). Always: it touches down a minute after you start and stays on the ground. Every 45 minutes: one every 45 minutes, on the ground for 15 (the first 7 minutes in)">Test storm tornado</span><select data-k="tdTor"><option value="always">Always on the ground</option><option value="cycle">Every 45 minutes</option></select></div>
       </div>
     </section>
     <section class="page hidden" data-page="run" data-title="Model run (host)">
@@ -640,6 +644,7 @@
 <script src="/static/js/chase/testdrive.js"></script>
 <script src="/static/js/chase/score.js"></script>
 <script src="/static/js/chase/priority.js"></script>
+<script src="/static/js/chase/perfrec.js"></script>
 <script src="/static/js/chase/game.js"></script>
 <script src="/static/js/chase/replay.js"></script>
 </body>

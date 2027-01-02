@@ -332,7 +332,7 @@ const Damage = (() => {
         }
         if (fine) continue;                          // (off the fine nest's edge: no made-up vortex beside a real one)
         // Initial cyclonic tangential + inflow + updraft velocity, on the tornado's own motion
-        const vt = V * (0.55 + 0.35 * Math.random()), vin = -V * 0.22;
+        const vt = (tor.anti ? -V : V) * (0.55 + 0.35 * Math.random()), vin = -V * 0.22;
         const vx = -sa * vt + ca * vin + (tor.vx || 0), vy = ca * vt + sa * vin + (tor.vy || 0);
         const vz = (V - 26) * (0.35 + 0.45 * Math.random());
         // Slightly larger visual scale at distance so debris cloud reads clearly from chasing range
@@ -378,7 +378,7 @@ const Damage = (() => {
           if (!(V >= 29)) continue;
           const rmw = Math.max(35, Math.min(130, (V - 20) * 1.45)), x = rr / rmw;
           // Burgers-Rott tangential profile peaking at r = rmw
-          const vTheta = V * 1.15 * (2 * x / (1 + x * x)) * Math.exp(-hz / 650);
+          const vTheta = (tor.anti ? -V : V) * 1.15 * (2 * x / (1 + x * x)) * Math.exp(-hz / 650);
           // Corner flow: strong radial inflow below 70 m, centrifuging outward above 95 m (heavier pieces centrifuge faster)
           const centrifuging = (1.15 - 0.65 * q.k) * Math.min(1, Math.max(0, (hz - 70) / 140));
           const inflow = Math.max(0, 1 - hz / 85) * (1 / (1 + x * x));

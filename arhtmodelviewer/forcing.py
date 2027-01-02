@@ -19,6 +19,8 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from . import aerosols
+
 _KERNELS = {}
 
 _SRC = r"""
@@ -518,6 +520,7 @@ class StormStart:
     zc: float = 1500.0             # centre height (m)
     depth: float = 1500.0          # vertical half depth (m)
     strength: float = 10.0         # nudging target w (m/s) or bubble amplitude (K)
+    asked: float = 0.0             # the whole strength asked for, where this is only the lift under its thermals (0: strength is)
     duration: float = 900.0        # nudging duration (s)
     vx: float = 0.0                # motion of the nudging region (m/s)
     vy: float = 0.0
@@ -525,6 +528,7 @@ class StormStart:
     tau: float = 10.0              # nudging time scale (s)
     id: int = 0
     applied: bool = False          # bubbles: already added
+    applied_t: float = -1.0e9      # and when (model s)
     why: str = ""                  # what started it ("warm sector", "cold front #1", "tower" = a satellite)
     waiting: bool = False          # no GPU memory for its patch yet (the engine tries again)
     give_up: float = 0.0           # model time a waiting start placed by hand is dropped (engine.HAND_WAIT)
@@ -557,7 +561,8 @@ class StormStart:
 
     def to_json(self) -> dict:
         return {"id": self.id, "x": self.x, "y": self.y, "t0": self.t0, "kind": self.kind,
-                "radius": self.radius, "strength": self.strength, "duration": self.duration,
+                "radius": self.radius, "strength": self.strength, "asked": self.asked or self.strength,
+                "duration": self.duration, "ramp": self.ramp,
                 "vx": self.vx, "vy": self.vy, "why": self.why, "waiting": self.waiting, "hand": self.hand, "rmw": self.rmw}
 
 
@@ -820,7 +825,7 @@ def apply_ease_cap(patch, cores: np.ndarray, dt: float, strength: float, tau: fl
 # ---------------------------------------------------------- relaxation rim
 RIM_FIELDS_ENV = ("u", "v", "thp", "qv")
 RIM_FIELDS_ZERO = ("w", "qc", "qr", "qi", "qs", "qg", "nr", "ni", "ns", "ng")
-AEROSOL_FIELDS = ("nwfa", "nifa")
+AEROSOL_FIELDS = ("qnn", "nn") + aerosols.KEPT     # (the first two: NSSL's and WDM6's cloud condensation nuclei)
 
 
 def hydrometeor_fields(st) -> tuple:

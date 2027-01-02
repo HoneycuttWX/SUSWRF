@@ -334,7 +334,7 @@ class Ocean:
         key = (p.rect.i0, p.rect.j0, p.rect.nx, p.rect.ny)
         c = getattr(p, "_ocean", None)
         if c is None or c[0] != key or t - c[1] >= self.REFRESH or t < c[1]:
-            X, Y = self.env.ground_xy(p.rect, t=t)
+            X, Y = p.env.ground_xy(p.rect, t=t)          # (a nest's rect counts its own cells, not the run's)
             p._ocean = (key, t, cp.asarray(self.sst_c(X, Y) + 273.15, dtype=cp.float32),
                         cp.asarray(self.water(X, Y)))
         return p._ocean[2], p._ocean[3]
@@ -355,7 +355,7 @@ class Ocean:
             dT = cp.asnumpy(cp.where(water, WAKE_RATE * (50.0 / self.mld) * u10 ** 3 * span, 0.0))
             if float(dT.max()) < 1e-3:
                 continue
-            X, Y = self.env.ground_xy(p.rect, t=t)
+            X, Y = p.env.ground_xy(p.rect, t=t)
             self.wake.add(X, Y, dT, self.wake_cap)
             p._ocean = None                                            # the SST under it changed
 

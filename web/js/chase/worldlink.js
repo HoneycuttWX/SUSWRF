@@ -31,16 +31,19 @@ const WorldLink = (() => {
   }
 
   // loads the map the first time it is wanted, about the car (x, y m on the run's map plane)
-  async function start(gl, proj, x, y) {
+  async function start(gl, proj, x, y, say) {
     if (st.W || st.loading || !proj) return;
     st.loading = true; st.proj = proj;
     try {
       const [lat, lon] = inv(x, y);
       const lm = await fetch('/static/js/chase/world/landmarks.json').then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
         .catch(e => { console.warn('chase: no landmarks on the detailed map', e); return []; });
-      globalThis.CHASE_WORLD = { gl, lat, lon, workerUrl: '/static/js/chase/world/tileworker.js', landmarks: lm };
+      globalThis.CHASE_WORLD = { gl, lat, lon, workerUrl: '/static/js/chase/world/tileworker.js', landmarks: lm, say };
       await import('/static/js/chase/world/world.js');
       st.W = globalThis.ChaseWorld;
+      // the map's own sky is drawn first and never shown (render.js mergeWorld keeps only what has a depth): not drawn
+      const sky = st.W.scene.children.find(o => o.renderOrder === -1000);
+      if (sky) sky.visible = false;
     } catch (e) { st.err = e.message || String(e); console.warn('chase: detailed map failed', e); }
     st.loading = false;
   }
@@ -112,10 +115,10 @@ const WorldLink = (() => {
   }
 
   // something round (a person on foot: rad m) at chase x, y pushed out of the map's buildings, landmarks and trunks:
-  // [dx, dy] m or null
-  function pushOut(x, y, rad) {
+  // [dx, dy] m or null (z: their height, when known)
+  function pushOut(x, y, rad, z) {
     if (!st.W || st.zOff === null || !st.W.pushOut) return null;
-    const [wx, wz] = toW(x, y), d = st.W.pushOut(wx, wz, rad);
+    const [wx, wz] = toW(x, y), d = st.W.pushOut(wx, wz, rad, z === undefined ? z : z + st.zOff);
     if (!d) return null;
     const a = fromW(wx + d[0], wz + d[1]);
     if (Math.hypot(a[0] - x, a[1] - y) > PUSH_MAX) return null;           // deep inside (as collide)

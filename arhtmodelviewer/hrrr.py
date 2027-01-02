@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import math
+import sys
 import threading
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -127,6 +128,24 @@ class Lambert:
 
 
 # ------------------------------------------------------------------ one forecast hour
+NEEDED = SFC[:6]                 # the surface fields every column is built on (_build)
+
+
+def _missing(levels, sfc) -> list:
+    """The fields of an hour that are not there, or not everywhere: a column made without one is no weather.  The rest
+    (MAXUVV at F00, the sea-level pressure ...) may be missing."""
+    if levels is None or sfc is None or levels.shape[:2] != (len(LVARS), len(LEVELS)) or sfc.shape[0] != len(SFC) \
+            or levels.shape[2:] != sfc.shape[1:]:
+        return ["the whole hour"]
+    bad = ~np.isfinite(levels).all(axis=(2, 3))
+    # (a level without any of its fields is skipped by _build; one with some of them makes NaN)
+    gone = np.isnan(levels).all(axis=(0, 2, 3))
+    if gone.sum() <= 5 and not gone[-1]:          # (the highest holds the air above it up)
+        bad[:, gone] = False
+    out = [f"{name} {lev} mb" for i, name in enumerate(LVARS) for j, lev in enumerate(LEVELS) if bad[i, j]]
+    return out + [" ".join(k) for k in NEEDED if not np.isfinite(sfc[SFC.index(k)]).all()]
+
+
 def fetch_hour(cycle: _dt.datetime, fh: int, progress=None) -> dict:
     """One forecast hour: {"levels": (len(LVARS), len(LEVELS), ny, nx), "sfc": (len(SFC), ny, nx), "grid":
     {...}} on every STRIDE-th point, float32 (from the disk cache when there)."""
@@ -134,15 +153,17 @@ def fetch_hour(cycle: _dt.datetime, fh: int, progress=None) -> dict:
     if path.is_file():
         try:
             with np.load(path) as z:
-                if z["sfc"].shape[0] != len(SFC):          # cached by an older version: fetch it again
+                levels, sfc = z["levels"], z["sfc"]
+                if _missing(levels, sfc):       # cached by an older version, or from an incomplete file: fetch it again
                     raise ValueError
-                return {"levels": z["levels"], "sfc": z["sfc"], "grid": dict(zip(z["gk"].tolist(), z["gv"].tolist()))}
+                return {"levels": levels, "sfc": sfc, "grid": dict(zip(z["gk"].tolist(), z["gv"].tolist()))}
         except Exception:
             pass
     try:
         import eccodes
     except Exception as exc:
-        raise RuntimeError("the HRRR decoder (eccodes) is not installed: run Setup.cmd once more") from exc
+        setup = "bash Atmos-WRF-Mac.command --setup" if sys.platform == "darwin" else "Setup.cmd"
+        raise RuntimeError(f"the HRRR decoder (eccodes) is not installed: run {setup} once more") from exc
     u = url(cycle, fh)
     idx = _get(u + ".idx", timeout=30).decode().splitlines()
     recs = [line.split(":") for line in idx if line.strip()]
@@ -212,6 +233,10 @@ def fetch_hour(cycle: _dt.datetime, fh: int, progress=None) -> dict:
         list(ex.map(work, ranges))
     if out_l is None or np.isnan(out_s).all():
         raise RuntimeError(f"HRRR {cycle:%Y-%m-%d %HZ} F{fh:02d}: no data decoded")
+    lost = _missing(out_l, out_s)
+    if lost:                                      # (never kept: the archive may have the rest in a few minutes)
+        raise RuntimeError(f"HRRR {cycle:%Y-%m-%d %HZ} F{fh:02d} is incomplete in NOAA's archive: no {', '.join(lost[:3])}"
+                           f"{f' and {len(lost) - 3} more' if len(lost) > 3 else ''}. Try again later, or pick another hour.")
     path.parent.mkdir(parents=True, exist_ok=True)
     try:
         tmp = path.with_suffix(".part.npz")
