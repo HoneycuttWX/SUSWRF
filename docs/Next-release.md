@@ -7,6 +7,7 @@
 - **Progress bar:** the start panel shows how far the shaders are, and **Drive** reads "Preparing graphics…" until they are ready. Before the last large ones, it warns that the page may freeze for a bit.
 - **When the graphics can't start:** a red box says what happened and what to try, with buttons to reload, to try with temporal clouds off and to save a bug report. The browser's own error is under Details.
 - **During a drive:** a message over the view says when the graphics driver was reset, with a Reload button, and when temporal clouds don't work on your graphics card.
+- **Shorter freeze on Windows:** the largest temporal clouds shader can now be built in the background with the others. Direct3D used to build it at its first use, one thread, with the page frozen. Not measured on Windows yet.
 
 ### Chase mode on a Mac
 

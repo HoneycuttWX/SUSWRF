@@ -2374,8 +2374,8 @@ const Render = (() => {
     float tFr = tFront >= 0.0 ? tFront : gFarFront >= 0.0 ? gFarFront : tStop;
     frag = vec4(col, T);
     fragD = vec4(tRep, tFr, tW > 1e-4 ? clamp(tR / tW, 0.0, 1.0) : 0.0, tStop);
-    fragNone = vec4(0.0);
-    fragD.b += 2.0 * float(aim);   // (reactive: the near march's own weights)` + src.slice(end);
+    fragD.b += 2.0 * float(aim);   // (reactive: the near march's own weights)
+    fragLo = uvec4(packHalf2x16(frag.xy), packHalf2x16(frag.zw), packHalf2x16(fragD.xy), packHalf2x16(fragD.zw));` + src.slice(end);
     // the ground's and the drawn things' shading: none (the surface pass's); where they are still stops the march
     const g0 = src.indexOf('    if (tg < 1e8) {\n      vec3 horizonSky');
     const gEnd = '      bg = mix(grd, air, 1.0 - exp(-dist / hazeKm));\n    }\n';
@@ -2385,9 +2385,10 @@ const Render = (() => {
     // (the maps are read by the ground's shading alone: not at all now, so their samplers take no unit)
     for (const a of ['texture(mapTex, uv)', 'texture(mapTex2, u2)']) if (src.split(a).length === 2) src = src.replace(a, 'vec4(0.0)');
     const hooks = [
-      // (3.4.11) an empty output at 0 and the two real ones after it: Direct3D's link builds a program for its output 0 alone
-      // and the first draw builds it again for the targets it finds, so the whole march was built twice (15 s each)
-      ['in vec2 ndc; out vec4 frag;', 'in vec2 ndc; layout(location = 0) out vec4 fragNone; layout(location = 1) out vec4 frag; layout(location = 2) out vec4 fragD;\n' +
+      // One output with both results in it, two half floats to a word (cloudtemporal.js reads them back): Direct3D's link
+      // builds a program for its output 0 alone, beside the others, and the first draw builds it again for the targets it
+      // finds, in the one GPU thread.  With two targets the whole march (15 s) was built there, and the page stood still
+      ['in vec2 ndc; out vec4 frag;', 'in vec2 ndc; layout(location = 0) out highp uvec4 fragLo; vec4 frag, fragD;\n' +
        '  uniform vec2 tJit, tAim; uniform float tSeed; uniform vec4 tRay;\n' +
        '  float gFarW = 0.0, gFarWt = 0.0, gFarFront = -1.0, gFarThr = 0.9, gTn = 0.0;'],
       ['    vec3 bg = sky(rd);\n', '    vec3 bg = vec3(0.0);\n'],
@@ -6392,7 +6393,7 @@ ${pass === 'near' ? `    float th = float[7](0.02, 0.05, 0.02, 0.012, 0.17, 0.4,
   // an error during a frame: off for good (this page), the 3.4.7 pass from now on
   // (fix round 4) ANGLE (D3D11) makes a program's real executables at its first draw, keyed on the target's layout, so
   // COMPLETION_STATUS does not cover them (a 16.5 s first temporal frame measured): each program drawn once, before
-  // the path is used, into the target formats the frames use -- the low-res march into the RGBA16F x2 MRT, the
+  // the path is used, into the target formats the frames use -- the low-res march into its RGBA32UI target, the
   // resolve into its history targets, the surface pass into an RGBA8 target (the bloom's) and the canvas -- at 8 x 8
   // (the canvas: one scissored pixel, cleared again), every sampler on its own unit with a 1-texel texture of its type.
   // The cloud shaders' loops all have constant bounds, so their zero uniforms cost nothing.  tc.warm: {ms, where}
@@ -6443,15 +6444,14 @@ ${pass === 'near' ? `    float th = float[7](0.02, 0.05, 0.02, 0.012, 0.17, 0.4,
       if (ctx.supported === false || !ctx.loFbo) throw new Error('temporal targets: ' + (ctx.reason || 'not made'));
       d = tcDummies();
       gl.disable(gl.BLEND); gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.disable(gl.SCISSOR_TEST);
-      // the low-res march: its MRT (RGBA16F x 2)
+      // the low-res march: its target (RGBA32UI)
       gl.bindFramebuffer(gl.FRAMEBUFFER, ctx.loFbo);
-      gl.drawBuffers([gl.NONE, gl.COLOR_ATTACHMENT1, gl.COLOR_ATTACHMENT2]);
       gl.viewport(0, 0, S, S);
       tcBindDummies(tc.lo, d);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       // the resolve: its own targets, as frameTargets made them (a reset: no history read)
       const I = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
-      const out = ctx.resolve({ cur0: tcLoTex(ctx, 0), cur1: tcLoTex(ctx, 1), gbDist: d.t2, VP: I, prevVP: I, invVP: I,
+      const out = ctx.resolve({ cur: ctx.loTex, gbDist: d.t2, VP: I, prevVP: I, invVP: I,
         eye: [0, 0, 1], prevEye: [0, 0, 1], W: S, H: S, lw: S, lh: S, jitter: [0, 0], plan: { reset: true }, kPerM: 1e-3,
         debug: 'off', diag: false, reactive: null, motion: null }) || {};
       if (!out.col) throw new Error('the warm-up resolve gave no picture');
@@ -6544,11 +6544,6 @@ ${pass === 'near' ? `    float th = float[7](0.02, 0.05, 0.02, 0.012, 0.17, 0.4,
       }
     }
     return !!(mode && view.temporalDiag && ext && !tc.q && tc.n % 4 === 0 && !gl.getQuery(ext.TIME_ELAPSED_EXT, gl.CURRENT_QUERY));
-  }
-  // the low-res targets' two textures (cloudtemporal.js: loTex [col, depths]; other spellings taken too)
-  function tcLoTex(ctx, i) {
-    if (Array.isArray(ctx.loTex)) return ctx.loTex[i];
-    return i ? ctx.loTex1 || ctx.loAux || ctx.cur1 : ctx.loTex0 || ctx.loCol || ctx.cur0;
   }
   // what changed since the last temporal frame: full resets (reasons), reactive (regional / partial) signals and the
   // cloud's own motion state (cloudmotion.js, I5.md s.5)
@@ -6694,7 +6689,6 @@ ${pass === 'near' ? `    float th = float[7](0.02, 0.05, 0.02, 0.012, 0.17, 0.4,
       Pj[8] += tJit[0]; Pj[9] += tJit[1];
       const VPj = L().mul(Pj, V);
       gl.bindFramebuffer(gl.FRAMEBUFFER, ctx.loFbo);
-      gl.drawBuffers([gl.NONE, gl.COLOR_ATTACHMENT1, gl.COLOR_ATTACHMENT2]);
       gl.viewport(0, 0, lw, lh);
       const dbgR = dbgOf(view), lo = dbgR && dbgProg(dbgR, 'lo') || tc.lo;
       cloudUniforms(lo, view, G, VPj, eye, wimg, nt);
@@ -6708,7 +6702,7 @@ ${pass === 'near' ? `    float th = float[7](0.02, 0.05, 0.02, 0.012, 0.17, 0.4,
       // the resolve (cloudtemporal.js), with the cloud's own motion (cloudmotion.js) and last frame's camera
       const ms = info.motion, CM = typeof CloudMotion !== 'undefined' ? CloudMotion : null;
       const out = ctx.resolve({
-        cur0: tcLoTex(ctx, 0), cur1: tcLoTex(ctx, 1), gbDist: gb.dist, VP: VPc, prevVP: tc.prev ? tc.prev.VP : VPc,
+        cur: ctx.loTex, gbDist: gb.dist, VP: VPc, prevVP: tc.prev ? tc.prev.VP : VPc,
         invVP: L().invert(VPc), eye, prevEye: tc.prev ? tc.prev.eye : eye, W, H, lw, lh, jitter: j, plan, kPerM: G.k / 1000,
         debug: info.debug, diag: info.diag, reactive: info.reactive,
         motion: CM ? { state: ms } : null,             // (cloudtemporal.js calls CloudMotion.bind(gl, prog, 6, state))
