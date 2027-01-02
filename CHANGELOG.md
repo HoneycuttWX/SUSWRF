@@ -1,8 +1,10 @@
-# Unreleased
+# 3.5.4.15 | Chase mode starts after a graphics driver reset
 
 ### Chase mode's start
 
-- **If the graphics driver stops while chase mode starts,** chase mode tries once more with Temporal clouds Off. You can turn them back on in Settings.
+- **"WebGL: link failed":** chase mode could stop at this message, or at "WebGL: null", on a slow or busy graphics card, and a reload didn't help. If the graphics driver stops while the shaders compile, chase mode now tries once more with Temporal clouds off.
+- If Temporal clouds were on, they are then saved as Off, and so is **Temporal clouds when slow**. The start panel says so, and you can turn them on again in Settings.
+- If the driver stops a second time, the message says what to do: close other programs that use the graphics card, or pause the run, then reload the page.
 
 # 3.5.4.14 | New microphysics, anticyclonic tornadoes, and several vortex cores
 
