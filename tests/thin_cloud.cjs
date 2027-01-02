@@ -35,7 +35,10 @@ function page() {
         const o = i < until && rnd() < hit ? op / hit : 0;
         c.set([o * 0.6, o * 0.6, o * 0.6, 1 - o], 4 * q); d.set([o ? T0 : 1e4, o ? T0 : 1e4, react, 1e4], 4 * q);
       }
-      for (const [x, v] of [[ctx.loTex0, c], [ctx.loTex1, d]]) { gl.bindTexture(gl.TEXTURE_2D, x); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, lw, lh, gl.RGBA, gl.FLOAT, v); }
+      // (as render.js cloudLoSource packs them: two half floats to a word)
+      const lo = new Float16Array(8 * lw * lh);
+      for (let q = 0; q < lw * lh; q++) { lo.set(c.subarray(4 * q, 4 * q + 4), 8 * q); lo.set(d.subarray(4 * q, 4 * q + 4), 8 * q + 4); }
+      gl.bindTexture(gl.TEXTURE_2D, ctx.loTex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, lw, lh, gl.RGBA_INTEGER, gl.UNSIGNED_INT, new Uint32Array(lo.buffer));
       const ex = walk * i, px0 = walk * Math.max(i - 1, 0);
       const r = ctx.resolve({ gbDist: gb, prevVP: VP(px0), invVP: inv(ex), eye: [ex, 0, 0], prevEye: [px0, 0, 0], W: N, H: N, lw, lh,
                               jitter: CloudTemporal.jitter(i, P.phases), plan: { ...P, reset: i === 0 }, motion: null });

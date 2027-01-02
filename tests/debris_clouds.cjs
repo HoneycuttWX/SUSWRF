@@ -44,7 +44,10 @@ function page() {
         c.set([o * 0.2, o * 0.2, o * 0.2, 1 - o], 4 * q); d.set([o ? T0 : 1e4, o ? T0 : 1e4, 0.3, pd || 1e4], 4 * q);
       }
       gl.bindTexture(gl.TEXTURE_2D, gb); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, N, N, gl.RGBA, gl.FLOAT, g);
-      for (const [x, v] of [[ctx.loTex0, c], [ctx.loTex1, d]]) { gl.bindTexture(gl.TEXTURE_2D, x); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, lw, lh, gl.RGBA, gl.FLOAT, v); }
+      // (as render.js cloudLoSource packs them: two half floats to a word)
+      const lo = new Float16Array(8 * lw * lh);
+      for (let q = 0; q < lw * lh; q++) { lo.set(c.subarray(4 * q, 4 * q + 4), 8 * q); lo.set(d.subarray(4 * q, 4 * q + 4), 8 * q + 4); }
+      gl.bindTexture(gl.TEXTURE_2D, ctx.loTex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, lw, lh, gl.RGBA_INTEGER, gl.UNSIGNED_INT, new Uint32Array(lo.buffer));
       ctx.resolve({ gbDist: gb, prevVP: VP(0), invVP: inv(0), eye: [0, 0, 0], prevEye: [0, 0, 0], W: N, H: N, lw, lh, jitter: J, plan: { ...P, reset: i === 0 }, motion: null });
       gl.readPixels(0, 0, N, N, gl.RGBA, gl.FLOAT, px);
       if (i >= from) for (let y = 8; y < N - 8; y++) for (let x = 8; x < N - 8; x++) {

@@ -80,7 +80,7 @@ const CloudTemporal = (() => {
 
   // Bytes of GPU memory this module allocates at (W,H) output and (lw,lh) low-res.
   function vramBreakdown(W, H, lw, lh, debug) {
-    const lo = lw * lh * 16;            // 2 x RGBA16F (cur0, cur1)
+    const lo = lw * lh * 16;            // RGBA32UI (cur: two RGBA16F in one)
     const history = W * H * 32;         // 2 ping-pong x (RGBA16F col + RGBA16F aux)
     const dbg = debug ? W * H * 4 : 0;  // RGBA8, only while a debug view is on
     const stats = 16 * 16 * 4 + 16 * 16 * 4; // RGBA8 reduction target + pack buffer
@@ -272,7 +272,7 @@ const CloudTemporal = (() => {
   const CM_STUB = `
   vec3 cmMotion(vec3 P) { return vec3(0.0); }
   float cmReactive(vec3 P) { return 0.0; }`;
-  // Resolve: units 0 cur0, 1 cur1, 2 gbDist, 3 histCol, 4 histAux; CloudMotion at 6..10 (reserved 6..13).
+  // Resolve: units 0 cur (1 free), 2 gbDist, 3 histCol, 4 histAux; CloudMotion at 6..10 (reserved 6..13).
   // Low-res sample classes (fix round 1): each sample stops at its own ray's full-res pixel depth (render.js), so a
   // sample is GEOMETRY-stopped when its tStop equals |gb.dist| at its own full-res pixel, SKY when tStop is the 1e4
   // sentinel, and TERRAIN (coarse heightfield / ground plane, not in the G-buffer) otherwise.
@@ -280,7 +280,8 @@ const CloudTemporal = (() => {
     return `#version 300 es
   precision highp float; precision highp int; precision highp sampler2D; precision highp sampler3D;
   in vec2 ndc;
-  uniform sampler2D uCur0, uCur1, uGbDist, uHistCol, uHistAux;
+  uniform highp usampler2D uCur;      // the march's colour and depths, two half floats to a word (render.js cloudLoSource)
+  uniform sampler2D uGbDist, uHistCol, uHistAux;
   uniform mat4 uInvVP, uPrevVP;
   uniform vec3 uEye, uPrevEye;
   uniform vec2 uFull, uLo, uJit;
@@ -345,7 +346,8 @@ const CloudTemporal = (() => {
     float wSky = 0.0, wTer = 0.0, bestTer = -1.0, tsRef = 1e4; vec2 spRef = lp + 0.5;
     for (int k = 0; k < 9; k++) {
       ivec2 t = clamp(c0 + ivec2(k % 3 - 1, k / 3 - 1), ivec2(0), loMax);
-      vec4 s0 = sane(texelFetch(uCur0, t, 0)), s1 = texelFetch(uCur1, t, 0);
+      highp uvec4 w = texelFetch(uCur, t, 0);
+      vec4 s0 = sane(vec4(unpackHalf2x16(w.x), unpackHalf2x16(w.y))), s1 = vec4(unpackHalf2x16(w.z), unpackHalf2x16(w.w));
       if (!fin4(s1)) s1 = vec4(1e4, 1e4, 0.0, 1e4);
       vec2 sp = vec2(t) + 0.5 + uJit;                  // the sample's ray, low-res pixel units
       // the full-res pixel it goes through: the jitter's, or the row the march aimed it at (render.js: aim, in s1.b)
@@ -708,7 +710,7 @@ const CloudTemporal = (() => {
     gl.bindTexture(gl.TEXTURE_3D, null); gl.bindTexture(gl.TEXTURE_2D, null);
 
     // Fixed units for the resolve program; motion samplers in CloudMotion.SAMPLERS order from 6 (as bind() uses).
-    const OWN = ['uCur0', 'uCur1', 'uGbDist', 'uHistCol', 'uHistAux'];
+    const OWN = ['uCur', '', 'uGbDist', 'uHistCol', 'uHistAux'];
     const order = CM && Array.isArray(CM.SAMPLERS) ? CM.SAMPLERS : [];
     const extra = res.samplers.filter(s => !OWN.includes(s.name))
       .sort((a, b) => (order.indexOf(a.name) + 1 || 99) - (order.indexOf(b.name) + 1 || 99) || (a.name < b.name ? -1 : 1));
@@ -721,7 +723,7 @@ const CloudTemporal = (() => {
     gl.useProgram(null);
 
     const ctx = { supported: true, auxClass: true, motionGLSL, motionError, unitsUsed: 6 + extra.length,
-                  loFbo: null, loTex0: null, loTex1: null, loDepthTex: null };
+                  loFbo: null, loTex: null, loDepthTex: null };
     let key = '', T = null, cur = 0, hasHist = false, fresh = true, dbgOn = false, lastEye = null;
     const ST0 = () => ({ pbo: null, sync: null, fbo: null, tex: null, last: 0, accept: null, conf: null, reactive: null, cloud: null, at: 0, reads: 0 });
     let st = ST0(), lastPlan = null, lastDebug = 0, frames = 0;
@@ -734,12 +736,11 @@ const CloudTemporal = (() => {
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
       return t;
     }
-    // first: the attachment of the first texture (1 for the low-res march: render.js cloudLoSource, its output 0 is empty)
-    function fbo(texs, first = 0) {
+    function fbo(texs) {
       const f = gl.createFramebuffer();
       gl.bindFramebuffer(gl.FRAMEBUFFER, f);
-      texs.forEach((t, i) => gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0 + first + i, gl.TEXTURE_2D, t, 0));
-      gl.drawBuffers([...Array(first).fill(gl.NONE), ...texs.map((t, i) => gl.COLOR_ATTACHMENT0 + first + i)]);
+      texs.forEach((t, i) => gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0 + i, gl.TEXTURE_2D, t, 0));
+      gl.drawBuffers(texs.map((t, i) => gl.COLOR_ATTACHMENT0 + i));
       const s = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
       if (s !== gl.FRAMEBUFFER_COMPLETE) throw new Error('framebuffer incomplete 0x' + s.toString(16));
       return f;
@@ -753,10 +754,10 @@ const CloudTemporal = (() => {
     }
     function freeTargets() {
       if (T) {
-        for (const t of [T.lo0, T.lo1, T.h[0].col, T.h[0].aux, T.h[1].col, T.h[1].aux, T.dbg]) if (t) gl.deleteTexture(t);
+        for (const t of [T.lo, T.h[0].col, T.h[0].aux, T.h[1].col, T.h[1].aux, T.dbg]) if (t) gl.deleteTexture(t);
         for (const f of [T.loF, T.h[0].f, T.h[1].f]) if (f) gl.deleteFramebuffer(f);
       }
-      T = null; key = ''; ctx.loFbo = ctx.loTex0 = ctx.loTex1 = ctx.loDepthTex = null; dbgOn = false;
+      T = null; key = ''; ctx.loFbo = ctx.loTex = ctx.loDepthTex = null; dbgOn = false;
       hasHist = false; fresh = true;
     }
     // Size-keyed allocation; returns true when (re)allocated (history invalid).  Also recreates the targets after
@@ -767,15 +768,14 @@ const CloudTemporal = (() => {
       const full = !T || T.W !== W || T.H !== H;       // only the march's scale changed: the history stays
       const prevFb = gl.getParameter(gl.FRAMEBUFFER_BINDING), prevTex = gl.getParameter(gl.TEXTURE_BINDING_2D);
       if (full) freeTargets();
-      else { gl.deleteTexture(T.lo0); gl.deleteTexture(T.lo1); gl.deleteFramebuffer(T.loF); T.lo0 = T.lo1 = T.loF = null; }
+      else { gl.deleteTexture(T.lo); gl.deleteFramebuffer(T.loF); T.lo = T.loF = null; }
       try {
-        const lo0 = tex2D(gl.RGBA16F, lw, lh, gl.LINEAR);
-        const lo1 = tex2D(gl.RGBA16F, lw, lh, gl.NEAREST);
+        const lo = tex2D(gl.RGBA32UI, lw, lh, gl.NEAREST);
         if (full) T = { W, H, h: [0, 1].map(() => ({ col: tex2D(gl.RGBA16F, W, H, gl.LINEAR), aux: tex2D(gl.RGBA16F, W, H, gl.NEAREST) })), dbg: null };
-        Object.assign(T, { lw, lh, lo0, lo1 });
-        T.loF = fbo([lo0, lo1], 1);
+        Object.assign(T, { lw, lh, lo });
+        T.loF = fbo([lo]);
         if (full) T.h.forEach(x => { x.f = fbo([x.col, x.aux]); });
-        key = k; ctx.loFbo = T.loF; ctx.loTex0 = lo0; ctx.loTex1 = lo1;
+        key = k; ctx.loFbo = T.loF; ctx.loTex = lo;
       } catch (e) {
         freeTargets(); ctx.supported = false; ctx.reason = 'targets: ' + (e && e.message ? e.message : e);
       }
@@ -805,7 +805,7 @@ const CloudTemporal = (() => {
     // ctx.loDepthTex at gb.dist, so a caller that still binds ctx.loDepthTex as the march's geoT gets the new behaviour.
     ctx.downsampleDepth = function (gbDistTex) { ctx.loDepthTex = gbDistTex || null; return ctx.loDepthTex; };
 
-    // o: {cur0, cur1, gbDist, prevVP, invVP, eye, prevEye?, W, H, lw, lh, jitter, plan, debug, motion: {state}|null,
+    // o: {cur, gbDist, prevVP, invVP, eye, prevEye?, W, H, lw, lh, jitter, plan, debug, motion: {state}|null,
     //     kPerM?, diag?}.  Leaves its history FBO bound, the viewport at W x H, the null VAO, BLEND/DEPTH/SCISSOR/CULL
     //     disabled and TEXTURE0 active: the caller binds its own target next (render.js does).
     ctx.resolve = function (o) {
@@ -818,7 +818,7 @@ const CloudTemporal = (() => {
       gl.bindFramebuffer(gl.FRAMEBUFFER, dst.f); gl.viewport(0, 0, W, H);
       gl.useProgram(res.p);
       const U = res.u, kPerM = o.kPerM > 0 ? o.kPerM : 2e-5, j = o.jitter || plan.jitter || [0, 0];
-      bindTex(0, gl.TEXTURE_2D, o.cur0 || T.lo0); bindTex(1, gl.TEXTURE_2D, o.cur1 || T.lo1);
+      bindTex(0, gl.TEXTURE_2D, o.cur || T.lo);
       bindTex(2, gl.TEXTURE_2D, o.gbDist); bindTex(3, gl.TEXTURE_2D, src.col); bindTex(4, gl.TEXTURE_2D, src.aux);
       for (const x of extraUnits) bindTex(x.unit, x.type === gl.SAMPLER_3D ? gl.TEXTURE_3D : gl.TEXTURE_2D, x.type === gl.SAMPLER_3D ? dummy3D : dummy2D);
       let motionOn = 0;
