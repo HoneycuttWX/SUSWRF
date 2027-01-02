@@ -12,7 +12,7 @@
 //  - the body's corners touch the ground too: a car that rolls lands on its side or roof.
 // World axes: x east, y north, z up, metres.  Body axes: x forward, y left, z up.
 (function (root) {
-  const G = 9.81, RHO = 1.2, DT = 1 / 240;
+  const G = 9.81, RHO = 1.2, DT = 1 / 240, KEY_SLIP = 0.85;
 
   const SPECS = {
     __proto__: null,          // looked up by a name another player sends: 'toString' is no car
@@ -161,14 +161,29 @@
       this.prevPose = null; this.acc = 0; this.t = 0; this.impact = 0; this.lastV = [0, 0, 0]; this.gforce = [0, 0];
     }
 
-    // driver input: accel and brake 0..1 (S / down arrow drives backwards once stopped), steer -1..1 (+ left)
-    control(accel, brake, steer, hand) {
+    // driver input: accel and brake 0..1 (S / down arrow drives backwards once stopped), steer -1..1 (+ left); keys: the
+    // steer is a key's, all or nothing (keyLimit)
+    control(accel, brake, steer, hand, keys) {
       const vfw = dot(this.v, qmat(this.q)[0]);
       if (this.gear === -1) {
         if (accel > 0.1 && vfw > -0.8) this.gear = 1;
       } else if (brake > 0.1 && accel < 0.1 && vfw < 0.8 && this.stopT > 0.25) this.gear = -1;
       const rev = this.gear === -1;
-      this.in = { thr: rev ? brake : accel, brk: rev ? accel : brake, steer, hand: !!hand };
+      this.in = { thr: rev ? brake : accel, brk: rev ? accel : brake, steer, hand: !!hand, keys: !!keys };
+    }
+
+    // How far a held key turns the front wheels, toward side s (+1 left): as far as the tyres hold.  A key is the whole
+    // lock at once, two to three times the slip of the tyres' best grip at any speed but a walk, so every turn was a
+    // slide.  The front wheels keep KEY_SLIP of that slip from the way the front axle moves, less when the rear slides
+    // out.  Steering against a slide, that leaves the whole lock; so do parking speeds and the handbrake.
+    keyLimit(s, vfw, yawRate) {
+      const S = this.spec, vy = dot(this.v, qmat(this.q)[1]), vx = Math.max(vfw, 3);
+      const f = this.wheels.filter(w => w.front && w.contact && w.surf);
+      if (!f.length) return S.maxSteer;
+      const apk = Math.min(...f.map(w => w.surf.apk));
+      const front = Math.atan((vy + S.cgFront * yawRate) / vx), rear = -s * (vy - (S.wheelbase - S.cgFront) * yawRate) / vx;
+      const lim = s * front + KEY_SLIP * apk - 1.5 * Math.max(0, rear - KEY_SLIP * apk);
+      return Math.max(0, lim) + S.maxSteer * clamp((4 - vfw) / 2, 0, 1);
     }
 
     torqueCurve(rpm) {
@@ -211,7 +226,9 @@
       const sf = 1 / (1 + (speed * speed) / 640);
       const wbYaw = dot(M[2], this.w);
       const yawAssist = vfw > 3 ? clamp(-wbYaw * 0.075 * clamp((vfw - 3) / 12, 0, 1), -0.14, 0.14) : 0;
-      const target = clamp(inp.steer * S.maxSteer * sf + yawAssist, -S.maxSteer, S.maxSteer);
+      let want = inp.steer * S.maxSteer * sf;
+      if (inp.keys && inp.steer && !inp.hand && vfw > 2) want = Math.sign(want) * Math.min(Math.abs(want), this.keyLimit(Math.sign(want), vfw, wbYaw));
+      const target = clamp(want + yawAssist, -S.maxSteer, S.maxSteer);
       const unwinding = Math.abs(target) < Math.abs(this.steer) || target * this.steer < 0;
       const rate = S.steerRate * (unwinding ? 1.95 : 1);
       this.steer += clamp(target - this.steer, -rate * dt, rate * dt);

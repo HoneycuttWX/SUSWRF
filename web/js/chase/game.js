@@ -1518,14 +1518,14 @@ const Chase = (() => {
     const k = st.keys;
     let acc = (k.has('KeyW') || k.has('ArrowUp')) ? 1 : 0, brk = (k.has('KeyS') || k.has('ArrowDown')) ? 1 : 0;
     let steer = ((k.has('KeyA') || k.has('ArrowLeft')) ? 1 : 0) - ((k.has('KeyD') || k.has('ArrowRight')) ? 1 : 0);
-    let hand = k.has('Space');
+    let hand = k.has('Space'), keys = true;                  // (keys: the steering is a key's, not a stick's)
     const pads = navigator.getGamepads ? navigator.getGamepads() : [];
     for (const g of pads) {
       if (!g || !g.connected) continue;
       const ax = g.axes[0] || 0, dz = Math.abs(ax) < 0.08 ? 0 : (Math.abs(ax) - 0.08) / 0.92;
       // (the stick only where it steers harder than the keys: a drifting stick just past its dead zone overrode A / D
       // and the arrows with next to nothing, so the car would not turn from the keyboard)
-      if (dz && dz * dz > Math.abs(steer)) steer = -Math.sign(ax) * dz * dz;
+      if (dz && dz * dz > Math.abs(steer)) { steer = -Math.sign(ax) * dz * dz; keys = false; }
       if (g.buttons[7] && g.buttons[7].value > 0.02) acc = Math.max(acc, g.buttons[7].value);
       if (g.buttons[6] && g.buttons[6].value > 0.02) brk = Math.max(brk, g.buttons[6].value);
       if (g.buttons[0] && g.buttons[0].pressed) hand = true;
@@ -1541,7 +1541,7 @@ const Chase = (() => {
       }
       break;
     }
-    st.car.control(acc * Wild.power(), brk, steer, hand);
+    st.car.control(acc * Wild.power(), brk, steer, hand, keys);
   }
   function cycleCam() { if (probeOn()) { probeLeave(); return; } st.cam.mode = CAMS[(CAMS.indexOf(st.cam.mode) + 1) % CAMS.length]; st.cam.look = 0; st.cam.pitch = 0; st.cam.eye = null; camCut('view switch'); }
   function resetCar() {

@@ -17,6 +17,10 @@
 
 - **No more bright dashes under a dark storm:** with temporal clouds on and real terrain, the last row of ground at the horizon could be drawn without the cloud, rain or tornado in front of it, as a thin dashed line of bright sky. It now has the same cloud as with temporal clouds off.
 
+### Driving with the keyboard
+
+- **Turning no longer means sliding:** **A** and **D** used to turn the wheels far past what the tyres hold, so every turn at speed was a skid. They now steer as far as the tyres grip, on any road and with every car. Cars corner as hard as before at the same speed, but a skid no longer slows them down, so brake before a tight turn. The handbrake still slides the car, parking keeps the full steering, and gamepads steer as before.
+
 ### Lightning at night
 
 - **No more line through the clouds at the horizon:** with temporal clouds on, a flash showed the horizon as a thin straight line through the whole storm, most of all as its glow faded. The cloud's edges kept a thin lit rim for a moment too. Both are gone, and the glow now ends when the flash does.
