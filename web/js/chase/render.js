@@ -6602,7 +6602,11 @@ ${pass === 'near' ? `    float th = float[7](0.02, 0.05, 0.02, 0.012, 0.17, 0.4,
     const flashK = flashLight(view);
     // (by what it does to the picture: at night the eye is up to 8 x more open, and the last faint stroke is a bright one)
     const seen = 4 * Math.max(1, view.night && view.night.expo || 1);
-    const flash = Math.min(1, seen * Math.abs(flashK - tc.flashK) + (pw.n !== tc.pwN ? Math.min(1, 0.125 * seen) : 0) + (flashK > 0.02 ? 0.25 : 0));
+    // (0.9 as long as any of it shows, to the frame it is gone in: from there the resolve takes the light as it is now.
+    // Under it, in a slow fade, the cloud stayed behind the light, and the horizon's rows, often without a sample of
+    // their own, the longest: bright lines straight through the storm)
+    const lit = seen * Math.max(flashK, tc.flashK) > 0.02;
+    const flash = Math.min(1, Math.max(lit ? 0.9 : 0, seen * Math.abs(flashK - tc.flashK) + (pw.n !== tc.pwN ? Math.min(1, 0.125 * seen) : 0) + (flashK > 0.02 ? 0.25 : 0)));
     tc.flashK = flashK; tc.pwN = pw.n;
     const ins = head.insets || [], pIns = p ? p.insets : [];
     if (p && seqNew) {

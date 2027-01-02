@@ -575,9 +575,10 @@ const CloudTemporal = (() => {
     a = 1.0 - (1.0 - a) * conf;
     // (nor may it hold the light of before a flash)
     if (noCur && ok) a = max(age > 1.0 || terPix ? 0.0 : 0.5, uReactMax * smoothstep(0.4, 0.6, uReactGlobal));
-    // (the far ground takes a flash's light whole: the signal lasts a frame or two, and what a pixel without a sample of
-    // its own kept of the dark then stayed for the whole flash, a dark line along the horizon)
-    if (terPix && ok) a = max(a, smoothstep(0.6, 0.9, uReactGlobal));
+    // (a flash's light is taken whole: the signal lasts a frame or two, and what a pixel without a sample of its own kept
+    // of the dark then stayed for the whole flash, a dark line along the horizon.  By every pixel, not the far ground's
+    // alone: the cloud over the sky kept a twentieth of the light before, and the horizon showed through solid cloud)
+    if (ok) a = max(a, smoothstep(0.6, 0.9, uReactGlobal));
     if (!ok) a = 1.0;
     vec4 res = sane(mix(histC, cur, a));
     oCol = res;

@@ -265,7 +265,7 @@ Reactive events lower the history weight without discarding it. The frame value 
 
 | Event | Value |
 |---|---|
-| Lightning or power flash | min(1, 4 × flash light change + 0.5 when the power-flash count changes + 0.25 while a flash is lit) |
+| Lightning or power flash | min(1, 4 × flash light change + 0.5 when the power-flash count changes + 0.25 while a flash is lit), and at least 0.9 while any of its light shows, up to the frame it goes out. From 0.9 every pixel takes the light as it is now |
 | Light volume rebuilt | 0.35 |
 | Volume crossfade without wind warp | 0.5 × (1 − blend fraction) |
 | Volume arrival | 0.1 |
