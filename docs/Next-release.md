@@ -38,3 +38,9 @@
 ### Back from another tab
 
 - **Clouds no longer fall behind:** after a while in another tab, the clouds could play far behind the storm and take many updates to catch up. They now show the storm as it is as soon as its next update comes in, and so does a tornado's marker. A paused storm or replay that goes on no longer slows them either.
+
+### Storm starts over terrain
+
+- **Nudgers share one domain:** with terrain on and a maximum patch size set, each long nudging start (the 80-minute tendency kind) got a domain of its own, nearly on top of the others. Starts side by side now share one, which follows them, so the run uses less graphics memory. At limits of about 80 km or less they can still need two.
+- **Fixed-size domains take them too:** over terrain, a fixed-size domain could refuse all but the first of these starts as too far away.
+- It is on by default. Storms whose path fits the size limit are placed as before.
